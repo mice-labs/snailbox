@@ -5,8 +5,8 @@ Snails in one place
 
 ```sh
 id=$(snailbox create --from alice --to bob --to carol --subject 'lunch?' --body 'Noon?')
-snailbox show "$id"          # readable text, creation time in local time
-snailbox show "$id" --json   # JSON, creation time in RFC 3339 UTC
+snailbox show "$id"          # readable text, each Receiver's Delivery state, times in local time
+snailbox show "$id" --json   # JSON, each Receiver's Delivery state, times in RFC 3339 UTC
 snailbox create --from bob --to alice --subject 're: lunch?' --reply-to "${id:0:8}"
 snailbox list                # one line per Message (at most 50), oldest stored first
 snailbox list --to bob --from alice --json
@@ -39,8 +39,8 @@ Each Message has one Delivery for each of its Receivers, holding that Receiver's
 state: `unread`, `read` or `archived` (handled, which counts as read). `create` makes every
 Delivery `unread`, with the Message's creation time as the time its state last changed.
 `show` prints each Receiver with its Delivery state and that time, and never changes either:
-in text, one `To:` line per Receiver, such as
-`bob (unread since 2026-11-28 09:00:00 +09:00)`, in local time; in JSON, `to` keeps the
+in text, one line per Receiver, the first after `To:` and each later one indented under it,
+such as `bob (unread since 2026-11-28 09:00:00 +09:00)`, in local time; in JSON, `to` keeps the
 Receivers' names and `deliveries` holds one object per Receiver, in the order given, with
 `to`, `state` and `state_changed_at` (RFC 3339 UTC). `list` prints no Delivery state.
 

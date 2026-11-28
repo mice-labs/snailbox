@@ -204,10 +204,31 @@ impl FromSql for Subject {
     }
 }
 
+/// A new Message's Receivers in the order given, each named once; building one from names that
+/// repeat fails with the first name given twice.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct Receivers(Vec<Name>);
+
+impl TryFrom<Vec<Name>> for Receivers {
+    type Error = Name;
+
+    fn try_from(names: Vec<Name>) -> Result<Self, Self::Error> {
+        let repeated = names
+            .iter()
+            .enumerate()
+            .find_map(|(index, name)| names[..index].contains(name).then_some(name));
+        match repeated {
+            Some(name) => Err(name.clone()),
+            None => Ok(Self(names)),
+        }
+    }
+}
+
 /// What a creator supplies for a new Message; the Store adds the id and creation time.
 pub struct NewMessage {
     pub sender: Name,
-    pub receivers: Vec<Name>,
+    pub receivers: Receivers,
     pub subject: Subject,
     pub body: Option<String>,
     /// The id, or a unique prefix of it, of the Message this one replies to.
@@ -216,7 +237,7 @@ pub struct NewMessage {
 
 /// Where a Delivery stands for its Receiver. It is kept, read and printed as the text
 /// `as_str` gives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum DeliveryState {
     Unread,
     Read,

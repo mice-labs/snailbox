@@ -128,6 +128,16 @@ fn show_json_gives_each_receiver_an_unread_delivery_changed_when_the_message_was
             {"to": "carol", "state": "unread", "state_changed_at": created_at},
         ])
     );
+    for delivery in shown["deliveries"]
+        .as_array()
+        .expect("deliveries is an array")
+    {
+        let changed_at = delivery["state_changed_at"]
+            .as_str()
+            .expect("state_changed_at is a string");
+        assert!(changed_at.ends_with('Z'), "not UTC: {changed_at}");
+        DateTime::parse_from_rfc3339(changed_at).expect("state_changed_at is RFC 3339");
+    }
 }
 
 #[test]

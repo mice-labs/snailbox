@@ -303,12 +303,12 @@ fn message_from_row<R>(
     })
 }
 
-/// The Receivers' names `RECEIVER_NAMES` aggregates.
+/// The Receivers' names `receiver_names!` aggregates.
 fn names_from_json(json: &str) -> Result<Vec<Name>> {
     Ok(serde_json::from_str(json)?)
 }
 
-/// A Delivery as `RECEIVER_DELIVERIES` aggregates it, before its state and time are parsed.
+/// A Delivery as `receiver_deliveries!` aggregates it, before its state and time are parsed.
 #[derive(serde::Deserialize)]
 struct StoredDelivery {
     name: Name,
@@ -316,7 +316,7 @@ struct StoredDelivery {
     state_changed_at: String,
 }
 
-/// The Deliveries `RECEIVER_DELIVERIES` aggregates.
+/// The Deliveries `receiver_deliveries!` aggregates.
 fn deliveries_from_json(json: &str) -> Result<Vec<Delivery>> {
     serde_json::from_str::<Vec<StoredDelivery>>(json)?
         .into_iter()
@@ -564,7 +564,9 @@ mod rule_tests {
             store
                 .create(&NewMessage {
                     sender: name("alice"),
-                    receivers: vec![name("bob")],
+                    receivers: vec![name("bob")]
+                        .try_into()
+                        .expect("one Receiver is named once"),
                     subject: "hi".parse().expect("the subject is not blank"),
                     body: None,
                     reply_to: None,

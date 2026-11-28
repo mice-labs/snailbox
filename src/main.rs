@@ -6,11 +6,11 @@ mod store;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 
 use listing::{AFTER_FLAG, BEFORE_FLAG};
-use message::{IdPrefix, Name, NewMessage, Subject};
+use message::{IdPrefix, Name, NewMessage, Receivers, Subject};
 use store::{Body, BodySource, IdArgument, Limit, ListFilter, NoMessageFor, Store};
 
 #[derive(Parser)]
@@ -176,13 +176,9 @@ fn run(command: Command) -> Result<()> {
             body_source,
             reply_to,
         } => {
-            if let Some(repeated) = to
-                .iter()
-                .enumerate()
-                .find_map(|(index, name)| to[..index].contains(name).then_some(name))
-            {
-                bail!("--to names {repeated} more than once; give each Receiver once");
-            }
+            let receivers = Receivers::try_from(to).map_err(|repeated| {
+                anyhow::anyhow!("--to names {repeated} more than once; give each Receiver once")
+            })?;
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
@@ -190,7 +186,7 @@ fn run(command: Command) -> Result<()> {
             let id = store
                 .create(&NewMessage {
                     sender: from,
-                    receivers: to,
+                    receivers,
                     subject,
                     body,
                     reply_to,
