@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 
-use listing::{AFTER_FLAG, BEFORE_FLAG};
+use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
 use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, Subject};
 use store::{Body, BodySource, IdArgument, Limit, ListFilter, NoMessageFor, Store};
 
@@ -88,6 +88,22 @@ struct ListingArgs {
     json: bool,
 }
 
+impl ListingArgs {
+    /// The filter the flags name, and whether `--json` was given.
+    fn into_filter(self) -> (ListFilter, bool) {
+        let filter = ListFilter {
+            from: self.from,
+            after: self.after,
+            before: self.before,
+            upthread: self.upthread,
+            downthread: self.downthread,
+            thread: self.thread,
+            limit: self.limit,
+        };
+        (filter, self.json)
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Store a Message and print its id
@@ -128,7 +144,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Mark a Receiver's Deliveries
+    /// List a Receiver's Inbox, or mark its Deliveries
     Inbox {
         #[command(subcommand)]
         command: InboxCommand,
@@ -151,6 +167,22 @@ struct MarkArgs {
 
 #[derive(Subcommand)]
 enum InboxCommand {
+    /// List a Receiver's Inbox in sequence-number order, oldest first
+    ///
+    /// Lists the Messages with a Delivery for the Receiver, each line ending with the Delivery
+    /// state and the time it last changed. `--state` narrows the Deliveries before the limit
+    /// applies.
+    List {
+        /// The Receiver whose Inbox is listed: a declared name, which snailbox does not
+        /// verify, as it does not verify a Sender
+        #[arg(long = "as", value_name = "NAME")]
+        receiver: Name,
+        /// Only Deliveries in this state (unread, read or archived); repeat to allow several
+        #[arg(long, value_name = "STATE")]
+        state: Vec<DeliveryState>,
+        #[command(flatten)]
+        selection: ListingArgs,
+    },
     /// Mark Deliveries Read
     Read(MarkArgs),
     /// Mark Deliveries Archived
@@ -197,6 +229,22 @@ fn main() -> ExitCode {
     }
 }
 
+fn print_listing<E: ListEntry>(listing: &Listing<E>, json: bool) {
+    if json {
+        println!("{}", listing.to_json());
+    } else {
+        print!("{}", listing.to_text());
+    }
+}
+
+fn mark(args: MarkArgs, state: DeliveryState) -> Result<()> {
+    let MarkArgs { receiver, prefixes } = args;
+    let mut store = Store::open(&location::store_folder()?)?;
+    store
+        .mark(&receiver, state, &prefixes)
+        .map_err(hint_id_error)
+}
+
 fn run(command: Command) -> Result<()> {
     match command {
         Command::Create {
@@ -224,37 +272,11 @@ fn run(command: Command) -> Result<()> {
                 .map_err(hint_id_error)?;
             println!("{id}");
         }
-        Command::List {
-            to,
-            selection:
-                ListingArgs {
-                    from,
-                    after,
-                    before,
-                    upthread,
-                    downthread,
-                    thread,
-                    limit,
-                    json,
-                },
-        } => {
+        Command::List { to, selection } => {
+            let (filter, json) = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
-            let filter = ListFilter {
-                to,
-                from,
-                after,
-                before,
-                upthread,
-                downthread,
-                thread,
-                limit,
-            };
-            let listing = store.list(&filter).map_err(hint_id_error)?;
-            if json {
-                println!("{}", listing.to_json());
-            } else {
-                print!("{}", listing.to_text());
-            }
+            let listing = store.list(to.as_ref(), &filter).map_err(hint_id_error)?;
+            print_listing(&listing, json);
         }
         Command::Show { prefix, json } => {
             let store = Store::open(&location::store_folder()?)?;
@@ -265,17 +287,23 @@ fn run(command: Command) -> Result<()> {
                 print!("{}", message.to_text());
             }
         }
-        Command::Inbox { command } => {
-            let (state, MarkArgs { receiver, prefixes }) = match command {
-                InboxCommand::Read(args) => (DeliveryState::Read, args),
-                InboxCommand::Archive(args) => (DeliveryState::Archived, args),
-                InboxCommand::Unread(args) => (DeliveryState::Unread, args),
-            };
-            let mut store = Store::open(&location::store_folder()?)?;
-            store
-                .mark(&receiver, state, &prefixes)
-                .map_err(hint_id_error)?;
-        }
+        Command::Inbox { command } => match command {
+            InboxCommand::List {
+                receiver,
+                state,
+                selection,
+            } => {
+                let (filter, json) = selection.into_filter();
+                let store = Store::open(&location::store_folder()?)?;
+                let listing = store
+                    .inbox_list(&receiver, &state, &filter)
+                    .map_err(hint_id_error)?;
+                print_listing(&listing, json);
+            }
+            InboxCommand::Read(args) => mark(args, DeliveryState::Read)?,
+            InboxCommand::Archive(args) => mark(args, DeliveryState::Archived)?,
+            InboxCommand::Unread(args) => mark(args, DeliveryState::Unread)?,
+        },
     }
     Ok(())
 }

@@ -8,6 +8,8 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, 
 use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
+use crate::listing::ListEntry;
+
 /// A Message's id: a random UUID version 4 that snailbox generates (ADR 0001).
 #[derive(Clone)]
 pub struct MessageId(Uuid);
@@ -280,6 +282,13 @@ pub struct Delivery {
     pub state_changed_at: DateTime<Utc>,
 }
 
+/// A Message with the Delivery of it that `inbox list` found for one Receiver.
+pub struct InboxEntry {
+    pub message: Message,
+    pub state: DeliveryState,
+    pub state_changed_at: DateTime<Utc>,
+}
+
 /// A stored Message, with one `R` per Receiver in the order they were given: a `Name` where
 /// only the Receivers are read (`list`), a `Delivery` where their Delivery states are too
 /// (`show`).
@@ -406,6 +415,32 @@ impl Message {
     /// id and an RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
     pub fn to_list_json_value(&self) -> serde_json::Value {
         self.header_json_value(&self.receivers.iter().collect::<Vec<_>>())
+    }
+}
+
+impl ListEntry for InboxEntry {
+    fn id(&self) -> &MessageId {
+        &self.message.id
+    }
+
+    /// The line `list` prints for the Message, then the Delivery state and the time it last
+    /// changed, in the local time zone, as two more tab-separated fields.
+    fn to_list_line(&self) -> String {
+        format!(
+            "{}\t{}\t{}",
+            self.message.to_list_line(),
+            self.state.as_str(),
+            local_time(self.state_changed_at)
+        )
+    }
+
+    /// The object `list --json` holds for the Message, with `state` and `state_changed_at`
+    /// (RFC 3339 UTC).
+    fn to_list_json_value(&self) -> serde_json::Value {
+        let mut value = self.message.to_list_json_value();
+        value["state"] = serde_json::json!(self.state.as_str());
+        value["state_changed_at"] = serde_json::json!(rfc3339_utc(self.state_changed_at));
+        value
     }
 }
 

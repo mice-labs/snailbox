@@ -44,6 +44,22 @@ such as `bob (unread since 2026-11-28 09:00:00 +09:00)`, in local time; in JSON,
 Receivers' names and `deliveries` holds one object per Receiver, in the order given, with
 `to`, `state` and `state_changed_at` (RFC 3339 UTC). `list` prints no Delivery state.
 
+A Receiver lists their Inbox with `snailbox inbox list --as <name>`, which prints the Messages
+with a Delivery for that name, oldest stored first, as `list` does and with the flags `list` has
+except `--to`, since `--as` names the Receiver. Each text line ends with two more
+tab-separated fields, the Delivery state and the time it last changed in local time; each
+`--json` element gains `state` and `state_changed_at` (RFC 3339 UTC), inside the same object as
+`list --json`. A repeatable `--state unread|read|archived` keeps the Deliveries in any of the
+states named (every state when none is given), and an unknown value exits non-zero while the
+arguments are parsed. `--state` narrows the matches before `--limit` applies, so the left-out
+notice and its cursor count only Deliveries in those states. A missing or blank `--as` exits
+non-zero; a name with no Deliveries lists nothing and exits 0.
+
+```sh
+snailbox inbox list --as bob --state unread           # what bob has not read
+snailbox inbox list --as bob --state read --state unread --json
+```
+
 A Receiver marks their Deliveries with `snailbox inbox read`, `inbox archive` and `inbox unread`,
 each taking one or more Message ids or unique prefixes and a required `--as <name>`:
 

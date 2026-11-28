@@ -9,9 +9,11 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 
-use crate::listing::{Cursor, LeftOut, Listing};
+use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
 use crate::location;
-use crate::message::{Delivery, DeliveryState, IdPrefix, Message, MessageId, Name, NewMessage};
+use crate::message::{
+    Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
+};
 
 mod body;
 pub use body::{Body, BodySource};
@@ -249,50 +251,99 @@ impl Store {
         Ok(())
     }
 
-    /// The Messages matching `filter`, in the order this Store stored them, oldest first
-    /// (ADR 0001); creation time plays no part in the order. When the limit cuts the matches,
-    /// the oldest are kept if `after` is given and the newest otherwise, and the listing says
-    /// what was left out and where to continue.
-    pub fn list(&self, filter: &ListFilter) -> Result<Listing> {
+    /// The Messages matching `filter` that have `to` among their Receivers when `to` is given,
+    /// in the order this Store stored them, oldest first (ADR 0001); creation time plays no part
+    /// in the order. When the limit cuts the matches, the oldest are kept if `after` is given
+    /// and the newest otherwise, and the listing says what was left out and where to continue.
+    pub fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing> {
+        self.list_entries(
+            [LIST_OLDEST_SQL, LIST_NEWEST_SQL],
+            to,
+            None,
+            filter,
+            |row| message_from_row(row, names_from_json),
+        )
+    }
+
+    /// The Messages with a Delivery for `receiver` that match `filter`, each with that
+    /// Delivery's state and the time it last changed, ordered, limited and cut as `list` does.
+    /// A Delivery whose state is not among `states` is passed over before the limit applies;
+    /// no `states` passes over none.
+    pub fn inbox_list(
+        &self,
+        receiver: &Name,
+        states: &[DeliveryState],
+        filter: &ListFilter,
+    ) -> Result<Listing<InboxEntry>> {
+        let states = (!states.is_empty())
+            .then(|| serde_json::to_string(&states.iter().map(|s| s.as_str()).collect::<Vec<_>>()))
+            .transpose()
+            .context("cannot list the Inbox")?;
+        self.list_entries(
+            [INBOX_LIST_OLDEST_SQL, INBOX_LIST_NEWEST_SQL],
+            Some(receiver),
+            states.as_deref(),
+            filter,
+            |row| {
+                let changed_at: String = row.get("delivery_changed_at")?;
+                let state: String = row.get("delivery_state")?;
+                Ok(InboxEntry {
+                    message: message_from_row(row, names_from_json)?,
+                    state: state.parse().map_err(anyhow::Error::msg)?,
+                    state_changed_at: stored_time(&changed_at)?,
+                })
+            },
+        )
+    }
+
+    /// Runs the listing query in `sql` (`[oldest, newest]`, by the end the limit keeps), with
+    /// `to` as ?2 and `states` as ?9, and reads each row as an entry by `read_entry`.
+    fn list_entries<E: ListEntry>(
+        &self,
+        sql: [&str; 2],
+        to: Option<&Name>,
+        states: Option<&str>,
+        filter: &ListFilter,
+        read_entry: fn(&Row<'_>) -> Result<E>,
+    ) -> Result<Listing<E>> {
         let after = self.full_id_of(&filter.after, IdArgument::After)?;
         let before = self.full_id_of(&filter.before, IdArgument::Before)?;
         let upthread = self.full_id_of(&filter.upthread, IdArgument::Upthread)?;
         let downthread = self.full_id_of(&filter.downthread, IdArgument::Downthread)?;
         let thread = self.full_id_of(&filter.thread, IdArgument::Thread)?;
         let paging_forward = after.is_some();
-        let sql = if paging_forward {
-            LIST_OLDEST_SQL
-        } else {
-            LIST_NEWEST_SQL
-        };
-        let mut statement = self.connection.prepare(sql)?;
+        let [oldest, newest] = sql;
+        let mut statement =
+            self.connection
+                .prepare(if paging_forward { oldest } else { newest })?;
         let mut rows = statement.query(params![
             filter.from,
-            filter.to,
+            to,
             after,
             before,
             upthread,
             downthread,
             thread,
             filter.limit.count(),
+            states,
         ])?;
         let mut matched = 0;
-        let mut messages = Vec::new();
+        let mut entries = Vec::new();
         while let Some(row) = rows.next()? {
             matched = row.get("matched")?;
-            messages.push(message_from_row(row, names_from_json)?);
+            entries.push(read_entry(row)?);
         }
-        let count = matched - messages.len();
+        let count = matched - entries.len();
         // A limit is at least 1, so a listing that left Messages out kept at least one.
         let left_out = (count > 0).then(|| LeftOut {
             count,
             cursor: if paging_forward {
-                Cursor::After(messages.last().expect("a kept Message").id.clone())
+                Cursor::After(entries.last().expect("a kept Message").id().clone())
             } else {
-                Cursor::Before(messages.first().expect("a kept Message").id.clone())
+                Cursor::Before(entries.first().expect("a kept Message").id().clone())
             },
         });
-        Ok(Listing { messages, left_out })
+        Ok(Listing { entries, left_out })
     }
 }
 
@@ -382,10 +433,8 @@ fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
         .with_timezone(&Utc))
 }
 
-/// Which Messages `list` returns; a field left `None` does not narrow the result.
+/// Which Messages `list` and `inbox list` return; a field left `None` does not narrow the result.
 pub struct ListFilter {
-    /// Matches a Message that has this name among its Receivers.
-    pub to: Option<Name>,
     /// Matches a Message whose Sender is this name.
     pub from: Option<Name>,
     /// Matches only Messages this Store stored after the Message with this id or prefix.
@@ -515,13 +564,14 @@ const RESOLVE_ID_SQL: &str = concat!("SELECT id ", id_prefix_range!());
 
 /// The `list` query: ?1 Sender, ?2 Receiver, ?3 and ?4 the full ids of the --after and
 /// --before Messages, ?5, ?6 and ?7 the full ids that start the --upthread, --downthread and
-/// --thread filters, ?8 the limit; NULL leaves each out. `upthread` walks from each start to
+/// --thread filters, ?8 the limit, ?9 the Delivery states a Receiver's Delivery must be in, as a
+/// JSON array; NULL leaves each out. `$columns` and `$join` add to what a query reads. `upthread` walks from each start to
 /// the Messages it replies to and `downthread` to the Replies beneath it, each row tagged with
 /// the flag it started from, so several thread flags given together each narrow the result.
 /// `kept` cuts the matches to the limit from the end `$order` names, and `matched` counts
 /// every match, so the caller learns how many the limit left out.
 macro_rules! list_sql {
-    ($order:literal) => {
+    ($order:literal, $columns:expr, $join:expr) => {
         concat!(
             "WITH RECURSIVE
              upthread(flag, id) AS (
@@ -540,7 +590,9 @@ macro_rules! list_sql {
                  WHERE (?1 IS NULL OR sender = ?1)
                    AND (?2 IS NULL OR EXISTS (
                         SELECT 1 FROM deliveries
-                        WHERE deliveries.seq = messages.seq AND deliveries.name = ?2))
+                        WHERE deliveries.seq = messages.seq AND deliveries.name = ?2
+                          AND (?9 IS NULL
+                               OR deliveries.state IN (SELECT value FROM json_each(?9)))))
                    AND (?3 IS NULL OR seq > (SELECT seq FROM messages WHERE id = ?3))
                    AND (?4 IS NULL OR seq < (SELECT seq FROM messages WHERE id = ?4))
                    AND (?5 IS NULL OR id IN (SELECT id FROM upthread WHERE flag = 'upthread'))
@@ -553,15 +605,35 @@ macro_rules! list_sql {
             " LIMIT coalesce(?8, -1)) ",
             select_message!(
                 receiver_names!(),
-                ", kept.matched FROM kept JOIN messages ON messages.seq = kept.seq
-                 ORDER BY messages.seq"
+                concat!(
+                    ", kept.matched",
+                    $columns,
+                    " FROM kept JOIN messages ON messages.seq = kept.seq",
+                    $join,
+                    " ORDER BY messages.seq"
+                )
             )
         )
     };
 }
 
-const LIST_OLDEST_SQL: &str = list_sql!("ASC");
-const LIST_NEWEST_SQL: &str = list_sql!("DESC");
+const LIST_OLDEST_SQL: &str = list_sql!("ASC", "", "");
+const LIST_NEWEST_SQL: &str = list_sql!("DESC", "", "");
+
+// `inbox list` also reads the one Delivery of each Message that ?2 names, which the filter on
+// ?2 and ?9 has already shown is there and in a state asked for.
+macro_rules! inbox_columns {
+    () => {
+        ", mine.state AS delivery_state, mine.state_changed_at AS delivery_changed_at"
+    };
+}
+macro_rules! inbox_join {
+    () => {
+        " JOIN deliveries AS mine ON mine.seq = messages.seq AND mine.name = ?2"
+    };
+}
+const INBOX_LIST_OLDEST_SQL: &str = list_sql!("ASC", inbox_columns!(), inbox_join!());
+const INBOX_LIST_NEWEST_SQL: &str = list_sql!("DESC", inbox_columns!(), inbox_join!());
 
 #[cfg(test)]
 mod test_folder {
@@ -605,7 +677,6 @@ mod rule_tests {
 
     fn unfiltered(limit: Limit) -> ListFilter {
         ListFilter {
-            to: None,
             from: None,
             after: None,
             before: None,
@@ -638,9 +709,11 @@ mod rule_tests {
         let mut store = Store::open(folder.path()).expect("the Store opens");
         store_messages(&mut store, 52);
 
-        let listing = store.list(&unfiltered(Limit::default())).expect("lists");
+        let listing = store
+            .list(None, &unfiltered(Limit::default()))
+            .expect("lists");
 
-        assert_eq!(listing.messages.len(), 50);
+        assert_eq!(listing.entries.len(), 50);
         assert_eq!(listing.left_out.expect("two were left out").count, 2);
     }
 
@@ -674,7 +747,7 @@ mod rule_tests {
                 .err()
                 .expect("show refuses");
             let listed = store
-                .list(&unfiltered(Limit::default()))
+                .list(None, &unfiltered(Limit::default()))
                 .err()
                 .expect("list refuses");
 

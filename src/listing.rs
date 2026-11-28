@@ -1,5 +1,5 @@
-//! What `list` found, and the forms it prints in: text lines with a notice, and one JSON
-//! object.
+//! What `list` and `inbox list` found, and the forms they print in: text lines with a notice,
+//! and one JSON object.
 
 use crate::message::{Message, MessageId};
 
@@ -9,9 +9,33 @@ use crate::message::{Message, MessageId};
 pub const AFTER_FLAG: &str = "--after";
 pub const BEFORE_FLAG: &str = "--before";
 
-/// What `list` found: the Messages returned, oldest first, and what the limit cut.
-pub struct Listing {
-    pub messages: Vec<Message>,
+/// One line of a listing: a Message `list` found, or a Message with the Delivery `inbox list`
+/// found for it.
+pub trait ListEntry {
+    fn id(&self) -> &MessageId;
+    /// The entry's line of text output, without its line feed.
+    fn to_list_line(&self) -> String;
+    /// The entry's element of `messages` in JSON output.
+    fn to_list_json_value(&self) -> serde_json::Value;
+}
+
+impl ListEntry for Message {
+    fn id(&self) -> &MessageId {
+        &self.id
+    }
+
+    fn to_list_line(&self) -> String {
+        Message::to_list_line(self)
+    }
+
+    fn to_list_json_value(&self) -> serde_json::Value {
+        Message::to_list_json_value(self)
+    }
+}
+
+/// What a listing found: the entries returned, oldest first, and what the limit cut.
+pub struct Listing<E = Message> {
+    pub entries: Vec<E>,
     /// `None` when the limit cut nothing.
     pub left_out: Option<LeftOut>,
 }
@@ -71,13 +95,13 @@ impl LeftOut {
     }
 }
 
-impl Listing {
-    /// One `Message::to_list_line` per Message, each ending in a line feed, then the left-out
+impl<E: ListEntry> Listing<E> {
+    /// One `ListEntry::to_list_line` per entry, each ending in a line feed, then the left-out
     /// notice as a last line when the limit cut Messages.
     pub fn to_text(&self) -> String {
         let mut text = String::new();
-        for message in &self.messages {
-            text.push_str(&message.to_list_line());
+        for entry in &self.entries {
+            text.push_str(&entry.to_list_line());
             text.push('\n');
         }
         if let Some(left_out) = &self.left_out {
@@ -88,14 +112,10 @@ impl Listing {
     }
 
     /// One JSON object, whether or not the limit cut anything: `messages` (as
-    /// `Message::to_list_json_value`), `left_out` (the count, 0 for none) and `next` (the
+    /// `ListEntry::to_list_json_value`), `left_out` (the count, 0 for none) and `next` (the
     /// flag and id that read them, null for none).
     pub fn to_json(&self) -> String {
-        let messages: Vec<_> = self
-            .messages
-            .iter()
-            .map(Message::to_list_json_value)
-            .collect();
+        let messages: Vec<_> = self.entries.iter().map(E::to_list_json_value).collect();
         serde_json::json!({
             "messages": messages,
             "left_out": self.left_out.as_ref().map_or(0, |left_out| left_out.count),

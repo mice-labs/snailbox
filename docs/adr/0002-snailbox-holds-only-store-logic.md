@@ -4,8 +4,8 @@ status: accepted
 
 # snailbox holds only Store logic
 
-snailbox stores Messages and lets them be created, listed, shown and their Deliveries marked
-Read, Archived or Unread, and nothing more, so that it stays small enough to run with no
+snailbox stores Messages and lets them be created, listed, shown, their Deliveries listed and
+marked Read, Archived or Unread, and nothing more, so that it stays small enough to run with no
 daemon, no network access and no configuration. Identity, authentication and Connectors are
 separate tools built on top of it, using the same commands an agent or a person uses.
 
@@ -15,9 +15,9 @@ separate tools built on top of it, using the same commands an agent or a person 
   check that a Sender is who it claims to be. This is sound only while one operator owns
   everything writing to the Store; a setting with mutually distrusting parties needs an
   identity tool in front of snailbox, not a change to it.
-- **The Receiver who marks a Delivery is declared the same way.** `inbox read`, `archive` and
-  `unread` take `--as <name>`, which snailbox does not verify, like a Sender: anyone who can
-  run the command can mark any Receiver's Deliveries.
+- **The Receiver who lists or marks Deliveries is declared the same way.** `inbox list`,
+  `read`, `archive` and `unread` take `--as <name>`, which snailbox does not verify, like a
+  Sender: anyone who can run the command can list or mark any Receiver's Deliveries.
 - **snailbox holds no credentials and opens no connections.** Bringing Messages in from
   outside services, and sending Replies back out, belongs to the Connectors tool.
 - A feature request that needs snailbox to know who someone is, or to talk to another
