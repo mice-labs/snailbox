@@ -6,7 +6,7 @@ mod store;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::{Args, Parser, Subcommand};
 
 use listing::{AFTER_FLAG, BEFORE_FLAG};
@@ -55,7 +55,7 @@ enum Command {
         /// The Sender's name
         #[arg(long)]
         from: Name,
-        /// A Receiver's name; repeat for each Receiver
+        /// A Receiver's name; repeat for each Receiver, naming each once
         #[arg(long, required = true)]
         to: Vec<Name>,
         /// The Message's subject
@@ -168,6 +168,13 @@ fn run(command: Command) -> Result<()> {
             body_source,
             reply_to,
         } => {
+            if let Some(repeated) = to
+                .iter()
+                .enumerate()
+                .find_map(|(index, name)| to[..index].contains(name).then_some(name))
+            {
+                bail!("--to names {repeated} more than once; give each Receiver once");
+            }
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;

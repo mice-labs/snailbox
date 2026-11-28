@@ -10,7 +10,7 @@ services and sends replies back out.
 
 **Store**:
 The one place Messages are kept for one user on one machine, shared by every agent and
-person sending or receiving there.
+person sending or receiving there. It holds every Receiver's Inbox.
 _Avoid_: inbox (for the whole Store), mailbox, queue, database
 
 **Message**:

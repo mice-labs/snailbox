@@ -18,7 +18,8 @@ snailbox list --thread "${id:0:8}"             # the Thread a Message belongs to
 user or Git identity), at least one `--to` and `--subject`; without them, or with a blank
 `--from`, `--to` or `--subject`, it exits non-zero with an error on standard error; `list`
 refuses a blank `--from` or `--to` the same way, while a name that matches nothing lists
-nothing and exits 0.
+nothing and exits 0. A Message names each Receiver once: `create` given the same `--to` name
+twice exits non-zero with an error on standard error naming it, and stores nothing.
 The body comes from at most one of `--body <text>`, `--body-file <path>` or `--stdin` (its
 Body source), so long text needs no shell quoting:
 
@@ -33,6 +34,15 @@ anything cannot store a blank Message (one that failed after printing some text 
 a body). With no Body source the Message has no body. Subject and body have no length cap of
 snailbox's own; the operating system limits the total size of the command-line arguments,
 which caps `--subject` and `--body` but not `--body-file` or `--stdin`.
+
+Each Message has one Delivery for each of its Receivers, holding that Receiver's Delivery
+state: `unread`, `read` or `archived` (handled, which counts as read). `create` makes every
+Delivery `unread`, with the Message's creation time as the time its state last changed.
+`show` prints each Receiver with its Delivery state and that time, and never changes either:
+in text, one `To:` line per Receiver, such as
+`bob (unread since 2026-11-28 09:00:00 +09:00)`, in local time; in JSON, `to` keeps the
+Receivers' names and `deliveries` holds one object per Receiver, in the order given, with
+`to`, `state` and `state_changed_at` (RFC 3339 UTC). `list` prints no Delivery state.
 
 `create` prints only the new Message's full id, a random UUID version 4. `--reply-to` stores
 the Message as a Reply to the named Message, and `show` prints a Reply's parent id (a

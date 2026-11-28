@@ -1,16 +1,15 @@
 //! The Store's database file as these tests write it by hand: a database file holding the
-//! Store's tables without their indexes, and without COLLATE NOCASE on messages.id, still
-//! opens and lists, and gains the indexes on that open, and still shows a Message's body and
-//! parent; and a stored creation time that is not an RFC 3339 time, one with no offset
-//! included, fails `show` and `list` with an error saying so; and a stored id that is not a
-//! Message id fails `show`, `create --reply-to` and `list --after` with rusqlite's conversion
-//! error, as a stored parent that is not one fails `show`; and a blank stored Receiver name
-//! fails `show` and `list` with an error saying the Store holds malformed Receivers. These
-//! tests write the database file directly, since the command line cannot produce an index-less
-//! Store, a malformed time, a malformed id or a blank Receiver name; everything they check is
-//! the built binary's output, apart from the index names, which only the file shows. Every id
-//! they store or look up is in one letter case, so the missing collation changes none of their
-//! results.
+//! Store's tables without their indexes still opens and lists, and gains the indexes on that
+//! open, and still shows a Message's body and parent; and a stored creation time that is not an
+//! RFC 3339 time, one with no offset included, fails `show` and `list` with an error saying so;
+//! and a stored id that is not a Message id fails `show`, `create --reply-to` and `list
+//! --after` with rusqlite's conversion error, as a stored parent that is not one fails `show`;
+//! and a blank stored Receiver name fails `show` and `list`, and a stored Delivery state or
+//! state change time that is malformed fails `show`, each with an error saying the Store holds
+//! malformed Receivers. These tests write the database file directly, since the command line
+//! cannot produce an index-less Store, a malformed time, id or Delivery state, or a blank
+//! Receiver name; everything they check is the built binary's output, apart from the index
+//! names, which only the file shows.
 
 mod common;
 
@@ -20,24 +19,25 @@ use common::{create, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME};
 use rusqlite::Connection;
 
 // The Store's tables with none of the indexes on messages.parent, messages.sender and
-// receivers.name, a Store the command line cannot produce, so the tests write it by hand.
-// Unlike the Store's own schema, it leaves messages.id without COLLATE NOCASE, which no test
-// here depends on.
+// deliveries.name, a Store the command line cannot produce, so the tests write it by hand.
 const SCHEMA_WITHOUT_INDEXES: &str = "
     CREATE TABLE messages (
         seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-        id         TEXT NOT NULL UNIQUE,
+        id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
         sender     TEXT NOT NULL,
         subject    TEXT NOT NULL,
         body       TEXT,
         created_at TEXT NOT NULL,
         parent     TEXT REFERENCES messages (id)
     );
-    CREATE TABLE receivers (
-        seq      INTEGER NOT NULL REFERENCES messages (seq),
-        position INTEGER NOT NULL,
-        name     TEXT NOT NULL,
-        PRIMARY KEY (seq, position)
+    CREATE TABLE deliveries (
+        seq              INTEGER NOT NULL REFERENCES messages (seq),
+        position         INTEGER NOT NULL,
+        name             TEXT NOT NULL,
+        state            TEXT NOT NULL,
+        state_changed_at TEXT NOT NULL,
+        PRIMARY KEY (seq, position),
+        UNIQUE (seq, name)
     );
 ";
 
@@ -48,8 +48,12 @@ fn database(home: &Path) -> PathBuf {
     home.join(DATABASE_FILE_NAME)
 }
 
+/// The time each Delivery `write_store_without_indexes` stores last changed state.
+const STATE_CHANGED_AT: &str = "2026-11-26T01:02:03Z";
+
 /// Writes a Store with the index-less schema holding a Message and a Reply to it, each with
-/// `created_at` as its stored creation time.
+/// `created_at` as its stored creation time and one Unread Delivery changed at
+/// `STATE_CHANGED_AT`.
 fn write_store_without_indexes(home: &Path, created_at: &str) {
     let connection = Connection::open(database(home)).expect("the test can create the Store");
     connection
@@ -60,8 +64,9 @@ fn write_store_without_indexes(home: &Path, created_at: &str) {
             "INSERT INTO messages (id, sender, subject, body, created_at, parent) VALUES
                  ('{ROOT_ID}', 'alice', 'root', NULL, '{created_at}', NULL),
                  ('{REPLY_ID}', 'bob', 'reply', 'ok', '{created_at}', '{ROOT_ID}');
-             INSERT INTO receivers (seq, position, name) VALUES
-                 (1, 0, 'bob'), (2, 0, 'alice');"
+             INSERT INTO deliveries (seq, position, name, state, state_changed_at) VALUES
+                 (1, 0, 'bob', 'unread', '{STATE_CHANGED_AT}'),
+                 (2, 0, 'alice', 'unread', '{STATE_CHANGED_AT}');"
         ))
         .expect("the rows insert");
 }
@@ -84,9 +89,9 @@ fn index_names(home: &Path) -> Vec<String> {
 }
 
 const EXPECTED_INDEXES: [&str; 3] = [
+    "deliveries_by_name",
     "messages_by_parent",
     "messages_by_sender",
-    "receivers_by_name",
 ];
 
 #[test]
@@ -226,20 +231,75 @@ fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
     write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
     Connection::open(database(home.path()))
         .expect("the Store opens")
-        .execute_batch("UPDATE receivers SET name = '' WHERE seq = 1;")
+        .execute_batch("UPDATE deliveries SET name = '' WHERE seq = 1;")
         .expect("the receiver name updates");
 
-    for args in [&["show", ROOT_ID][..], &["list"][..]] {
+    for (args, receivers) in [
+        (
+            &["show", ROOT_ID][..],
+            &format!(r#"[{{"name":"","state":"unread","state_changed_at":"{STATE_CHANGED_AT}"}}]"#)
+                [..],
+        ),
+        (&["list"][..], r#"[""]"#),
+    ] {
         let output = snailbox(home.path(), args);
 
         assert!(!output.status.success(), "{args:?} succeeded");
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
         assert!(
-            stderr(&output).starts_with("snailbox: the Store holds malformed Receivers [\"\"]: "),
+            stderr(&output).starts_with(&format!(
+                "snailbox: the Store holds malformed Receivers {receivers}: the name is blank"
+            )),
             "{args:?} stderr was {}",
             stderr(&output)
         );
     }
+}
+
+/// Asserts that `show` fails on a Store whose root Message's Delivery has `column` set to
+/// `stored`, with an error quoting that Delivery and ending with `reason`.
+fn assert_show_rejects_delivery(name: &str, column: &str, stored: &str, reason: &str) {
+    let home = TempFolder::new(name);
+    write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
+    Connection::open(database(home.path()))
+        .expect("the Store opens")
+        .execute(
+            &format!("UPDATE deliveries SET {column} = ?1 WHERE seq = 1"),
+            [stored],
+        )
+        .expect("the Delivery updates");
+
+    let output = snailbox(home.path(), &["show", ROOT_ID]);
+
+    assert!(!output.status.success(), "show succeeded");
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.starts_with("snailbox: the Store holds malformed Receivers [{")
+            && stderr.contains(stored)
+            && stderr.trim_end().ends_with(reason),
+        "stderr was {stderr}"
+    );
+}
+
+#[test]
+fn a_stored_delivery_state_that_is_not_one_fails_show_saying_so() {
+    assert_show_rejects_delivery(
+        "file-malformed-state",
+        "state",
+        "seen",
+        "seen is not a Delivery state",
+    );
+}
+
+#[test]
+fn a_malformed_state_change_time_fails_show_saying_so() {
+    assert_show_rejects_delivery(
+        "file-malformed-state-time",
+        "state_changed_at",
+        "yesterday",
+        "the Store holds a malformed time yesterday: premature end of input",
+    );
 }
 
 #[test]

@@ -173,17 +173,13 @@ fn to_matches_a_message_also_addressed_to_others() {
 }
 
 #[test]
-fn to_matches_a_later_or_repeated_receiver_and_lists_the_message_once() {
+fn to_matches_a_later_receiver() {
     let home = TempFolder::new("list-to-later");
     let three = store_message(&home, "alice", &["bob", "carol", "dave"], "three");
-    let repeated = store_message(&home, "alice", &["erin", "dave", "erin"], "repeated");
+    let second = store_message(&home, "alice", &["erin", "dave"], "second");
     store_message(&home, "alice", &["bob"], "only bob");
 
-    assert_eq!(
-        listed_ids(&home, &["--to", "dave"]),
-        [three, repeated.clone()]
-    );
-    assert_eq!(listed_ids(&home, &["--to", "erin"]), [repeated]);
+    assert_eq!(listed_ids(&home, &["--to", "dave"]), [three, second]);
 }
 
 #[test]

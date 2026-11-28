@@ -11,7 +11,7 @@ use rusqlite::{params, Connection, Row, TransactionBehavior};
 
 use crate::listing::{Cursor, LeftOut, Listing};
 use crate::location;
-use crate::message::{IdPrefix, Message, MessageId, Name, NewMessage};
+use crate::message::{Delivery, DeliveryState, IdPrefix, Message, MessageId, Name, NewMessage};
 
 mod body;
 pub use body::{Body, BodySource};
@@ -39,7 +39,10 @@ const WRITER_WAIT: Duration = Duration::from_secs(30);
 // checks the foreign key under the referenced column's collation, so it compares in NOCASE; of
 // the thread joins, the upthread one (messages.id = upthread.id) compares in NOCASE and the
 // downthread one (messages.parent = downthread.id) compares exactly, which is safe because
-// parent is only ever written from an id already stored.
+// parent is only ever written from an id already stored. `deliveries` holds one row per
+// Receiver of a Message, in the order the Receivers were given (`position`); a Message names
+// each Receiver once, so (seq, name) is unique. `state` is a Delivery state's text and
+// `state_changed_at` RFC 3339 text in UTC, like `created_at`.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS messages (
         seq        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,15 +53,18 @@ const SCHEMA: &str = "
         created_at TEXT NOT NULL,
         parent     TEXT REFERENCES messages (id)
     );
-    CREATE TABLE IF NOT EXISTS receivers (
-        seq      INTEGER NOT NULL REFERENCES messages (seq),
-        position INTEGER NOT NULL,
-        name     TEXT NOT NULL,
-        PRIMARY KEY (seq, position)
+    CREATE TABLE IF NOT EXISTS deliveries (
+        seq              INTEGER NOT NULL REFERENCES messages (seq),
+        position         INTEGER NOT NULL,
+        name             TEXT NOT NULL,
+        state            TEXT NOT NULL,
+        state_changed_at TEXT NOT NULL,
+        PRIMARY KEY (seq, position),
+        UNIQUE (seq, name)
     );
     CREATE INDEX IF NOT EXISTS messages_by_parent ON messages (parent);
     CREATE INDEX IF NOT EXISTS messages_by_sender ON messages (sender);
-    CREATE INDEX IF NOT EXISTS receivers_by_name ON receivers (name);
+    CREATE INDEX IF NOT EXISTS deliveries_by_name ON deliveries (name);
 ";
 
 pub struct Store {
@@ -150,7 +156,10 @@ impl Store {
         let receivers =
             serde_json::to_string(&new.receivers).context("cannot store the Message")?;
         transaction
-            .execute(INSERT_RECEIVERS_SQL, params![seq, receivers])
+            .execute(
+                INSERT_DELIVERIES_SQL,
+                params![seq, receivers, DeliveryState::Unread, created_at],
+            )
             .context("cannot store the Message")?;
         transaction.commit().context("cannot store the Message")?;
         Ok(id)
@@ -158,11 +167,13 @@ impl Store {
 
     /// The one Message whose id starts with `prefix` (ADR 0001); fails when no Message or
     /// several do, listing the several.
-    fn resolve(&self, prefix: &IdPrefix) -> Result<Message> {
+    fn resolve(&self, prefix: &IdPrefix) -> Result<Message<Delivery>> {
         let mut statement = self.connection.prepare(RESOLVE_SQL)?;
         let matches = statement
-            .query_and_then([prefix.as_str()], message_from_row)?
-            .collect::<Result<Vec<Message>>>()?;
+            .query_and_then([prefix.as_str()], |row| {
+                message_from_row(row, deliveries_from_json)
+            })?
+            .collect::<Result<Vec<_>>>()?;
         one_of(prefix, matches, |message| message.id.to_string())
     }
 
@@ -190,8 +201,8 @@ impl Store {
     }
 
     /// The Message whose id is, or is the only one to start with, `prefix`; fails when no
-    /// Message does or several do.
-    pub fn show(&self, prefix: &IdPrefix) -> Result<Message> {
+    /// Message does or several do. It reads each Receiver's Delivery and writes nothing.
+    pub fn show(&self, prefix: &IdPrefix) -> Result<Message<Delivery>> {
         named_by(self.resolve(prefix), IdArgument::Show)
     }
 
@@ -226,7 +237,7 @@ impl Store {
         let mut messages = Vec::new();
         while let Some(row) = rows.next()? {
             matched = row.get("matched")?;
-            messages.push(message_from_row(row)?);
+            messages.push(message_from_row(row, names_from_json)?);
         }
         let count = matched - messages.len();
         // A limit is at least 1, so a listing that left Messages out kept at least one.
@@ -271,12 +282,16 @@ fn named_by<T>(result: Result<T>, argument: IdArgument) -> Result<T> {
     })
 }
 
-/// The Message a row of `select_message!` holds, its Receivers read from the JSON array the
-/// query aggregates.
-fn message_from_row(row: &Row<'_>) -> Result<Message> {
+/// The Message a row of `select_message!` holds, its Receivers read by `read_receivers` from
+/// the JSON array the query aggregates.
+fn message_from_row<R>(
+    row: &Row<'_>,
+    read_receivers: fn(&str) -> Result<Vec<R>>,
+) -> Result<Message<R>> {
     let receivers_json: String = row.get("receivers")?;
-    let receivers: Vec<Name> = serde_json::from_str(&receivers_json)
+    let receivers = read_receivers(&receivers_json)
         .with_context(|| format!("the Store holds malformed Receivers {receivers_json}"))?;
+    let created_at: String = row.get("created_at")?;
     Ok(Message {
         id: row.get("id")?,
         sender: row.get("sender")?,
@@ -284,17 +299,42 @@ fn message_from_row(row: &Row<'_>) -> Result<Message> {
         subject: row.get("subject")?,
         body: row.get("body")?,
         parent: row.get("parent")?,
-        created_at: created_at_from_row(row)?,
+        created_at: stored_time(&created_at)?,
     })
 }
 
-/// The row's creation time, read as strict RFC 3339; a stored text that is not one fails with
-/// an error quoting it, and a value that is not text fails with rusqlite's column type error.
-/// Parsed here rather than by rusqlite's chrono `FromSql`, which also accepts a time with no
-/// offset.
-fn created_at_from_row(row: &Row<'_>) -> Result<DateTime<Utc>> {
-    let stored: String = row.get("created_at")?;
-    Ok(DateTime::parse_from_rfc3339(&stored)
+/// The Receivers' names `RECEIVER_NAMES` aggregates.
+fn names_from_json(json: &str) -> Result<Vec<Name>> {
+    Ok(serde_json::from_str(json)?)
+}
+
+/// A Delivery as `RECEIVER_DELIVERIES` aggregates it, before its state and time are parsed.
+#[derive(serde::Deserialize)]
+struct StoredDelivery {
+    name: Name,
+    state: String,
+    state_changed_at: String,
+}
+
+/// The Deliveries `RECEIVER_DELIVERIES` aggregates.
+fn deliveries_from_json(json: &str) -> Result<Vec<Delivery>> {
+    serde_json::from_str::<Vec<StoredDelivery>>(json)?
+        .into_iter()
+        .map(|stored| {
+            Ok(Delivery {
+                receiver: stored.name,
+                state: stored.state.parse().map_err(anyhow::Error::msg)?,
+                state_changed_at: stored_time(&stored.state_changed_at)?,
+            })
+        })
+        .collect()
+}
+
+/// A stored time, read as strict RFC 3339; a text that is not one fails with an error quoting
+/// it. Parsed here rather than by rusqlite's chrono `FromSql`, which also accepts a time with
+/// no offset.
+fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
+    Ok(DateTime::parse_from_rfc3339(stored)
         .with_context(|| format!("the Store holds a malformed time {stored}"))?
         .with_timezone(&Utc))
 }
@@ -359,28 +399,47 @@ impl std::str::FromStr for Limit {
 }
 
 /// Prepends the SELECT that reads a whole Message, its Receivers aggregated in position order
-/// as a JSON array: a Receiver name can hold a comma, so a separator-joined string would not
-/// split back (snailbox-6vk). The ORDER BY inside json_group_array needs SQLite 3.44 or later,
-/// which holds because rusqlite's `bundled` feature (Cargo.toml) compiles in its own newer
-/// SQLite; linked against an older system SQLite the query would fail to prepare. `format!`
-/// cannot build a const, so the join is `concat!`, which takes literals only.
+/// as a JSON array of `$receiver`, one per Delivery row: a Receiver name can hold a comma, so a
+/// separator-joined string would not split back (snailbox-6vk). The ORDER BY inside
+/// json_group_array needs SQLite 3.44 or later, which holds because rusqlite's `bundled`
+/// feature (Cargo.toml) compiles in its own newer SQLite; linked against an older system SQLite
+/// the query would fail to prepare. `format!` cannot build a const, so the join is `concat!`,
+/// which takes literals only.
 macro_rules! select_message {
-    ($tail:expr) => {
+    ($receiver:expr, $tail:expr) => {
         concat!(
             "SELECT messages.id, messages.sender, messages.subject, messages.body, ",
             "messages.created_at, messages.parent, ",
-            "(SELECT json_group_array(name ORDER BY position) FROM receivers ",
-            "WHERE receivers.seq = messages.seq) AS receivers ",
+            "(SELECT json_group_array(",
+            $receiver,
+            " ORDER BY position) FROM deliveries ",
+            "WHERE deliveries.seq = messages.seq) AS receivers ",
             $tail
         )
     };
 }
 
-// ?1 is the Message's seq and ?2 its Receivers as a JSON array; json_each's key is the index,
-// which is the position. last_insert_rowid() inside the SELECT would advance with each
-// receivers row, so the Message's seq is bound.
-const INSERT_RECEIVERS_SQL: &str = "INSERT INTO receivers (seq, position, name)
-     SELECT ?1, key, value FROM json_each(?2)";
+/// Each Receiver as its name alone, which `names_from_json` reads.
+macro_rules! receiver_names {
+    () => {
+        "name"
+    };
+}
+
+/// Each Receiver as its Delivery, which `deliveries_from_json` reads.
+macro_rules! receiver_deliveries {
+    () => {
+        "json_object('name', name, 'state', state, 'state_changed_at', state_changed_at)"
+    };
+}
+
+// ?1 is the Message's seq, ?2 its Receivers as a JSON array, ?3 the Delivery state and ?4 the
+// time each new Delivery starts with; json_each's key is the index, which is the position.
+// last_insert_rowid() inside the SELECT would advance with each deliveries row, so the
+// Message's seq is bound.
+const INSERT_DELIVERIES_SQL: &str =
+    "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+     SELECT ?1, key, value, ?3, ?4 FROM json_each(?2)";
 
 // A prefix match written as a range on id, the form the unique index on id serves (the test
 // the_prefix_range_searches_the_unique_index_on_id records its plan). id is COLLATE NOCASE,
@@ -393,7 +452,7 @@ macro_rules! id_prefix_range {
     };
 }
 
-const RESOLVE_SQL: &str = select_message!(id_prefix_range!());
+const RESOLVE_SQL: &str = select_message!(receiver_deliveries!(), id_prefix_range!());
 
 const RESOLVE_ID_SQL: &str = concat!("SELECT id ", id_prefix_range!());
 
@@ -423,8 +482,8 @@ macro_rules! list_sql {
                  SELECT seq, count(*) OVER () FROM messages
                  WHERE (?1 IS NULL OR sender = ?1)
                    AND (?2 IS NULL OR EXISTS (
-                        SELECT 1 FROM receivers
-                        WHERE receivers.seq = messages.seq AND receivers.name = ?2))
+                        SELECT 1 FROM deliveries
+                        WHERE deliveries.seq = messages.seq AND deliveries.name = ?2))
                    AND (?3 IS NULL OR seq > (SELECT seq FROM messages WHERE id = ?3))
                    AND (?4 IS NULL OR seq < (SELECT seq FROM messages WHERE id = ?4))
                    AND (?5 IS NULL OR id IN (SELECT id FROM upthread WHERE flag = 'upthread'))
@@ -436,6 +495,7 @@ macro_rules! list_sql {
             $order,
             " LIMIT coalesce(?8, -1)) ",
             select_message!(
+                receiver_names!(),
                 ", kept.matched FROM kept JOIN messages ON messages.seq = kept.seq
                  ORDER BY messages.seq"
             )
@@ -544,11 +604,11 @@ mod rule_tests {
             store
                 .connection
                 .execute(
-                    "INSERT INTO receivers (seq, position, name)
-                     SELECT seq, 0, 'bob' FROM messages WHERE id = ?1",
+                    "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+                     SELECT seq, 0, 'bob', 'unread', created_at FROM messages WHERE id = ?1",
                     [stored_id],
                 )
-                .expect("the Receiver is stored");
+                .expect("the Delivery is stored");
 
             let shown = store
                 .show(&stored_id[..8].parse().expect("a prefix"))
@@ -585,10 +645,11 @@ mod rule_tests {
     }
 }
 
-// These tests pin the guarantee that a Store refuses a row whose REFERENCES name nothing, not
-// the foreign_keys pragma Store::open sets: on rusqlite's `bundled` build, which defaults the
-// pragma on, they pass without it too. They test at the database because the CLI never writes
-// such a row.
+// These tests pin the schema's guarantees: a Store refuses a row whose REFERENCES name nothing
+// and a second Delivery for one Message and name, and matches and searches ids as the schema
+// comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
+// Store::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
+// without it too. They test at the database because the CLI never writes such a row.
 #[cfg(test)]
 mod tests {
     use super::test_folder::TempFolder;
@@ -686,16 +747,42 @@ mod tests {
         );
     }
 
+    const INSERT_DELIVERY_SQL: &str =
+        "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+         VALUES (?1, ?2, 'bob', 'unread', '2026-11-27T00:00:00Z')";
+
     #[test]
-    fn a_receiver_whose_seq_names_no_message_is_refused() {
-        let folder = TempFolder::new("fk-receiver");
+    fn a_delivery_for_a_message_that_is_not_stored_is_refused() {
+        let folder = TempFolder::new("fk-delivery");
         let store = Store::open(folder.path()).expect("the Store opens");
 
-        let result = store.connection.execute(
-            "INSERT INTO receivers (seq, position, name) VALUES (999, 0, 'bob')",
-            [],
-        );
+        let result = store.connection.execute(INSERT_DELIVERY_SQL, [999, 0]);
 
         assert_foreign_key_refused(result);
+    }
+
+    #[test]
+    fn a_second_delivery_for_the_same_message_and_name_is_refused() {
+        let (_folder, store) = store_holding_one_message("unique-delivery");
+        let seq: i64 = store
+            .connection
+            .query_row("SELECT seq FROM messages", [], |row| row.get("seq"))
+            .expect("the Message's seq reads");
+        store
+            .connection
+            .execute(INSERT_DELIVERY_SQL, [seq, 0])
+            .expect("the first Delivery is stored");
+
+        let error = store
+            .connection
+            .execute(INSERT_DELIVERY_SQL, [seq, 1])
+            .expect_err("the second Delivery is refused");
+
+        assert!(
+            error
+                .to_string()
+                .contains("UNIQUE constraint failed: deliveries.seq, deliveries.name"),
+            "the insert failed for another reason: {error}"
+        );
     }
 }

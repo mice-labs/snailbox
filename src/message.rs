@@ -93,7 +93,7 @@ impl std::str::FromStr for IdPrefix {
 /// one from the Store or from JSON applies the same rule. With `serde_json` it serializes as
 /// its bare text, because serde_json writes a newtype struct as its field (another format may
 /// wrap it), and `#[serde(transparent)]` cannot be combined with `try_from`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Name(String);
 
@@ -214,10 +214,58 @@ pub struct NewMessage {
     pub reply_to: Option<IdPrefix>,
 }
 
-pub struct Message {
+/// Where a Delivery stands for its Receiver. It is kept, read and printed as the text
+/// `as_str` gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliveryState {
+    Unread,
+    Read,
+    Archived,
+}
+
+impl DeliveryState {
+    const ALL: [Self; 3] = [Self::Unread, Self::Read, Self::Archived];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unread => "unread",
+            Self::Read => "read",
+            Self::Archived => "archived",
+        }
+    }
+}
+
+impl std::str::FromStr for DeliveryState {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|state| state.as_str() == text)
+            .ok_or_else(|| format!("{text} is not a Delivery state"))
+    }
+}
+
+impl ToSql for DeliveryState {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(self.as_str()))
+    }
+}
+
+/// A Message as it stands for one of its Receivers.
+pub struct Delivery {
+    pub receiver: Name,
+    pub state: DeliveryState,
+    pub state_changed_at: DateTime<Utc>,
+}
+
+/// A stored Message, with one `R` per Receiver in the order they were given: a `Name` where
+/// only the Receivers are read (`list`), a `Delivery` where their Delivery states are too
+/// (`show`).
+pub struct Message<R = Name> {
     pub id: MessageId,
     pub sender: Name,
-    pub receivers: Vec<Name>,
+    pub receivers: Vec<R>,
     pub subject: Subject,
     pub body: Option<String>,
     pub parent: Option<MessageId>,
@@ -229,27 +277,57 @@ fn one_line(text: &str) -> String {
     text.replace(['\t', '\r', '\n'], " ")
 }
 
-impl Message {
+/// `time` in the local time zone, which chrono reads from `TZ` or else the system setting.
+fn local_time(time: DateTime<Utc>) -> impl fmt::Display {
+    time.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S %:z")
+}
+
+fn rfc3339_utc(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+impl<R> Message<R> {
+    /// The fields `show --json` and `list --json` both print, with `to` the Receivers' names.
+    fn header_json_value(&self, to: &[&Name]) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "from": self.sender,
+            "to": to,
+            "subject": self.subject,
+            "created_at": rfc3339_utc(self.created_at),
+        })
+    }
+}
+
+impl Message<Delivery> {
     /// Header lines (with a `Parent:` line after `Subject:` for a Reply), then a blank line and
-    /// the body when there is one. The creation time is in the local time zone, which chrono
-    /// reads from `TZ` or else the system setting.
+    /// the body when there is one. `To:` holds one line per Receiver with its Delivery state
+    /// and the time that state was set. Times are in the local time zone.
     pub fn to_text(&self) -> String {
-        let created = self.local_time();
         let parent = self
             .parent
             .as_ref()
             .map(|parent| format!("Parent:   {parent}\n"))
             .unwrap_or_default();
+        let to = self
+            .receivers
+            .iter()
+            .map(|delivery| {
+                format!(
+                    "{} ({} since {})",
+                    delivery.receiver,
+                    delivery.state.as_str(),
+                    local_time(delivery.state_changed_at)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n          ");
         let mut text = format!(
-            "Id:       {}\nFrom:     {}\nTo:       {}\nSubject:  {}\n{parent}Created:  {created}\n",
+            "Id:       {}\nFrom:     {}\nTo:       {to}\nSubject:  {}\n{parent}Created:  {}\n",
             self.id,
             self.sender,
-            self.receivers
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
             self.subject,
+            local_time(self.created_at),
         );
         if let Some(body) = &self.body {
             text.push('\n');
@@ -259,6 +337,30 @@ impl Message {
         text
     }
 
+    /// One JSON object: the fields of `list --json`, `body` and `parent` (null when absent),
+    /// and `deliveries`, one object per Receiver with `to`, `state` and `state_changed_at`.
+    /// Times are RFC 3339 in UTC.
+    pub fn to_json(&self) -> String {
+        let names: Vec<&Name> = self.receivers.iter().map(|d| &d.receiver).collect();
+        let mut value = self.header_json_value(&names);
+        value["body"] = serde_json::json!(self.body);
+        value["parent"] = serde_json::json!(self.parent);
+        value["deliveries"] = self
+            .receivers
+            .iter()
+            .map(|delivery| {
+                serde_json::json!({
+                    "to": delivery.receiver,
+                    "state": delivery.state.as_str(),
+                    "state_changed_at": rfc3339_utc(delivery.state_changed_at),
+                })
+            })
+            .collect();
+        value.to_string()
+    }
+}
+
+impl Message {
     /// One line for `list`: the first eight characters of the id, the creation time, the
     /// Sender, the Receivers joined by commas and the subject, separated by tabs. A tab or line
     /// break inside the Sender, a Receiver or the subject prints as a space, so the line keeps
@@ -272,43 +374,17 @@ impl Message {
         format!(
             "{}\t{}\t{}\t{}\t{}",
             self.id.short(),
-            self.local_time(),
+            local_time(self.created_at),
             one_line(self.sender.as_str()),
             receivers.join(","),
             one_line(self.subject.as_str())
         )
     }
 
-    fn local_time(&self) -> impl fmt::Display {
-        self.created_at
-            .with_timezone(&Local)
-            .format("%Y-%m-%d %H:%M:%S %:z")
-    }
-
-    /// One JSON object; `created_at` is RFC 3339 in UTC, and `body` and `parent` are null when
-    /// absent.
-    pub fn to_json(&self) -> String {
-        self.to_json_value().to_string()
-    }
-
-    /// The object `to_json` prints.
-    fn to_json_value(&self) -> serde_json::Value {
-        let mut value = self.to_list_json_value();
-        value["body"] = serde_json::json!(self.body);
-        value["parent"] = serde_json::json!(self.parent);
-        value
-    }
-
     /// The object `list --json` holds per Message: the fields of `to_list_line`, with the full
-    /// id and an RFC 3339 UTC `created_at`, and no `body` or `parent`.
+    /// id and an RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
     pub fn to_list_json_value(&self) -> serde_json::Value {
-        serde_json::json!({
-            "id": self.id,
-            "from": self.sender,
-            "to": self.receivers,
-            "subject": self.subject,
-            "created_at": self.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
-        })
+        self.header_json_value(&self.receivers.iter().collect::<Vec<_>>())
     }
 }
 
