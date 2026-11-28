@@ -3,6 +3,7 @@
 //! `show`'s text and JSON, `list`'s one-line text and the JSON object `list --json` holds per
 //! Message, and the line and JSON object `inbox list` prints per entry.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use chrono::{DateTime, Local, SecondsFormat, Utc};
@@ -97,7 +98,7 @@ impl std::str::FromStr for IdPrefix {
 /// one from the Store or from JSON applies the same rule. With `serde_json` it serializes as
 /// its bare text, because serde_json writes a newtype struct as its field (another format may
 /// wrap it), and `#[serde(transparent)]` cannot be combined with `try_from`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Name(String);
 
@@ -218,10 +219,8 @@ impl TryFrom<Vec<Name>> for Receivers {
     type Error = Name;
 
     fn try_from(mut names: Vec<Name>) -> Result<Self, Self::Error> {
-        let repeated = names
-            .iter()
-            .enumerate()
-            .position(|(index, name)| names[..index].contains(name));
+        let mut seen = HashSet::with_capacity(names.len());
+        let repeated = names.iter().position(|name| !seen.insert(name));
         match repeated {
             Some(index) => Err(names.swap_remove(index)),
             None => Ok(Self(names)),
