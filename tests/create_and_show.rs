@@ -279,6 +279,42 @@ fn create_refuses_a_receiver_named_twice_and_stores_nothing() {
 }
 
 #[test]
+fn create_with_two_repeated_receivers_names_the_first_given_twice() {
+    let home = TempFolder::new("create-two-duplicate-receivers");
+
+    let output = snailbox(
+        home.path(),
+        &[
+            "create",
+            "--from",
+            "alice",
+            "--to",
+            "bob",
+            "--to",
+            "carol",
+            "--to",
+            "carol",
+            "--to",
+            "bob",
+            "--subject",
+            "hello",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert_eq!(
+        stderr(&output),
+        "error: --to names carol more than once; give each Receiver once\n\
+         \n\
+         Usage: snailbox create [OPTIONS] --from <FROM> --to <TO> --subject <SUBJECT>\n\
+         \n\
+         For more information, try '--help'.\n"
+    );
+    assert_eq!(common::listed_ids(&home, &[]), Vec::<String>::new());
+}
+
+#[test]
 fn show_writes_nothing_to_the_store() {
     let home = TempFolder::new("show-writes-nothing");
     let (id, _, _) = created_message(&home);
