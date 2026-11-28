@@ -531,7 +531,7 @@ mod tests {
         let names = ["bob", "carol", "carol", "bob"]
             .map(|text| text.parse::<Name>().expect("the name is not blank"));
 
-        let error: Box<dyn std::error::Error> = Receivers::try_from(names.to_vec())
+        let error: Box<dyn std::error::Error> = Receivers::try_from(Vec::from(names))
             .err()
             .expect("a repeated name is refused")
             .into();
