@@ -1,12 +1,15 @@
 //! `inbox read`, `inbox archive` and `inbox unread` set a Receiver's Delivery state: every
 //! transition works, several ids are marked together or not at all, marking a Delivery with the
 //! state it has changes nothing, one Receiver's marking leaves another's Delivery alone, and a
-//! command with no id is a usage error. Each
-//! test runs the built binary against a temporary `SNAILBOX_HOME`.
+//! command with no id or a missing or blank `--as` is a usage error. Each test runs the built
+//! binary against a temporary `SNAILBOX_HOME`.
 
 mod common;
 
-use common::{failed, mark, shown_delivery, snailbox, stderr, stdout, store_message, TempFolder};
+use common::{
+    failed, mark, refused_arguments, shown_delivery, snailbox, stderr, stdout, store_message,
+    TempFolder,
+};
 
 fn state(home: &TempFolder, id: &str, to: &str) -> String {
     shown_delivery(home, id, to)["state"]
@@ -201,19 +204,21 @@ fn a_missing_or_blank_as_is_refused_and_marks_nothing() {
     let home = TempFolder::new("mark-as-refused");
     let id = store_message(&home, "alice", &["bob"], "hi");
 
-    let missing = failed_mark(&home, "read", &[&id]);
-    let blank = failed_mark(&home, "read", &["--as", "  ", &id]);
+    for (verb, _) in VERBS_AND_STATES {
+        let missing = refused_arguments(&home, &["inbox", verb, &id]);
+        let blank = refused_arguments(&home, &["inbox", verb, "--as", "  ", &id]);
 
-    assert!(
-        missing.starts_with(
-            "error: the following required arguments were not provided:\n  --as <NAME>\n"
-        ),
-        "stderr was {missing}"
-    );
-    assert!(
-        blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
-        "stderr was {blank}"
-    );
+        assert!(
+            missing.starts_with(
+                "error: the following required arguments were not provided:\n  --as <NAME>\n"
+            ),
+            "stderr of {verb} was {missing}"
+        );
+        assert!(
+            blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
+            "stderr of {verb} was {blank}"
+        );
+    }
     assert_eq!(state(&home, &id, "bob"), "unread");
 }
 

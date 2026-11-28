@@ -6,8 +6,8 @@
 mod common;
 
 use common::{
-    command_in, create, failed, mark, shown_delivery, snailbox, stderr, stdout, store_message,
-    TempFolder,
+    command_in, create, failed, mark, refused_arguments, shown_delivery, snailbox, stderr, stdout,
+    store_message, TempFolder,
 };
 use serde_json::Value;
 use std::process::Output;
@@ -51,6 +51,11 @@ fn failed_inbox_list(home: &TempFolder, args: &[&str]) -> String {
     failed(home, &[&["inbox", "list"], args].concat())
 }
 
+/// What `inbox list` printed on standard error with `args`, as `refused_arguments` checks it.
+fn refused_inbox_list(home: &TempFolder, args: &[&str]) -> String {
+    refused_arguments(home, &[&["inbox", "list"], args].concat())
+}
+
 /// A home holding "one" (to bob), "two" (to carol), "three" (to bob and carol) and "four" (to
 /// bob), all from alice, with bob's Delivery of "one" Read and of "three" Archived.
 fn home_with_mixed_states(name: &str) -> (TempFolder, Vec<String>) {
@@ -75,6 +80,30 @@ fn it_lists_only_the_messages_with_a_delivery_for_the_name_oldest_first() {
 
     assert_eq!(subjects(&home, &["--as", "bob"]), ["one", "three", "four"]);
     assert_eq!(subjects(&home, &["--as", "carol"]), ["two", "three"]);
+}
+
+#[test]
+fn on_a_message_shared_with_another_receiver_each_line_carries_the_names_own_state() {
+    let (home, ids) = home_with_mixed_states("inbox-list-shared");
+
+    let json = listed(&home, &["--as", "carol"]);
+    let text = stdout(&inbox_list(&home, &["--as", "carol"]));
+
+    let shared = &json["messages"][1];
+    assert_eq!(shared["id"], ids[2].as_str());
+    assert_eq!(shared["state"], "unread");
+    assert_eq!(
+        shared["state_changed_at"],
+        stored_change_time(&home, &ids[2], "carol").as_str()
+    );
+    let line: Vec<&str> = text
+        .lines()
+        .nth(1)
+        .expect("a line for three")
+        .split('\t')
+        .collect();
+    assert_eq!(line[0], &ids[2][..8]);
+    assert_eq!(line[5], "unread");
 }
 
 #[test]
@@ -187,7 +216,7 @@ fn without_state_every_state_is_returned_and_each_state_filter_narrows() {
 fn an_unknown_state_is_refused_while_parsing_arguments() {
     let (home, _) = home_with_mixed_states("inbox-list-bad-state");
 
-    let error = failed_inbox_list(&home, &["--as", "bob", "--state", "deleted"]);
+    let error = refused_inbox_list(&home, &["--as", "bob", "--state", "deleted"]);
 
     assert!(
         error.starts_with(
@@ -220,7 +249,7 @@ fn the_filters_of_list_apply_to_the_inbox() {
 fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
     let (home, _) = home_with_mixed_states("inbox-list-refusals");
 
-    let zero = failed_inbox_list(&home, &["--as", "bob", "--limit", "0"]);
+    let zero = refused_inbox_list(&home, &["--as", "bob", "--limit", "0"]);
 
     assert!(
         zero.starts_with(
@@ -348,7 +377,7 @@ fn text_output_ends_with_the_left_out_notice_when_the_limit_cuts() {
 fn inbox_list_has_no_to_flag() {
     let (home, _) = home_with_mixed_states("inbox-list-no-to");
 
-    let error = failed_inbox_list(&home, &["--as", "bob", "--to", "carol"]);
+    let error = refused_inbox_list(&home, &["--as", "bob", "--to", "carol"]);
 
     assert!(
         error.starts_with("error: unexpected argument '--to' found"),
@@ -360,8 +389,8 @@ fn inbox_list_has_no_to_flag() {
 fn a_missing_or_blank_as_is_refused() {
     let (home, _) = home_with_mixed_states("inbox-list-as");
 
-    let missing = failed_inbox_list(&home, &[]);
-    let blank = failed_inbox_list(&home, &["--as", "  "]);
+    let missing = refused_inbox_list(&home, &[]);
+    let blank = refused_inbox_list(&home, &["--as", "  "]);
 
     assert!(
         missing.starts_with(

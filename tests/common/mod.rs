@@ -175,6 +175,29 @@ pub fn failed(home: &TempFolder, args: &[&str]) -> String {
     stderr(&output)
 }
 
+/// What the binary printed on standard error with `args`, failing the test unless clap refused
+/// the arguments: exit status 2, nothing on standard output, and an `error:` line first and the
+/// `--help` hint last on standard error.
+pub fn refused_arguments(home: &TempFolder, args: &[&str]) -> String {
+    let output = snailbox(home.path(), args);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{} exited {}: {}",
+        args.join(" "),
+        output.status,
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    let error = stderr(&output);
+    assert!(
+        error.starts_with("error: ")
+            && error.ends_with("\n\nFor more information, try '--help'.\n"),
+        "stderr was {error}"
+    );
+    error
+}
+
 /// What `list` printed on standard error with `args`, as `failed` checks it.
 pub fn failed_list(home: &TempFolder, args: &[&str]) -> String {
     failed(home, &[&["list"], args].concat())
