@@ -275,22 +275,25 @@ impl Store {
         states: &[DeliveryState],
         filter: &ListFilter,
     ) -> Result<Listing<InboxEntry>> {
-        let states = (!states.is_empty())
-            .then(|| serde_json::to_string(&states.iter().map(|s| s.as_str()).collect::<Vec<_>>()))
-            .transpose()
-            .context("cannot list the Inbox")?;
+        let states = (!states.is_empty()).then(|| {
+            serde_json::to_string(&states.iter().map(|s| s.as_str()).collect::<Vec<_>>())
+                .expect("a list of strings serializes")
+        });
         self.list_entries(
             [INBOX_LIST_OLDEST_SQL, INBOX_LIST_NEWEST_SQL],
             Some(receiver),
             states.as_deref(),
             filter,
             |row| {
-                let changed_at: String = row.get("delivery_changed_at")?;
                 let state: String = row.get("delivery_state")?;
+                let changed_at: String = row.get("delivery_changed_at")?;
                 Ok(InboxEntry {
                     message: message_from_row(row, names_from_json)?,
-                    state: state.parse().map_err(anyhow::Error::msg)?,
-                    state_changed_at: stored_time(&changed_at)?,
+                    delivery: delivery_from_stored(
+                        row.get("delivery_receiver")?,
+                        &state,
+                        &changed_at,
+                    )?,
                 })
             },
         )
@@ -414,14 +417,17 @@ struct StoredDelivery {
 fn deliveries_from_json(json: &str) -> Result<Vec<Delivery>> {
     serde_json::from_str::<Vec<StoredDelivery>>(json)?
         .into_iter()
-        .map(|stored| {
-            Ok(Delivery {
-                receiver: stored.name,
-                state: stored.state.parse().map_err(anyhow::Error::msg)?,
-                state_changed_at: stored_time(&stored.state_changed_at)?,
-            })
-        })
+        .map(|stored| delivery_from_stored(stored.name, &stored.state, &stored.state_changed_at))
         .collect()
+}
+
+/// The Delivery for `receiver` whose state and change time are stored as the texts given.
+fn delivery_from_stored(receiver: Name, state: &str, state_changed_at: &str) -> Result<Delivery> {
+    Ok(Delivery {
+        receiver,
+        state: state.parse().map_err(anyhow::Error::msg)?,
+        state_changed_at: stored_time(state_changed_at)?,
+    })
 }
 
 /// A stored time, read as strict RFC 3339; a text that is not one fails with an error quoting
@@ -562,11 +568,12 @@ const RESOLVE_SQL: &str = select_message!(receiver_deliveries!(), id_prefix_rang
 
 const RESOLVE_ID_SQL: &str = concat!("SELECT id ", id_prefix_range!());
 
-/// The `list` query: ?1 Sender, ?2 Receiver, ?3 and ?4 the full ids of the --after and
-/// --before Messages, ?5, ?6 and ?7 the full ids that start the --upthread, --downthread and
-/// --thread filters, ?8 the limit, ?9 the Delivery states a Receiver's Delivery must be in, as a
-/// JSON array; NULL leaves each out. `$columns` and `$join` add to what a query reads. `upthread` walks from each start to
-/// the Messages it replies to and `downthread` to the Replies beneath it, each row tagged with
+/// The query behind `list` and `inbox list`, which differ in `$columns` and `$join`, what each
+/// adds to what the query reads. ?1 Sender, ?2 Receiver, ?3 and ?4 the full ids of the --after
+/// and --before Messages, ?5, ?6 and ?7 the full ids that start the --upthread, --downthread
+/// and --thread filters, ?8 the limit, ?9 the Delivery states a Receiver's Delivery must be in,
+/// as a JSON array; NULL leaves each out. `upthread` walks from each start to the Messages it
+/// replies to and `downthread` to the Replies beneath it, each row tagged with
 /// the flag it started from, so several thread flags given together each narrow the result.
 /// `kept` cuts the matches to the limit from the end `$order` names, and `matched` counts
 /// every match, so the caller learns how many the limit left out.
@@ -624,7 +631,8 @@ const LIST_NEWEST_SQL: &str = list_sql!("DESC", "", "");
 // ?2 and ?9 has already shown is there and in a state asked for.
 macro_rules! inbox_columns {
     () => {
-        ", mine.state AS delivery_state, mine.state_changed_at AS delivery_changed_at"
+        ", mine.name AS delivery_receiver, mine.state AS delivery_state, \
+         mine.state_changed_at AS delivery_changed_at"
     };
 }
 macro_rules! inbox_join {

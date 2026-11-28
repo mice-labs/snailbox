@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{snailbox, stderr, stdout, store_message, TempFolder};
+use common::{mark, snailbox, stderr, stdout, store_message, TempFolder};
 use serde_json::Value;
 
 /// A Delivery as `show --json` prints it, for the Receiver `to`.
@@ -27,18 +27,6 @@ fn state(home: &TempFolder, id: &str, to: &str) -> String {
         .as_str()
         .expect("state is a string")
         .to_owned()
-}
-
-/// Runs `inbox <verb> --as <name> <ids>`, failing the test unless it succeeded silently.
-fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
-    let output = snailbox(home.path(), &[&["inbox", verb, "--as", name], ids].concat());
-    assert!(
-        output.status.success(),
-        "{verb} failed: {}",
-        stderr(&output)
-    );
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
 }
 
 /// Each marking verb and the Delivery state it sets, as `show --json` prints the state.

@@ -285,8 +285,7 @@ pub struct Delivery {
 /// A Message with the Delivery of it that `inbox list` found for one Receiver.
 pub struct InboxEntry {
     pub message: Message,
-    pub state: DeliveryState,
-    pub state_changed_at: DateTime<Utc>,
+    pub delivery: Delivery,
 }
 
 /// A stored Message, with one `R` per Receiver in the order they were given: a `Name` where
@@ -418,6 +417,20 @@ impl Message {
     }
 }
 
+impl ListEntry for Message {
+    fn id(&self) -> &MessageId {
+        &self.id
+    }
+
+    fn to_list_line(&self) -> String {
+        Message::to_list_line(self)
+    }
+
+    fn to_list_json_value(&self) -> serde_json::Value {
+        Message::to_list_json_value(self)
+    }
+}
+
 impl ListEntry for InboxEntry {
     fn id(&self) -> &MessageId {
         &self.message.id
@@ -429,8 +442,8 @@ impl ListEntry for InboxEntry {
         format!(
             "{}\t{}\t{}",
             self.message.to_list_line(),
-            self.state.as_str(),
-            local_time(self.state_changed_at)
+            self.delivery.state.as_str(),
+            local_time(self.delivery.state_changed_at)
         )
     }
 
@@ -438,8 +451,8 @@ impl ListEntry for InboxEntry {
     /// (RFC 3339 UTC).
     fn to_list_json_value(&self) -> serde_json::Value {
         let mut value = self.message.to_list_json_value();
-        value["state"] = serde_json::json!(self.state.as_str());
-        value["state_changed_at"] = serde_json::json!(rfc3339_utc(self.state_changed_at));
+        value["state"] = serde_json::json!(self.delivery.state.as_str());
+        value["state_changed_at"] = serde_json::json!(rfc3339_utc(self.delivery.state_changed_at));
         value
     }
 }

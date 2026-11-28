@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{snailbox, stderr, stdout, store_message, TempFolder};
+use common::{create, mark, snailbox, stderr, stdout, store_message, TempFolder};
 use serde_json::Value;
 use std::process::Output;
 
@@ -28,9 +28,9 @@ fn listed(home: &TempFolder, args: &[&str]) -> Value {
     serde_json::from_str(&stdout(&output)).expect("inbox list --json prints JSON")
 }
 
-/// The subjects of the Messages `inbox list --json` printed with `args`, in order.
-fn subjects(home: &TempFolder, args: &[&str]) -> Vec<String> {
-    listed(home, args)["messages"]
+/// The subjects of the Messages in `listing`, in order.
+fn subjects_of(listing: &Value) -> Vec<String> {
+    listing["messages"]
         .as_array()
         .expect("messages is an array")
         .iter()
@@ -38,13 +38,9 @@ fn subjects(home: &TempFolder, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-fn mark(home: &TempFolder, verb: &str, name: &str, id: &str) {
-    let output = snailbox(home.path(), &["inbox", verb, "--as", name, id]);
-    assert!(
-        output.status.success(),
-        "{verb} failed: {}",
-        stderr(&output)
-    );
+/// The subjects of the Messages `inbox list --json` printed with `args`, in order.
+fn subjects(home: &TempFolder, args: &[&str]) -> Vec<String> {
+    subjects_of(&listed(home, args))
 }
 
 /// What `inbox list` printed on standard error with `args`, failing the test unless it exited
@@ -69,8 +65,8 @@ fn home_with_mixed_states(name: &str) -> (TempFolder, Vec<String>) {
     .iter()
     .map(|(subject, to)| store_message(&home, "alice", to, subject))
     .collect();
-    mark(&home, "read", "bob", &ids[0]);
-    mark(&home, "archive", "bob", &ids[2]);
+    mark(&home, "read", "bob", &[&ids[0]]);
+    mark(&home, "archive", "bob", &[&ids[2]]);
     (home, ids)
 }
 
@@ -199,10 +195,6 @@ fn the_filters_of_list_apply_to_the_inbox() {
         subjects(&home, &["--as", "bob", "--before", &ids[3][..8]]),
         ["one", "three"]
     );
-    assert_eq!(
-        subjects(&home, &["--as", "bob", "--downthread", &ids[0][..8]]),
-        ["one"]
-    );
 }
 
 #[test]
@@ -212,7 +204,7 @@ fn the_state_narrows_the_deliveries_before_the_limit_applies() {
         .map(|n| store_message(&home, "alice", &["bob"], &format!("m{n}")))
         .collect();
     for id in [&ids[0], &ids[1], &ids[2]] {
-        mark(&home, "read", "bob", id);
+        mark(&home, "read", "bob", &[id]);
     }
 
     let newest = listed(&home, &["--as", "bob", "--state", "read", "--limit", "2"]);
@@ -237,27 +229,66 @@ fn the_state_narrows_the_deliveries_before_the_limit_applies() {
     assert_eq!(oldest["left_out"], 0);
 }
 
-fn subjects_of(listing: &Value) -> Vec<&str> {
-    listing["messages"]
-        .as_array()
-        .expect("messages is an array")
-        .iter()
-        .map(|message| message["subject"].as_str().expect("a subject"))
-        .collect()
+#[test]
+fn with_after_and_a_state_the_limit_keeps_the_oldest_and_the_next_cursor_continues_forward() {
+    let home = TempFolder::new("inbox-list-after-cut");
+    let ids: Vec<String> = (1..=6)
+        .map(|n| store_message(&home, "alice", &["bob"], &format!("m{n}")))
+        .collect();
+    for id in [&ids[0], &ids[1], &ids[2], &ids[3], &ids[4]] {
+        mark(&home, "read", "bob", &[id]);
+    }
+    let first = ids[0][..8].to_owned();
+
+    let cut = listed(
+        &home,
+        &[
+            "--as", "bob", "--state", "read", "--after", &first, "--limit", "2",
+        ],
+    );
+    let text = stdout(&inbox_list(
+        &home,
+        &[
+            "--as", "bob", "--state", "read", "--after", &first, "--limit", "2",
+        ],
+    ));
+
+    assert_eq!(subjects_of(&cut), ["m2", "m3"]);
+    assert_eq!(cut["left_out"], 2);
+    assert_eq!(cut["next"], format!("--after {}", ids[2]));
+    let last = text.lines().last().expect("a last line");
+    assert!(
+        last.starts_with("2 newer Messages left out by the limit")
+            && last.ends_with(&format!("--after {} in place of any --after", ids[2])),
+        "{last}"
+    );
 }
 
 #[test]
 fn text_output_ends_with_the_left_out_notice_when_the_limit_cuts() {
     let home = TempFolder::new("inbox-list-notice");
-    for n in 1..=3 {
-        store_message(&home, "alice", &["bob"], &format!("m{n}"));
-    }
+    let ids: Vec<String> = (1..=3)
+        .map(|n| store_message(&home, "alice", &["bob"], &format!("m{n}")))
+        .collect();
+
+    mark(&home, "read", "bob", &[&ids[0]]);
+    mark(&home, "read", "bob", &[&ids[1]]);
 
     let text = stdout(&inbox_list(&home, &["--as", "bob", "--limit", "1"]));
+    let filtered = stdout(&inbox_list(
+        &home,
+        &["--as", "bob", "--state", "read", "--limit", "1"],
+    ));
 
     let last = text.lines().last().expect("a last line");
     assert!(
         last.starts_with("2 older Messages left out by the limit"),
+        "{last}"
+    );
+    let last = filtered.lines().last().expect("a last line");
+    assert!(
+        last.starts_with("1 older Message left out by the limit")
+            && last.contains(&format!("--before {}", ids[1])),
         "{last}"
     );
 }
@@ -294,7 +325,7 @@ fn a_missing_or_blank_as_is_refused() {
 }
 
 #[test]
-fn list_prints_no_delivery_state_and_has_no_state_flag() {
+fn list_json_has_no_state_fields_and_list_help_has_no_state_flag() {
     let (home, _) = home_with_mixed_states("inbox-list-unchanged");
 
     let json = serde_json::from_str::<Value>(&stdout(&snailbox(home.path(), &["list", "--json"])))
@@ -304,4 +335,76 @@ fn list_prints_no_delivery_state_and_has_no_state_flag() {
     assert!(json["messages"][0].get("state").is_none());
     assert!(json["messages"][0].get("state_changed_at").is_none());
     assert!(!help.contains("--state"), "help was {help}");
+}
+
+/// A home where the Messages are stored in the order m1 to m5, bob has a Delivery of all but
+/// m3, and bob's Delivery of m2 is Read and of m4 Archived:
+///
+/// ```text
+/// m1 ─ m2 ─ m4 ─ m5
+///   └─ m3 (to carol only)
+/// ```
+fn home_with_a_reply_tree() -> (TempFolder, Vec<String>) {
+    let home = TempFolder::new("inbox-list-tree");
+    let m1 = store_message(&home, "alice", &["bob"], "m1");
+    let mut ids = vec![m1];
+    for (subject, to, parent) in [
+        ("m2", "bob", 0),
+        ("m3", "carol", 0),
+        ("m4", "bob", 1),
+        ("m5", "bob", 3),
+    ] {
+        let id = create(
+            home.path(),
+            &[
+                "--from",
+                "alice",
+                "--to",
+                to,
+                "--subject",
+                subject,
+                "--reply-to",
+                &ids[parent],
+            ],
+        );
+        ids.push(id);
+    }
+    mark(&home, "read", "bob", &[&ids[1]]);
+    mark(&home, "archive", "bob", &[&ids[3]]);
+    (home, ids)
+}
+
+#[test]
+fn the_thread_flags_follow_replies_but_keep_only_deliveries_for_the_name_in_a_state_asked_for() {
+    let (home, ids) = home_with_a_reply_tree();
+    let bob = ["--as", "bob"];
+    let with = |flags: &[&str]| subjects(&home, &[&bob[..], flags].concat());
+
+    assert_eq!(with(&["--downthread", &ids[0]]), ["m1", "m2", "m4", "m5"]);
+    assert_eq!(
+        with(&[
+            "--downthread",
+            &ids[0],
+            "--state",
+            "read",
+            "--state",
+            "unread"
+        ]),
+        ["m1", "m2", "m5"]
+    );
+    assert_eq!(with(&["--upthread", &ids[4]]), ["m1", "m2", "m4", "m5"]);
+    assert_eq!(
+        with(&[
+            "--upthread",
+            &ids[4],
+            "--state",
+            "read",
+            "--state",
+            "archived"
+        ]),
+        ["m2", "m4"]
+    );
+    assert_eq!(with(&["--thread", &ids[1]]), ["m1", "m2", "m4", "m5"]);
+    assert_eq!(with(&["--thread", &ids[1], "--state", "archived"]), ["m4"]);
+    assert_eq!(with(&["--thread", &ids[2]]), ["m1"]);
 }

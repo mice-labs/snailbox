@@ -86,6 +86,18 @@ pub fn store_message(home: &TempFolder, from: &str, to: &[&str], subject: &str) 
     create(home.path(), &args)
 }
 
+/// Runs `inbox <verb> --as <name> <ids>`, failing the test unless it succeeded silently.
+pub fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
+    let output = snailbox(home.path(), &[&["inbox", verb, "--as", name], ids].concat());
+    assert!(
+        output.status.success(),
+        "{verb} failed: {}",
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
+}
+
 /// Stores Messages until two ids share their first character, and returns that character with
 /// both ids, the earlier stored first. Ids are random, so this takes a handful of Messages, not
 /// a fixed number.

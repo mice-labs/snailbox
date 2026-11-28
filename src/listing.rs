@@ -9,28 +9,15 @@ use crate::message::{Message, MessageId};
 pub const AFTER_FLAG: &str = "--after";
 pub const BEFORE_FLAG: &str = "--before";
 
-/// One line of a listing: a Message `list` found, or a Message with the Delivery `inbox list`
-/// found for it.
+/// One entry of a listing: a Message `list` found, or a Message with the Delivery `inbox list`
+/// found for it. It prints as one line of text output and as one element of `messages` in JSON
+/// output.
 pub trait ListEntry {
     fn id(&self) -> &MessageId;
     /// The entry's line of text output, without its line feed.
     fn to_list_line(&self) -> String;
     /// The entry's element of `messages` in JSON output.
     fn to_list_json_value(&self) -> serde_json::Value;
-}
-
-impl ListEntry for Message {
-    fn id(&self) -> &MessageId {
-        &self.id
-    }
-
-    fn to_list_line(&self) -> String {
-        Message::to_list_line(self)
-    }
-
-    fn to_list_json_value(&self) -> serde_json::Value {
-        Message::to_list_json_value(self)
-    }
 }
 
 /// What a listing found: the entries returned, oldest first, and what the limit cut.
