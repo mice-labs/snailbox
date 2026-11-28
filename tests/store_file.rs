@@ -1,14 +1,16 @@
-//! The Store's database file as these tests write it by hand: a database file holding today's
-//! tables without their indexes still opens and lists, and gains the indexes on that open, and
-//! still shows a Message's body and parent; and a stored creation time that is not an RFC 3339
-//! time, one with no offset included, fails `show` and `list` with an error saying so; and a
-//! stored id that is not a Message id fails `show`, `create --reply-to` and `list --after` with
-//! rusqlite's conversion error, as a stored parent that is not one fails `show`; and a blank
-//! stored Receiver name fails `show` and `list` with an error saying the Store holds malformed
-//! Receivers. These tests write the database file directly, since the command line cannot
-//! produce an index-less Store, a malformed time, a malformed id or a blank Receiver name;
-//! everything they check is the built binary's output, apart from the index names, which only
-//! the file shows.
+//! The Store's database file as these tests write it by hand: a database file holding the
+//! Store's tables without their indexes, and without COLLATE NOCASE on messages.id, still
+//! opens and lists, and gains the indexes on that open, and still shows a Message's body and
+//! parent; and a stored creation time that is not an RFC 3339 time, one with no offset
+//! included, fails `show` and `list` with an error saying so; and a stored id that is not a
+//! Message id fails `show`, `create --reply-to` and `list --after` with rusqlite's conversion
+//! error, as a stored parent that is not one fails `show`; and a blank stored Receiver name
+//! fails `show` and `list` with an error saying the Store holds malformed Receivers. These
+//! tests write the database file directly, since the command line cannot produce an index-less
+//! Store, a malformed time, a malformed id or a blank Receiver name; everything they check is
+//! the built binary's output, apart from the index names, which only the file shows. Every id
+//! they store or look up is in one letter case, so the missing collation changes none of their
+//! results.
 
 mod common;
 
@@ -17,8 +19,10 @@ use std::path::{Path, PathBuf};
 use common::{create, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME};
 use rusqlite::Connection;
 
-// The tables of today's schema with none of the indexes on messages.parent, messages.sender
-// and receivers.name, a Store the command line cannot produce, so the tests write it by hand.
+// The Store's tables with none of the indexes on messages.parent, messages.sender and
+// receivers.name, a Store the command line cannot produce, so the tests write it by hand.
+// Unlike the Store's own schema, it leaves messages.id without COLLATE NOCASE, which no test
+// here depends on.
 const SCHEMA_WITHOUT_INDEXES: &str = "
     CREATE TABLE messages (
         seq        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,7 +137,7 @@ fn a_store_without_indexes_still_shows_body_and_parent() {
 
 #[test]
 fn a_new_store_has_the_indexes() {
-    let home = TempFolder::new("file-new-schema");
+    let home = TempFolder::new("file-new-store");
     create(
         home.path(),
         &["--from", "alice", "--to", "bob", "--subject", "hello"],
