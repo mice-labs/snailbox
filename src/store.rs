@@ -1,5 +1,5 @@
-//! The Store: the SQLite database file that keeps the Messages, and the operations snailbox
-//! offers on them.
+//! The Store, kept in a SQLite database file: the Messages it keeps, and the operations
+//! snailbox offers on them.
 
 use std::num::NonZeroUsize;
 use std::path::Path;

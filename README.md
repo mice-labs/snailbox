@@ -63,9 +63,9 @@ print nothing in text form, or with `--json` an object whose `messages` is empty
 
 `--after <id>` and `--before <id>` are cursors: they keep the Messages this Store stored after
 or before the named one, and together bound a range. They take a Message id or a unique
-prefix, never a date or time, with the same errors as `show`: several-match, with its next step of giving more
-characters, and no-match with its hint that the flag takes a Message id, its next step and
-its all-digit exception.
+prefix, never a date or time, with the same errors as `show`: several-match, with its next
+step of giving more characters, and no-match with its hint that the flag takes a Message id,
+its next step and its all-digit exception.
 
 `--upthread <id>`, `--downthread <id>` and `--thread <id>` follow Replies from the named
 Message, which they always include: `--upthread` adds the chain of Messages it replies to, back
