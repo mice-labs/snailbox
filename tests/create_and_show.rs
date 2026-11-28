@@ -244,74 +244,44 @@ fn two_messages_with_several_receivers_each_keep_their_own() {
     assert_eq!(second, serde_json::json!(["dave", "erin", "frank"]));
 }
 
+/// Fails the test unless `create --to` with each of `receivers` is refused by clap with exit
+/// status 2, nothing on standard output, the error naming `repeated`, the `create` usage line
+/// and the `--help` hint, and nothing stored.
+fn assert_create_refuses_repeated_receiver(home: &TempFolder, receivers: &[&str], repeated: &str) {
+    let to_args = receivers.iter().flat_map(|name| ["--to", name]);
+    let args: Vec<&str> = ["create", "--from", "alice"]
+        .into_iter()
+        .chain(to_args)
+        .chain(["--subject", "hello"])
+        .collect();
+
+    let error = common::refused_arguments(home, &args);
+
+    assert_eq!(
+        error,
+        format!(
+            "error: --to names {repeated} more than once; give each Receiver once\n\
+             \n\
+             Usage: snailbox create [OPTIONS] --from <FROM> --to <TO> --subject <SUBJECT>\n\
+             \n\
+             For more information, try '--help'.\n"
+        )
+    );
+    assert_eq!(common::listed_ids(home, &[]), Vec::<String>::new());
+}
+
 #[test]
 fn create_refuses_a_receiver_named_twice_and_stores_nothing() {
     let home = TempFolder::new("create-duplicate-receivers");
 
-    let output = snailbox(
-        home.path(),
-        &[
-            "create",
-            "--from",
-            "alice",
-            "--to",
-            "bob",
-            "--to",
-            "carol",
-            "--to",
-            "bob",
-            "--subject",
-            "hello",
-        ],
-    );
-
-    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert_eq!(
-        stderr(&output),
-        "error: --to names bob more than once; give each Receiver once\n\
-         \n\
-         Usage: snailbox create [OPTIONS] --from <FROM> --to <TO> --subject <SUBJECT>\n\
-         \n\
-         For more information, try '--help'.\n"
-    );
-    assert_eq!(common::listed_ids(&home, &[]), Vec::<String>::new());
+    assert_create_refuses_repeated_receiver(&home, &["bob", "carol", "bob"], "bob");
 }
 
 #[test]
 fn create_with_two_repeated_receivers_names_the_first_given_twice() {
     let home = TempFolder::new("create-two-duplicate-receivers");
 
-    let output = snailbox(
-        home.path(),
-        &[
-            "create",
-            "--from",
-            "alice",
-            "--to",
-            "bob",
-            "--to",
-            "carol",
-            "--to",
-            "carol",
-            "--to",
-            "bob",
-            "--subject",
-            "hello",
-        ],
-    );
-
-    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert_eq!(
-        stderr(&output),
-        "error: --to names carol more than once; give each Receiver once\n\
-         \n\
-         Usage: snailbox create [OPTIONS] --from <FROM> --to <TO> --subject <SUBJECT>\n\
-         \n\
-         For more information, try '--help'.\n"
-    );
-    assert_eq!(common::listed_ids(&home, &[]), Vec::<String>::new());
+    assert_create_refuses_repeated_receiver(&home, &["bob", "carol", "carol", "bob"], "carol");
 }
 
 #[test]
