@@ -48,10 +48,10 @@ impl From<BodyArgs> for Option<BodySource> {
     }
 }
 
-/// The flags that pick which Messages a command reads and how it prints them, apart from
-/// `--to`; a command takes them by flattening a `SelectionArgs`.
+// A `//` comment, not `///`: clap would use a doc comment here as the about text of every
+// command that flattens this struct.
 #[derive(Args)]
-struct SelectionArgs {
+struct ListingArgs {
     /// Only Messages from this Sender
     #[arg(long)]
     from: Option<Name>,
@@ -117,7 +117,7 @@ enum Command {
         #[arg(long)]
         to: Option<Name>,
         #[command(flatten)]
-        selection: SelectionArgs,
+        selection: ListingArgs,
     },
     /// Print one Message in full
     Show {
@@ -194,7 +194,7 @@ fn run(command: Command) -> Result<()> {
         Command::List {
             to,
             selection:
-                SelectionArgs {
+                ListingArgs {
                     from,
                     after,
                     before,
