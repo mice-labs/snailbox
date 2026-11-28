@@ -57,6 +57,12 @@ fn failed_mark(home: &TempFolder, verb: &str, args: &[&str]) -> String {
     stderr(&output)
 }
 
+/// `state_changed_at` is stored to whole seconds, so a change in it shows only after the clock
+/// has moved past the second the Delivery was last marked in.
+fn wait_for_the_next_second() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
 #[test]
 fn every_transition_between_the_three_states_works() {
     for (from_verb, _) in VERBS_AND_STATES {
@@ -171,15 +177,17 @@ fn a_message_with_no_delivery_for_the_name_marks_nothing_and_names_both() {
 
 #[test]
 fn marking_a_delivery_with_the_state_it_has_leaves_its_change_time_as_it_was() {
-    let home = TempFolder::new("mark-idempotent");
-    let id = store_message(&home, "alice", &["bob"], "hi");
-    mark(&home, "read", "bob", &[&id]);
-    let before = delivery(&home, &id, "bob");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for (verb, _) in VERBS_AND_STATES {
+        let home = TempFolder::new("mark-idempotent");
+        let id = store_message(&home, "alice", &["bob"], "hi");
+        mark(&home, verb, "bob", &[&id]);
+        let before = delivery(&home, &id, "bob");
+        wait_for_the_next_second();
 
-    mark(&home, "read", "bob", &[&id]);
+        mark(&home, verb, "bob", &[&id]);
 
-    assert_eq!(delivery(&home, &id, "bob"), before);
+        assert_eq!(delivery(&home, &id, "bob"), before, "{verb} then {verb}");
+    }
 }
 
 #[test]
@@ -187,12 +195,17 @@ fn changing_the_state_moves_the_change_time_forward() {
     let home = TempFolder::new("mark-moves-time");
     let id = store_message(&home, "alice", &["bob"], "hi");
     let before = delivery(&home, &id, "bob");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    wait_for_the_next_second();
 
     mark(&home, "read", "bob", &[&id]);
 
     let after = delivery(&home, &id, "bob");
-    assert_ne!(after["state_changed_at"], before["state_changed_at"]);
+    assert!(
+        after["state_changed_at"].as_str() > before["state_changed_at"].as_str(),
+        "state_changed_at went from {} to {}",
+        before["state_changed_at"],
+        after["state_changed_at"]
+    );
 }
 
 #[test]
@@ -200,7 +213,7 @@ fn marking_as_one_receiver_leaves_another_receivers_delivery_alone() {
     let home = TempFolder::new("mark-other-receiver");
     let id = store_message(&home, "alice", &["bob", "carol"], "hi");
     let carol_before = delivery(&home, &id, "carol");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    wait_for_the_next_second();
 
     mark(&home, "archive", "bob", &[&id]);
 
@@ -236,9 +249,10 @@ fn an_empty_id_is_refused() {
 
     let error = failed_mark(&home, "read", &["--as", "bob", &id, ""]);
 
-    assert!(
-        error.contains("an id prefix cannot be empty"),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        "error: invalid value '' for '<ID>...': an id prefix cannot be empty\n\n\
+         For more information, try '--help'.\n"
     );
     assert_eq!(state(&home, &id, "bob"), "unread");
 }
