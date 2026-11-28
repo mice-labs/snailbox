@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::{Args, Parser, Subcommand};
+use clap::error::ErrorKind;
+use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
 use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, Subject};
@@ -219,6 +220,21 @@ fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
     )
 }
 
+/// Exits as clap does for any other argument mistake: its `error:` line, the `snailbox create`
+/// usage line and the `--help` hint on standard error, and exit status 2. clap hands a value
+/// parser one `--to` value at a time, so a repeat can only be found after parsing.
+fn refuse_repeated_receiver(repeated: &Name) -> ! {
+    let mut cli = Cli::command();
+    cli.build();
+    cli.find_subcommand_mut("create")
+        .expect("the create subcommand is defined")
+        .error(
+            ErrorKind::ValueValidation,
+            format!("--to names {repeated} more than once; give each Receiver once"),
+        )
+        .exit()
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -254,9 +270,8 @@ fn run(command: Command) -> Result<()> {
             body_source,
             reply_to,
         } => {
-            let receivers = Receivers::try_from(to).map_err(|repeated| {
-                anyhow::anyhow!("--to names {repeated} more than once; give each Receiver once")
-            })?;
+            let receivers = Receivers::try_from(to)
+                .unwrap_or_else(|repeated| refuse_repeated_receiver(&repeated));
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;

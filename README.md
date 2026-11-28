@@ -19,7 +19,9 @@ user or Git identity), at least one `--to` and `--subject`; without them, or wit
 `--from`, `--to` or `--subject`, it exits non-zero with an error on standard error; `list`
 refuses a blank `--from` or `--to` the same way, while a name that matches nothing lists
 nothing and exits 0. A Message names each Receiver once: `create` given the same `--to` name
-twice exits non-zero with an error on standard error naming it, and stores nothing.
+twice refuses it as it refuses any other argument mistake: an `error:` line naming the
+repeated name, the `snailbox create` usage line and the `--help` hint on standard error, exit
+status 2, and nothing stored.
 The body comes from at most one of `--body <text>`, `--body-file <path>` or `--stdin` (its
 Body source), so long text needs no shell quoting:
 

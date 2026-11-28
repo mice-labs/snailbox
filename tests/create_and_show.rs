@@ -265,11 +265,15 @@ fn create_refuses_a_receiver_named_twice_and_stores_nothing() {
         ],
     );
 
-    assert!(!output.status.success(), "create succeeded");
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     assert_eq!(
         stderr(&output),
-        "snailbox: --to names bob more than once; give each Receiver once\n"
+        "error: --to names bob more than once; give each Receiver once\n\
+         \n\
+         Usage: snailbox create [OPTIONS] --from <FROM> --to <TO> --subject <SUBJECT>\n\
+         \n\
+         For more information, try '--help'.\n"
     );
     assert_eq!(common::listed_ids(&home, &[]), Vec::<String>::new());
 }
