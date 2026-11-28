@@ -6,7 +6,7 @@
 //! --after` with rusqlite's conversion error, as a stored parent that is not one fails `show`;
 //! and a blank stored Receiver name fails `show` and `list`, and a stored Delivery state or
 //! state change time that is malformed fails `show`, each with an error saying the Store holds
-//! malformed Receivers. These tests write the database file directly, since the command line
+//! malformed Deliveries. These tests write the database file directly, since the command line
 //! cannot produce an index-less Store, a malformed time, id or Delivery state, or a blank
 //! Receiver name; everything they check is the built binary's output, apart from the index
 //! names, which only the file shows.
@@ -234,7 +234,7 @@ fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
         .execute_batch("UPDATE deliveries SET name = '' WHERE seq = 1;")
         .expect("the receiver name updates");
 
-    for (args, receivers) in [
+    for (args, deliveries) in [
         (
             &["show", ROOT_ID][..],
             &format!(r#"[{{"name":"","state":"unread","state_changed_at":"{STATE_CHANGED_AT}"}}]"#)
@@ -248,7 +248,7 @@ fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
         assert!(
             stderr(&output).starts_with(&format!(
-                "snailbox: the Store holds malformed Receivers {receivers}: the name is blank"
+                "snailbox: the Store holds malformed Deliveries {deliveries}: the name is blank"
             )),
             "{args:?} stderr was {}",
             stderr(&output)
@@ -275,7 +275,7 @@ fn assert_show_rejects_delivery(name: &str, column: &str, stored: &str, reason: 
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     let stderr = stderr(&output);
     assert!(
-        stderr.starts_with("snailbox: the Store holds malformed Receivers [{")
+        stderr.starts_with("snailbox: the Store holds malformed Deliveries [{")
             && stderr.contains(stored)
             && stderr.trim_end().ends_with(reason),
         "stderr was {stderr}"

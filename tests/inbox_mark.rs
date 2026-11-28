@@ -1,6 +1,7 @@
 //! `inbox read`, `inbox archive` and `inbox unread` set a Receiver's Delivery state: every
 //! transition works, several ids are marked together or not at all, marking a Delivery with the
-//! state it has changes nothing, and one Receiver's marking leaves another's Delivery alone. Each
+//! state it has changes nothing, one Receiver's marking leaves another's Delivery alone, and a
+//! command with no id is a usage error. Each
 //! test runs the built binary against a temporary `SNAILBOX_HOME`.
 
 mod common;
@@ -213,6 +214,28 @@ fn a_missing_or_blank_as_is_refused_and_marks_nothing() {
         blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
         "stderr was {blank}"
     );
+    assert_eq!(state(&home, &id, "bob"), "unread");
+}
+
+#[test]
+fn no_id_is_refused_with_a_usage_error_and_marks_nothing() {
+    let home = TempFolder::new("mark-no-id");
+    let id = store_message(&home, "alice", &["bob"], "hi");
+
+    for (verb, _) in VERBS_AND_STATES {
+        let output = snailbox(home.path(), &["inbox", verb, "--as", "bob"]);
+
+        assert_eq!(output.status.code(), Some(2), "inbox {verb} with no id");
+        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "error: the following required arguments were not provided:\n  <ID>...\n\n\
+                 Usage: snailbox inbox {verb} --as <NAME> <ID>...\n\n\
+                 For more information, try '--help'.\n"
+            )
+        );
+    }
     assert_eq!(state(&home, &id, "bob"), "unread");
 }
 

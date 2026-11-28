@@ -217,13 +217,13 @@ pub struct Receivers(Vec<Name>);
 impl TryFrom<Vec<Name>> for Receivers {
     type Error = Name;
 
-    fn try_from(names: Vec<Name>) -> Result<Self, Self::Error> {
+    fn try_from(mut names: Vec<Name>) -> Result<Self, Self::Error> {
         let repeated = names
             .iter()
             .enumerate()
-            .find_map(|(index, name)| names[..index].contains(name).then_some(name));
+            .position(|(index, name)| names[..index].contains(name));
         match repeated {
-            Some(name) => Err(name.clone()),
+            Some(index) => Err(names.swap_remove(index)),
             None => Ok(Self(names)),
         }
     }

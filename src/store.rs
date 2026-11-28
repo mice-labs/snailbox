@@ -143,7 +143,7 @@ impl Store {
     pub fn create(&mut self, new: &NewMessage) -> Result<MessageId> {
         let parent = self.full_id_of(&new.reply_to, IdArgument::ReplyTo)?;
         let id = MessageId::random();
-        let created_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let created_at = stored_now();
         // Immediate makes the lock point explicit: the write lock is taken at BEGIN, where a
         // busy writer waits out WRITER_WAIT.
         let transaction = self
@@ -335,7 +335,7 @@ impl Inbox<'_> {
             .iter()
             .map(|prefix| named_by(self.store.resolve_id(prefix), IdArgument::Mark))
             .collect::<Result<Vec<_>>>()?;
-        let changed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let changed_at = stored_now();
         let transaction = self
             .store
             .connection
@@ -399,9 +399,9 @@ fn message_from_row<R>(
     row: &Row<'_>,
     read_per_receiver: fn(&str) -> Result<Vec<R>>,
 ) -> Result<Message<R>> {
-    let receivers_json: String = row.get("receivers")?;
-    let per_receiver = read_per_receiver(&receivers_json)
-        .with_context(|| format!("the Store holds malformed Receivers {receivers_json}"))?;
+    let per_receiver_json: String = row.get("per_receiver")?;
+    let per_receiver = read_per_receiver(&per_receiver_json)
+        .with_context(|| format!("the Store holds malformed Deliveries {per_receiver_json}"))?;
     let created_at: String = row.get("created_at")?;
     Ok(Message {
         id: row.get("id")?,
@@ -451,6 +451,12 @@ fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(stored)
         .with_context(|| format!("the Store holds a malformed time {stored}"))?
         .with_timezone(&Utc))
+}
+
+/// The current time as the Store writes a time: RFC 3339 text in UTC, to whole seconds, the form
+/// `stored_time` reads back.
+fn stored_now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 /// The Receiver a listing query is narrowed to and the Delivery states asked for, bound as the
@@ -544,7 +550,7 @@ macro_rules! select_message {
             "(SELECT json_group_array(",
             $receiver,
             " ORDER BY position) FROM deliveries ",
-            "WHERE deliveries.seq = messages.seq) AS receivers ",
+            "WHERE deliveries.seq = messages.seq) AS per_receiver ",
             $tail
         )
     };

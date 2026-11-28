@@ -52,10 +52,11 @@ except `--to`, since `--as` names the Receiver. Each text line ends with two mor
 tab-separated fields, the Delivery state and the time it last changed in local time; each
 `--json` element gains `state` and `state_changed_at` (RFC 3339 UTC), inside the same object as
 `list --json`. A repeatable `--state unread|read|archived` keeps the Deliveries in any of the
-states named (every state when none is given), and an unknown value exits non-zero while the
-arguments are parsed. `--state` narrows the matches before `--limit` applies, so the left-out
-notice and its cursor count only Deliveries in those states. A missing or blank `--as` exits
-non-zero; a name with no Deliveries lists nothing and exits 0.
+states named (every state when none is given), and clap refuses an unknown value while the
+arguments are parsed, with exit status 2. `--state` narrows the matches before `--limit`
+applies, so the left-out notice and its cursor count only Deliveries in those states. clap
+refuses a missing or blank `--as` the same way, with exit status 2; a name with no Deliveries
+lists nothing and exits 0.
 
 ```sh
 snailbox inbox list --as bob --state unread           # what bob has not read
@@ -71,7 +72,8 @@ snailbox inbox archive --as bob "${id:0:8}" "$other"
 ```
 
 `--as` is a declared name that snailbox does not verify, as it does not verify a Sender (ADR
-0002); a missing or blank `--as` exits non-zero. Any Delivery state moves to any other, so
+0002); clap refuses a missing or blank `--as`, or no id at all, with exit status 2 and marks
+nothing. Any Delivery state moves to any other, so
 `read` on an Archived Delivery un-archives it. Marking is all or nothing: every id is resolved,
 and every Message checked for a Delivery to the `--as` name, before anything is written, so a
 prefix that matches no Message or several (the errors of `show`), or a Message with no Delivery
