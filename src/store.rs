@@ -86,7 +86,7 @@ impl std::fmt::Display for NoMessage {
 impl std::error::Error for NoMessage {}
 
 /// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
-/// `show` prints and the parent a new Message replies to.
+/// `show` prints, the Messages `inbox read`, `archive` and `unread` mark and the parent a new Message replies to.
 #[derive(Debug, Clone, Copy)]
 pub enum IdArgument {
     After,
@@ -95,6 +95,7 @@ pub enum IdArgument {
     Downthread,
     Thread,
     Show,
+    Mark,
     ReplyTo,
 }
 
@@ -204,6 +205,41 @@ impl Store {
     /// Message does or several do. It reads each Receiver's Delivery and writes nothing.
     pub fn show(&self, prefix: &IdPrefix) -> Result<Message<Delivery>> {
         named_by(self.resolve(prefix), IdArgument::Show)
+    }
+
+    /// Sets `receiver`'s Delivery of each Message `prefixes` name to `state`, all or none: every
+    /// prefix is resolved and every Message checked for a Delivery to `receiver` before one
+    /// transaction writes. A Delivery already in `state` keeps its change time.
+    pub fn mark(
+        &mut self,
+        receiver: &Name,
+        state: DeliveryState,
+        prefixes: &[IdPrefix],
+    ) -> Result<()> {
+        let ids = prefixes
+            .iter()
+            .map(|prefix| named_by(self.resolve_id(prefix), IdArgument::Mark))
+            .collect::<Result<Vec<_>>>()?;
+        let changed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context("cannot mark the Deliveries")?;
+        for id in &ids {
+            let has_delivery: bool = transaction
+                .query_row(HAS_DELIVERY_SQL, params![id, receiver], |row| row.get(0))
+                .context("cannot mark the Deliveries")?;
+            if !has_delivery {
+                bail!("Message {id} has no Delivery for {receiver}");
+            }
+        }
+        for id in &ids {
+            transaction
+                .execute(MARK_DELIVERY_SQL, params![id, receiver, state, changed_at])
+                .context("cannot mark the Deliveries")?;
+        }
+        transaction.commit().context("cannot mark the Deliveries")?;
+        Ok(())
     }
 
     /// The Messages matching `filter`, in the order this Store stored them, oldest first
@@ -440,6 +476,16 @@ macro_rules! receiver_deliveries {
 const INSERT_DELIVERIES_SQL: &str =
     "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
      SELECT ?1, key, value, ?3, ?4 FROM json_each(?2)";
+
+// ?1 is a Message's id, ?2 a Receiver's name, ?3 the Delivery state to set and ?4 the time it
+// is set. The state test leaves a Delivery already in that state, and its change time, as it was.
+const HAS_DELIVERY_SQL: &str = "SELECT EXISTS (
+         SELECT 1 FROM deliveries JOIN messages ON messages.seq = deliveries.seq
+         WHERE messages.id = ?1 AND deliveries.name = ?2)";
+
+const MARK_DELIVERY_SQL: &str = "UPDATE deliveries SET state = ?3, state_changed_at = ?4
+     WHERE name = ?2 AND state <> ?3
+       AND seq = (SELECT seq FROM messages WHERE id = ?1)";
 
 // A prefix match written as a range on id, the form the unique index on id serves (the test
 // the_prefix_range_searches_the_unique_index_on_id records its plan). id is COLLATE NOCASE,

@@ -10,7 +10,7 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 
 use listing::{AFTER_FLAG, BEFORE_FLAG};
-use message::{IdPrefix, Name, NewMessage, Receivers, Subject};
+use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, Subject};
 use store::{Body, BodySource, IdArgument, Limit, ListFilter, NoMessageFor, Store};
 
 #[derive(Parser)]
@@ -128,6 +128,34 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Mark a Receiver's Deliveries
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
+    },
+}
+
+// A `//` comment, not `///`, for the reason `ListingArgs` gives.
+#[derive(Args)]
+struct MarkArgs {
+    /// The Receiver whose Deliveries are marked: a declared name, which snailbox does not
+    /// verify, as it does not verify a Sender
+    #[arg(long = "as", value_name = "NAME")]
+    receiver: Name,
+    /// The Messages to mark, each named by its Message id or a unique prefix of it (not a date
+    /// or time); if any names no Delivery for the Receiver, none is marked
+    #[arg(value_name = "ID", required = true)]
+    prefixes: Vec<IdPrefix>,
+}
+
+#[derive(Subcommand)]
+enum InboxCommand {
+    /// Mark Deliveries Read; marking a Delivery with the state it has changes nothing
+    Read(MarkArgs),
+    /// Mark Deliveries Archived; marking a Delivery with the state it has changes nothing
+    Archive(MarkArgs),
+    /// Mark Deliveries Unread; marking a Delivery with the state it has changes nothing
+    Unread(MarkArgs),
 }
 
 /// Adds to a no-match error from an argument or flag that takes a Message id the hint that it
@@ -149,6 +177,7 @@ fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
         IdArgument::Downthread => "--downthread",
         IdArgument::Thread => "--thread",
         IdArgument::Show => "show's ID argument",
+        IdArgument::Mark => "an ID argument of inbox read, archive and unread",
         IdArgument::ReplyTo => "--reply-to",
     };
     anyhow::anyhow!(
@@ -234,6 +263,17 @@ fn run(command: Command) -> Result<()> {
             } else {
                 print!("{}", message.to_text());
             }
+        }
+        Command::Inbox { command } => {
+            let (state, MarkArgs { receiver, prefixes }) = match command {
+                InboxCommand::Read(args) => (DeliveryState::Read, args),
+                InboxCommand::Archive(args) => (DeliveryState::Archived, args),
+                InboxCommand::Unread(args) => (DeliveryState::Unread, args),
+            };
+            let mut store = Store::open(&location::store_folder()?)?;
+            store
+                .mark(&receiver, state, &prefixes)
+                .map_err(hint_id_error)?;
         }
     }
     Ok(())
