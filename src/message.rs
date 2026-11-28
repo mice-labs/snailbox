@@ -262,8 +262,6 @@ pub enum DeliveryState {
 }
 
 impl DeliveryState {
-    const ALL: [Self; 3] = [Self::Unread, Self::Read, Self::Archived];
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Unread => "unread",
@@ -277,10 +275,12 @@ impl std::str::FromStr for DeliveryState {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|state| state.as_str() == text)
-            .ok_or_else(|| format!("{text} is not a Delivery state"))
+        match text {
+            "unread" => Ok(Self::Unread),
+            "read" => Ok(Self::Read),
+            "archived" => Ok(Self::Archived),
+            _ => Err(format!("{text} is not a Delivery state")),
+        }
     }
 }
 
@@ -544,5 +544,18 @@ mod tests {
         let name: Name = " alice ".parse().expect("the name is not blank");
 
         assert_eq!(name.as_str(), " alice ");
+    }
+
+    #[test]
+    fn each_delivery_state_parses_back_from_its_text() {
+        for state in [
+            DeliveryState::Unread,
+            DeliveryState::Read,
+            DeliveryState::Archived,
+        ] {
+            let parsed: DeliveryState = state.as_str().parse().expect("the text names a state");
+
+            assert_eq!(parsed.as_str(), state.as_str());
+        }
     }
 }
