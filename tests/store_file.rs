@@ -1,5 +1,5 @@
-//! The Store's database file as an older schema left it: a database file written with the
-//! schema that had no indexes still opens and lists, and gains the indexes on that open, and
+//! The Store's database file as these tests write it by hand: a database file holding today's
+//! tables without their indexes still opens and lists, and gains the indexes on that open, and
 //! still shows a Message's body and parent; and a stored creation time that is not an RFC 3339
 //! time, one with no offset included, fails `show` and `list` with an error saying so; and a
 //! stored id that is not a Message id fails `show`, `create --reply-to` and `list --after` with
@@ -18,7 +18,7 @@ use common::{create, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME};
 use rusqlite::Connection;
 
 // The tables of today's schema with none of the indexes on messages.parent, messages.sender
-// and receivers.name, standing in for a database file written with an older schema.
+// and receivers.name, a Store the command line cannot produce, so the tests write it by hand.
 const SCHEMA_WITHOUT_INDEXES: &str = "
     CREATE TABLE messages (
         seq        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,7 +50,7 @@ fn write_store_without_indexes(home: &Path, created_at: &str) {
     let connection = Connection::open(database(home)).expect("the test can create the Store");
     connection
         .execute_batch(SCHEMA_WITHOUT_INDEXES)
-        .expect("the old schema applies");
+        .expect("the index-less schema applies");
     connection
         .execute_batch(&format!(
             "INSERT INTO messages (id, sender, subject, body, created_at, parent) VALUES
@@ -59,7 +59,7 @@ fn write_store_without_indexes(home: &Path, created_at: &str) {
              INSERT INTO receivers (seq, position, name) VALUES
                  (1, 0, 'bob'), (2, 0, 'alice');"
         ))
-        .expect("the old rows insert");
+        .expect("the rows insert");
 }
 
 /// The names of the indexes snailbox creates, as the database file lists them.
@@ -87,7 +87,7 @@ const EXPECTED_INDEXES: [&str; 3] = [
 
 #[test]
 fn a_store_without_indexes_opens_lists_and_gains_them() {
-    let home = TempFolder::new("file-old-schema");
+    let home = TempFolder::new("file-without-indexes");
     write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
 
     let output = snailbox(
@@ -118,7 +118,7 @@ fn a_store_without_indexes_opens_lists_and_gains_them() {
 
 #[test]
 fn a_store_without_indexes_still_shows_body_and_parent() {
-    let home = TempFolder::new("file-old-schema-show");
+    let home = TempFolder::new("file-without-indexes-show");
     write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
 
     let output = snailbox(home.path(), &["show", REPLY_ID, "--json"]);
