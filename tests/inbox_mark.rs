@@ -41,8 +41,8 @@ fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
     assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
 }
 
-/// What `inbox <verb> --as <name> <ids>` printed on standard error, failing the test unless it
-/// exited non-zero with nothing on standard output.
+/// What `inbox <verb> <args>` printed on standard error, failing the test unless it exited
+/// non-zero with nothing on standard output.
 fn failed_mark(home: &TempFolder, verb: &str, args: &[&str]) -> String {
     let output = snailbox(home.path(), &[&["inbox", verb], args].concat());
     assert!(!output.status.success(), "{verb} succeeded");
@@ -75,6 +75,29 @@ fn every_transition_between_the_three_states_works() {
 }
 
 #[test]
+fn plain_text_show_prints_the_state_marking_set() {
+    let home = TempFolder::new("mark-plain-show");
+    let id = store_message(&home, "alice", &["bob"], "hi");
+
+    for (verb, state) in [
+        ("read", "read"),
+        ("archive", "archived"),
+        ("unread", "unread"),
+    ] {
+        mark(&home, verb, "bob", &[&id]);
+
+        let output = snailbox(home.path(), &["show", &id]);
+
+        assert!(output.status.success(), "show failed: {}", stderr(&output));
+        assert!(
+            stdout(&output).contains(&format!("bob ({state} since ")),
+            "after {verb}, show printed {}",
+            stdout(&output)
+        );
+    }
+}
+
+#[test]
 fn marking_by_a_prefix_sets_the_state() {
     let home = TempFolder::new("mark-prefix");
     let id = store_message(&home, "alice", &["bob"], "hi");
@@ -97,19 +120,17 @@ fn several_ids_in_one_command_are_all_marked() {
 }
 
 #[test]
-fn an_id_that_matches_no_message_marks_nothing_and_has_shows_wording() {
+fn an_id_that_matches_no_message_marks_nothing_and_fails_as_show_does() {
     let home = TempFolder::new("mark-no-match");
     let id = store_message(&home, "alice", &["bob"], "hi");
     // Ids are hex, so `z` starts none.
     let error = failed_mark(&home, "read", &["--as", "bob", &id, "z"]);
 
-    assert!(
-        error.contains("no Message has an id starting with z"),
-        "stderr was {error}"
-    );
-    assert!(
-        error.contains("run `snailbox list` to find one"),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        "snailbox: no Message has an id starting with z; an ID argument of inbox read, archive \
+         and unread takes a Message id (or a unique prefix of one), not a date or time; run \
+         `snailbox list` to find one\n"
     );
     assert_eq!(state(&home, &id, "bob"), "unread");
 }
@@ -195,8 +216,16 @@ fn a_missing_or_blank_as_is_refused_and_marks_nothing() {
     let missing = failed_mark(&home, "read", &[&id]);
     let blank = failed_mark(&home, "read", &["--as", "  ", &id]);
 
-    assert!(missing.contains("--as"), "stderr was {missing}");
-    assert!(blank.contains("the name is blank"), "stderr was {blank}");
+    assert!(
+        missing.starts_with(
+            "error: the following required arguments were not provided:\n  --as <NAME>\n"
+        ),
+        "stderr was {missing}"
+    );
+    assert!(
+        blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
+        "stderr was {blank}"
+    );
     assert_eq!(state(&home, &id, "bob"), "unread");
 }
 

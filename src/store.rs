@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{params, Connection, Row, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 
 use crate::listing::{Cursor, LeftOut, Listing};
 use crate::location;
@@ -86,7 +86,8 @@ impl std::fmt::Display for NoMessage {
 impl std::error::Error for NoMessage {}
 
 /// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
-/// `show` prints, the Messages `inbox read`, `archive` and `unread` mark and the parent a new Message replies to.
+/// `show` prints, the Messages `inbox read`, `archive` and `unread` mark and the parent a new
+/// Message replies to.
 #[derive(Debug, Clone, Copy)]
 pub enum IdArgument {
     After,
@@ -225,19 +226,24 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .context("cannot mark the Deliveries")?;
-        for id in &ids {
-            let has_delivery: bool = transaction
-                .query_row(HAS_DELIVERY_SQL, params![id, receiver], |row| row.get(0))
-                .context("cannot mark the Deliveries")?;
-            if !has_delivery {
-                bail!("Message {id} has no Delivery for {receiver}");
-            }
+        let ids_json = serde_json::to_string(&ids).context("cannot mark the Deliveries")?;
+        let without_delivery: Option<MessageId> = transaction
+            .query_row(
+                FIND_WITHOUT_DELIVERY_SQL,
+                params![ids_json, receiver],
+                |row| row.get("value"),
+            )
+            .optional()
+            .context("cannot mark the Deliveries")?;
+        if let Some(id) = without_delivery {
+            bail!("Message {id} has no Delivery for {receiver}");
         }
-        for id in &ids {
-            transaction
-                .execute(MARK_DELIVERY_SQL, params![id, receiver, state, changed_at])
-                .context("cannot mark the Deliveries")?;
-        }
+        transaction
+            .execute(
+                MARK_DELIVERIES_SQL,
+                params![ids_json, receiver, state, changed_at],
+            )
+            .context("cannot mark the Deliveries")?;
         transaction.commit().context("cannot mark the Deliveries")?;
         Ok(())
     }
@@ -477,15 +483,19 @@ const INSERT_DELIVERIES_SQL: &str =
     "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
      SELECT ?1, key, value, ?3, ?4 FROM json_each(?2)";
 
-// ?1 is a Message's id, ?2 a Receiver's name, ?3 the Delivery state to set and ?4 the time it
-// is set. The state test leaves a Delivery already in that state, and its change time, as it was.
-const HAS_DELIVERY_SQL: &str = "SELECT EXISTS (
+// ?1 is the full ids of the Messages to mark as a JSON array and ?2 a Receiver's name; the
+// query returns one id with no Delivery for that name, or no row when every Message has one.
+const FIND_WITHOUT_DELIVERY_SQL: &str = "SELECT value FROM json_each(?1)
+     WHERE NOT EXISTS (
          SELECT 1 FROM deliveries JOIN messages ON messages.seq = deliveries.seq
-         WHERE messages.id = ?1 AND deliveries.name = ?2)";
+         WHERE messages.id = json_each.value AND deliveries.name = ?2)
+     LIMIT 1";
 
-const MARK_DELIVERY_SQL: &str = "UPDATE deliveries SET state = ?3, state_changed_at = ?4
+// ?1 and ?2 as above, ?3 the Delivery state to set and ?4 the time it is set. The state test
+// leaves a Delivery already in that state, and its change time, as it was.
+const MARK_DELIVERIES_SQL: &str = "UPDATE deliveries SET state = ?3, state_changed_at = ?4
      WHERE name = ?2 AND state <> ?3
-       AND seq = (SELECT seq FROM messages WHERE id = ?1)";
+       AND seq IN (SELECT seq FROM messages WHERE id IN (SELECT value FROM json_each(?1)))";
 
 // A prefix match written as a range on id, the form the unique index on id serves (the test
 // the_prefix_range_searches_the_unique_index_on_id records its plan). id is COLLATE NOCASE,

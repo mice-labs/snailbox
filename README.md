@@ -120,8 +120,8 @@ the thread filters.
 
 The Store is kept in a SQLite database file in the folder `SNAILBOX_HOME` names when it is
 set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/`. An
-empty variable counts as unset. `create`, `show` and `list` each create a missing folder,
-readable and writable by its owner only; a folder that already exists keeps its permissions.
+empty variable counts as unset. `create`, `show`, `list` and `inbox` each create a missing
+folder, readable and writable by its owner only; a folder that already exists keeps its permissions.
 The database file `store.sqlite3`, when snailbox creates it, is readable and writable by its
 owner only whatever the folder's permissions, so other users cannot read the Messages even in
 a folder they can list; a database file that already exists keeps its permissions.
