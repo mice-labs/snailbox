@@ -32,6 +32,11 @@ fn assert_says_what_to_do_next(output: &Output) {
     assert!(error.contains("--help"), "stderr lacks --help: {error}");
 }
 
+/// Asserts that `output` exits with status 2, as clap does for an argument mistake.
+fn assert_exits_as_an_argument_mistake(output: &Output) {
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(output));
+}
+
 /// Runs `snailbox create` with `args` and `input` on standard input.
 fn run_create(home: &Path, args: &[&str], input: &[u8]) -> Output {
     let mut child = command_in(home)
@@ -79,6 +84,7 @@ fn create_without_from_fails_and_says_what_to_do_next() {
 
     assert_rejected(&output, "--from");
     assert_says_what_to_do_next(&output);
+    assert_exits_as_an_argument_mistake(&output);
 }
 
 #[test]
@@ -103,6 +109,7 @@ fn create_without_to_fails_and_says_what_to_do_next() {
 
     assert_rejected(&output, "--to");
     assert_says_what_to_do_next(&output);
+    assert_exits_as_an_argument_mistake(&output);
 }
 
 #[test]
@@ -113,6 +120,7 @@ fn create_without_subject_fails_and_says_what_to_do_next() {
 
     assert_rejected(&output, "--subject");
     assert_says_what_to_do_next(&output);
+    assert_exits_as_an_argument_mistake(&output);
 }
 
 #[test]
@@ -134,6 +142,7 @@ fn create_rejects_a_blank_sender_or_receiver() {
         assert_rejected(&output, flag);
         assert_rejected(&output, "the name is blank; give a name");
         assert_rejected(&output, "--help");
+        assert_exits_as_an_argument_mistake(&output);
     }
 }
 
@@ -149,6 +158,7 @@ fn create_rejects_a_blank_subject_and_stores_nothing() {
         assert_rejected(&output, "the subject is blank; give a subject");
         assert_rejected(&output, "--subject");
         assert_rejected(&output, "--help");
+        assert_exits_as_an_argument_mistake(&output);
     }
     let listing = common::snailbox(home.path(), &["list"]);
     assert!(stdout(&listing).is_empty(), "stored: {}", stdout(&listing));

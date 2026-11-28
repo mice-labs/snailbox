@@ -271,7 +271,7 @@ fn list_refuses_a_blank_to_or_from_as_create_does() {
         let output = snailbox(home.path(), list_args);
         let created = snailbox(home.path(), create_args);
 
-        assert!(!output.status.success(), "{list_args:?} succeeded");
+        assert_eq!(output.status.code(), Some(2), "{list_args:?}");
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
         assert!(
             !stderr(&created).is_empty(),

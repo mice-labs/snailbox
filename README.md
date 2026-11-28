@@ -16,12 +16,12 @@ snailbox list --thread "${id:0:8}"             # the Thread a Message belongs to
 
 `create` needs `--from` (there is no default Sender and no fallback to the operating-system
 user or Git identity), at least one `--to` and `--subject`; without them, or with a blank
-`--from`, `--to` or `--subject`, it exits non-zero with an error on standard error; `list`
-refuses a blank `--from` or `--to` the same way, while a name that matches nothing lists
-nothing and exits 0. A Message names each Receiver once: `create` given the same `--to` name
-twice refuses it as it refuses any other argument mistake: an `error:` line naming the
-repeated name, the `snailbox create` usage line and the `--help` hint on standard error, exit
-status 2, and nothing stored.
+`--from`, `--to` or `--subject`, it refuses the arguments as clap refuses any argument
+mistake: an `error:` line, the usage line and the `--help` hint on standard error, and exit
+status 2. `list` refuses a blank `--from` or `--to` the same way, while a name that matches
+nothing lists nothing and exits 0. A Message names each Receiver once: `create` given the same
+`--to` name twice refuses it the same way, with an `error:` line naming the repeated name and
+the `snailbox create` usage line, and stores nothing.
 The body comes from at most one of `--body <text>`, `--body-file <path>` or `--stdin` (its
 Body source), so long text needs no shell quoting:
 

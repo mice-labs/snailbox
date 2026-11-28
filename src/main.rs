@@ -225,6 +225,8 @@ fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
 /// parser one `--to` value at a time, so a repeat can only be found after parsing.
 fn refuse_repeated_receiver(repeated: &Name) -> ! {
     let mut cli = Cli::command();
+    // Only the root's build gives each subcommand its `snailbox create` usage name; an
+    // unbuilt subcommand's `error` would print a usage line without the binary name.
     cli.build();
     cli.find_subcommand_mut("create")
         .expect("the create subcommand is defined")
