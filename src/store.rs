@@ -260,7 +260,7 @@ impl Store {
             [LIST_OLDEST_SQL, LIST_NEWEST_SQL],
             &ReceiverScope {
                 receiver: to,
-                states: None,
+                states: &[],
             },
             filter,
             |row| message_from_row(row, names_from_json),
@@ -277,10 +277,6 @@ impl Store {
         states: &[DeliveryState],
         filter: &ListFilter,
     ) -> Result<Listing<InboxEntry>> {
-        let states = (!states.is_empty()).then(|| {
-            serde_json::to_string(&states.iter().map(|s| s.as_str()).collect::<Vec<_>>())
-                .expect("a list of strings serializes")
-        });
         self.list_entries(
             [INBOX_LIST_OLDEST_SQL, INBOX_LIST_NEWEST_SQL],
             &ReceiverScope {
@@ -331,7 +327,7 @@ impl Store {
             downthread,
             thread,
             filter.limit.count(),
-            scope.states,
+            scope.states_json(),
         ])?;
         let mut matched = 0;
         let mut entries = Vec::new();
@@ -382,20 +378,20 @@ fn named_by<T>(result: Result<T>, argument: IdArgument) -> Result<T> {
     })
 }
 
-/// The Message a row of `select_message!` holds, its Receivers read by `read_receivers` from
-/// the JSON array the query aggregates.
+/// The Message a row of `select_message!` holds, one entry per Receiver read by
+/// `read_per_receiver` from the JSON array the query aggregates.
 fn message_from_row<R>(
     row: &Row<'_>,
-    read_receivers: fn(&str) -> Result<Vec<R>>,
+    read_per_receiver: fn(&str) -> Result<Vec<R>>,
 ) -> Result<Message<R>> {
     let receivers_json: String = row.get("receivers")?;
-    let receivers = read_receivers(&receivers_json)
+    let per_receiver = read_per_receiver(&receivers_json)
         .with_context(|| format!("the Store holds malformed Receivers {receivers_json}"))?;
     let created_at: String = row.get("created_at")?;
     Ok(Message {
         id: row.get("id")?,
         sender: row.get("sender")?,
-        receivers,
+        per_receiver,
         subject: row.get("subject")?,
         body: row.get("body")?,
         parent: row.get("parent")?,
@@ -447,8 +443,18 @@ fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
 struct ReceiverScope<'a> {
     /// A Message must have a Delivery for this Receiver; `None` leaves it out.
     receiver: Option<&'a Name>,
-    /// A JSON array of the Delivery states that Delivery must be in; `None` leaves it out.
-    states: Option<String>,
+    /// The Delivery states that Delivery must be in; none leaves it out.
+    states: &'a [DeliveryState],
+}
+
+impl ReceiverScope<'_> {
+    /// `states` as the query's ?9 takes them: a JSON array, or NULL when there are none.
+    fn states_json(&self) -> Option<String> {
+        (!self.states.is_empty()).then(|| {
+            serde_json::to_string(&self.states.iter().map(|s| s.as_str()).collect::<Vec<_>>())
+                .expect("a list of strings serializes")
+        })
+    }
 }
 
 /// Which Messages `list` and `inbox list` return; a field left `None` does not narrow the result.

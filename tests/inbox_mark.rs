@@ -5,25 +5,10 @@
 
 mod common;
 
-use common::{mark, snailbox, stderr, stdout, store_message, TempFolder};
-use serde_json::Value;
-
-/// A Delivery as `show --json` prints it, for the Receiver `to`.
-fn delivery(home: &TempFolder, id: &str, to: &str) -> Value {
-    let output = snailbox(home.path(), &["show", id, "--json"]);
-    assert!(output.status.success(), "show failed: {}", stderr(&output));
-    let shown: Value = serde_json::from_str(&stdout(&output)).expect("show --json prints JSON");
-    shown["deliveries"]
-        .as_array()
-        .expect("deliveries is an array")
-        .iter()
-        .find(|delivery| delivery["to"] == to)
-        .unwrap_or_else(|| panic!("no Delivery for {to}"))
-        .clone()
-}
+use common::{failed, mark, shown_delivery, snailbox, stderr, stdout, store_message, TempFolder};
 
 fn state(home: &TempFolder, id: &str, to: &str) -> String {
-    delivery(home, id, to)["state"]
+    shown_delivery(home, id, to)["state"]
         .as_str()
         .expect("state is a string")
         .to_owned()
@@ -36,13 +21,10 @@ const VERBS_AND_STATES: [(&str, &str); 3] = [
     ("unread", "unread"),
 ];
 
-/// What `inbox <verb> <args>` printed on standard error, failing the test unless it exited
-/// non-zero with nothing on standard output. `args` are passed as given, `--as` among them.
+/// What `inbox <verb> <args>` printed on standard error, as `failed` checks it. `args` are
+/// passed as given, `--as` among them.
 fn failed_mark(home: &TempFolder, verb: &str, args: &[&str]) -> String {
-    let output = snailbox(home.path(), &[&["inbox", verb], args].concat());
-    assert!(!output.status.success(), "{verb} succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    stderr(&output)
+    failed(home, &[&["inbox", verb], args].concat())
 }
 
 /// `state_changed_at` is stored to whole seconds, so a change in it shows only after the clock
@@ -169,12 +151,16 @@ fn marking_a_delivery_with_the_state_it_has_leaves_its_change_time_as_it_was() {
         let home = TempFolder::new("mark-idempotent");
         let id = store_message(&home, "alice", &["bob"], "hi");
         mark(&home, verb, "bob", &[&id]);
-        let before = delivery(&home, &id, "bob");
+        let before = shown_delivery(&home, &id, "bob");
         wait_for_the_next_second();
 
         mark(&home, verb, "bob", &[&id]);
 
-        assert_eq!(delivery(&home, &id, "bob"), before, "{verb} then {verb}");
+        assert_eq!(
+            shown_delivery(&home, &id, "bob"),
+            before,
+            "{verb} then {verb}"
+        );
     }
 }
 
@@ -182,12 +168,12 @@ fn marking_a_delivery_with_the_state_it_has_leaves_its_change_time_as_it_was() {
 fn changing_the_state_moves_the_change_time_forward() {
     let home = TempFolder::new("mark-moves-time");
     let id = store_message(&home, "alice", &["bob"], "hi");
-    let before = delivery(&home, &id, "bob");
+    let before = shown_delivery(&home, &id, "bob");
     wait_for_the_next_second();
 
     mark(&home, "read", "bob", &[&id]);
 
-    let after = delivery(&home, &id, "bob");
+    let after = shown_delivery(&home, &id, "bob");
     assert!(
         after["state_changed_at"].as_str() > before["state_changed_at"].as_str(),
         "state_changed_at went from {} to {}",
@@ -200,13 +186,13 @@ fn changing_the_state_moves_the_change_time_forward() {
 fn marking_as_one_receiver_leaves_another_receivers_delivery_alone() {
     let home = TempFolder::new("mark-other-receiver");
     let id = store_message(&home, "alice", &["bob", "carol"], "hi");
-    let carol_before = delivery(&home, &id, "carol");
+    let carol_before = shown_delivery(&home, &id, "carol");
     wait_for_the_next_second();
 
     mark(&home, "archive", "bob", &[&id]);
 
     assert_eq!(state(&home, &id, "bob"), "archived");
-    assert_eq!(delivery(&home, &id, "carol"), carol_before);
+    assert_eq!(shown_delivery(&home, &id, "carol"), carol_before);
 }
 
 #[test]

@@ -161,17 +161,39 @@ pub fn listed_ids(home: &TempFolder, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What `list` printed on standard error with `args`, failing the test unless it exited
+/// What the binary printed on standard error with `args`, failing the test unless it exited
 /// non-zero with nothing on standard output.
-pub fn failed_list(home: &TempFolder, args: &[&str]) -> String {
-    let output = snailbox(home.path(), &[&["list"], args].concat());
+pub fn failed(home: &TempFolder, args: &[&str]) -> String {
+    let output = snailbox(home.path(), args);
     assert!(
         !output.status.success(),
-        "list succeeded: {}",
+        "{} succeeded: {}",
+        args.join(" "),
         stdout(&output)
     );
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     stderr(&output)
+}
+
+/// What `list` printed on standard error with `args`, as `failed` checks it.
+pub fn failed_list(home: &TempFolder, args: &[&str]) -> String {
+    failed(home, &[&["list"], args].concat())
+}
+
+/// The Delivery for the Receiver `to` of the Message `id`, as `show --json` prints it, failing
+/// the test unless `show` succeeded and printed one.
+pub fn shown_delivery(home: &TempFolder, id: &str, to: &str) -> serde_json::Value {
+    let output = snailbox(home.path(), &["show", id, "--json"]);
+    assert!(output.status.success(), "show failed: {}", stderr(&output));
+    let mut shown: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("show --json prints JSON");
+    match shown["deliveries"].take() {
+        serde_json::Value::Array(deliveries) => deliveries
+            .into_iter()
+            .find(|delivery| delivery["to"] == to)
+            .unwrap_or_else(|| panic!("no Delivery for {to}")),
+        other => panic!("deliveries is not an array: {other}"),
+    }
 }
 
 /// Runs `create` through `command`, whose environment the caller has set, and returns the id

@@ -5,7 +5,10 @@
 
 mod common;
 
-use common::{command_in, create, mark, snailbox, stderr, stdout, store_message, TempFolder};
+use common::{
+    command_in, create, failed, mark, shown_delivery, snailbox, stderr, stdout, store_message,
+    TempFolder,
+};
 use serde_json::Value;
 use std::process::Output;
 
@@ -43,13 +46,9 @@ fn subjects(home: &TempFolder, args: &[&str]) -> Vec<String> {
     subjects_of(&listed(home, args))
 }
 
-/// What `inbox list` printed on standard error with `args`, failing the test unless it exited
-/// non-zero with nothing on standard output.
+/// What `inbox list` printed on standard error with `args`, as `failed` checks it.
 fn failed_inbox_list(home: &TempFolder, args: &[&str]) -> String {
-    let output = snailbox(home.path(), &[&["inbox", "list"], args].concat());
-    assert!(!output.status.success(), "inbox list succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    stderr(&output)
+    failed(home, &[&["inbox", "list"], args].concat())
 }
 
 /// A home holding "one" (to bob), "two" (to carol), "three" (to bob and carol) and "four" (to
@@ -89,15 +88,7 @@ fn a_name_with_no_deliveries_prints_nothing_and_succeeds() {
 
 /// The `state_changed_at` `show --json` prints for `name`'s Delivery of the Message `id`.
 fn stored_change_time(home: &TempFolder, id: &str, name: &str) -> String {
-    let shown: Value =
-        serde_json::from_str(&stdout(&snailbox(home.path(), &["show", id, "--json"])))
-            .expect("show --json prints JSON");
-    shown["deliveries"]
-        .as_array()
-        .expect("deliveries is an array")
-        .iter()
-        .find(|delivery| delivery["to"] == name)
-        .expect("a Delivery for the name")["state_changed_at"]
+    shown_delivery(home, id, name)["state_changed_at"]
         .as_str()
         .expect("a time")
         .to_owned()

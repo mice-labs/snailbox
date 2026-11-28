@@ -81,7 +81,8 @@ struct ListingArgs {
     #[arg(long, value_name = "N", default_value_t)]
     limit: Limit,
     /// Print one JSON object: `messages` (each with id, creation time, Sender, Receivers
-    /// and subject, as in the text; no body or parent, which `show --json` has),
+    /// and subject, as in the text, and under `inbox list` also state and state_changed_at;
+    /// no body or parent, which `show --json` has),
     /// `left_out` (how many the limit left out, 0 for none) and `next` (the flag and id
     /// that read them, null when none were left out)
     #[arg(long)]

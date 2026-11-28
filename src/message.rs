@@ -1,5 +1,7 @@
-//! A Message, its id, and the forms it prints in: `show`'s text and JSON, `list`'s one-line
-//! text and the JSON object `list --json` holds per Message.
+//! A Message, its id, its Receivers and their Deliveries (`DeliveryState`, `Delivery`, and the
+//! `InboxEntry` that pairs a Message with one Receiver's Delivery), and the forms they print in:
+//! `show`'s text and JSON, `list`'s one-line text and the JSON object `list --json` holds per
+//! Message, and the line and JSON object `inbox list` prints per entry.
 
 use std::fmt;
 
@@ -294,7 +296,7 @@ pub struct InboxEntry {
 pub struct Message<R = Name> {
     pub id: MessageId,
     pub sender: Name,
-    pub receivers: Vec<R>,
+    pub per_receiver: Vec<R>,
     pub subject: Subject,
     pub body: Option<String>,
     pub parent: Option<MessageId>,
@@ -339,7 +341,7 @@ impl Message<Delivery> {
             .map(|parent| format!("Parent:   {parent}\n"))
             .unwrap_or_default();
         let to = self
-            .receivers
+            .per_receiver
             .iter()
             .map(|delivery| {
                 format!(
@@ -370,12 +372,12 @@ impl Message<Delivery> {
     /// and `deliveries`, one object per Receiver with `to`, `state` and `state_changed_at`.
     /// Times are RFC 3339 in UTC.
     pub fn to_json(&self) -> String {
-        let names: Vec<&Name> = self.receivers.iter().map(|d| &d.receiver).collect();
+        let names: Vec<&Name> = self.per_receiver.iter().map(|d| &d.receiver).collect();
         let mut value = self.header_json_value(&names);
         value["body"] = serde_json::json!(self.body);
         value["parent"] = serde_json::json!(self.parent);
         value["deliveries"] = self
-            .receivers
+            .per_receiver
             .iter()
             .map(|delivery| {
                 serde_json::json!({
@@ -400,7 +402,7 @@ impl ListEntry for Message {
     /// its five fields.
     fn to_list_line(&self) -> String {
         let receivers: Vec<String> = self
-            .receivers
+            .per_receiver
             .iter()
             .map(|r| one_line(r.as_str()))
             .collect();
@@ -417,7 +419,7 @@ impl ListEntry for Message {
     /// The object `list --json` holds per Message: the fields of `to_list_line`, with the full
     /// id and an RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
     fn to_list_json_value(&self) -> serde_json::Value {
-        self.header_json_value(&self.receivers.iter().collect::<Vec<_>>())
+        self.header_json_value(&self.per_receiver.iter().collect::<Vec<_>>())
     }
 }
 
