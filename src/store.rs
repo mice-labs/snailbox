@@ -211,44 +211,12 @@ impl Store {
         named_by(self.resolve(prefix), IdArgument::Show)
     }
 
-    /// Sets `receiver`'s Delivery of each Message `prefixes` name to `state`, all or none: every
-    /// prefix is resolved and every Message checked for a Delivery to `receiver` before one
-    /// transaction writes. A Delivery already in `state` keeps its change time.
-    pub fn mark(
-        &mut self,
-        receiver: &Name,
-        state: DeliveryState,
-        prefixes: &[IdPrefix],
-    ) -> Result<()> {
-        let ids = prefixes
-            .iter()
-            .map(|prefix| named_by(self.resolve_id(prefix), IdArgument::Mark))
-            .collect::<Result<Vec<_>>>()?;
-        let changed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .context(MARK_FAILED)?;
-        let ids_json = serde_json::to_string(&ids).context(MARK_FAILED)?;
-        let without_delivery: Option<MessageId> = transaction
-            .query_row(
-                FIND_WITHOUT_DELIVERY_SQL,
-                params![ids_json, receiver],
-                |row| row.get("value"),
-            )
-            .optional()
-            .context(MARK_FAILED)?;
-        if let Some(id) = without_delivery {
-            bail!("Message {id} has no Delivery for {receiver}");
+    /// `receiver`'s Inbox in this Store.
+    pub fn inbox<'a>(&'a mut self, receiver: &'a Name) -> Inbox<'a> {
+        Inbox {
+            store: self,
+            receiver,
         }
-        transaction
-            .execute(
-                MARK_DELIVERIES_SQL,
-                params![ids_json, receiver, state, changed_at],
-            )
-            .context(MARK_FAILED)?;
-        transaction.commit().context(MARK_FAILED)?;
-        Ok(())
     }
 
     /// The Messages matching `filter` that have `to` among their Receivers when `to` is given,
@@ -264,38 +232,6 @@ impl Store {
             },
             filter,
             |row| message_from_row(row, names_from_json),
-        )
-    }
-
-    /// The Messages with a Delivery for `receiver` that match `filter`, each with that
-    /// Delivery's state and the time it last changed, ordered, limited and cut as `list` does.
-    /// A Delivery whose state is not among `states` is passed over before the limit applies;
-    /// no `states` passes over none.
-    pub fn inbox_list(
-        &self,
-        receiver: &Name,
-        states: &[DeliveryState],
-        filter: &ListFilter,
-    ) -> Result<Listing<InboxEntry>> {
-        self.list_entries(
-            [INBOX_LIST_OLDEST_SQL, INBOX_LIST_NEWEST_SQL],
-            &ReceiverScope {
-                receiver: Some(receiver),
-                states,
-            },
-            filter,
-            |row| {
-                let state: String = row.get("delivery_state")?;
-                let changed_at: String = row.get("delivery_changed_at")?;
-                Ok(InboxEntry {
-                    message: message_from_row(row, names_from_json)?,
-                    delivery: delivery_from_stored(
-                        row.get("delivery_receiver")?,
-                        &state,
-                        &changed_at,
-                    )?,
-                })
-            },
         )
     }
 
@@ -346,6 +282,83 @@ impl Store {
             },
         });
         Ok(Listing { entries, left_out })
+    }
+}
+
+/// Of a Receiver: all of that Receiver's Deliveries in the Store, which `Store::inbox` hands
+/// out.
+pub struct Inbox<'a> {
+    store: &'a mut Store,
+    receiver: &'a Name,
+}
+
+impl Inbox<'_> {
+    /// The Messages with a Delivery for this Receiver that match `filter`, each with that
+    /// Delivery's state and the time it last changed, ordered, limited and cut as `Store::list`
+    /// does. A Delivery whose state is not among `states` is passed over before the limit
+    /// applies; no `states` passes over none.
+    pub fn list(
+        &self,
+        states: &[DeliveryState],
+        filter: &ListFilter,
+    ) -> Result<Listing<InboxEntry>> {
+        self.store.list_entries(
+            [INBOX_LIST_OLDEST_SQL, INBOX_LIST_NEWEST_SQL],
+            &ReceiverScope {
+                receiver: Some(self.receiver),
+                states,
+            },
+            filter,
+            |row| {
+                let state: String = row.get("delivery_state")?;
+                let changed_at: String = row.get("delivery_changed_at")?;
+                Ok(InboxEntry {
+                    message: message_from_row(row, names_from_json)?,
+                    delivery: delivery_from_stored(
+                        row.get("delivery_receiver")?,
+                        &state,
+                        &changed_at,
+                    )?,
+                })
+            },
+        )
+    }
+
+    /// Sets this Receiver's Delivery of each Message `prefixes` name to `state`, all or none:
+    /// every prefix is resolved and every Message checked for a Delivery to this Receiver before
+    /// one transaction writes. A Delivery already in `state` keeps its change time.
+    pub fn mark(&mut self, state: DeliveryState, prefixes: &[IdPrefix]) -> Result<()> {
+        let receiver = self.receiver;
+        let ids = prefixes
+            .iter()
+            .map(|prefix| named_by(self.store.resolve_id(prefix), IdArgument::Mark))
+            .collect::<Result<Vec<_>>>()?;
+        let changed_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let transaction = self
+            .store
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context(MARK_FAILED)?;
+        let ids_json = serde_json::to_string(&ids).context(MARK_FAILED)?;
+        let without_delivery: Option<MessageId> = transaction
+            .query_row(
+                FIND_WITHOUT_DELIVERY_SQL,
+                params![ids_json, receiver],
+                |row| row.get("value"),
+            )
+            .optional()
+            .context(MARK_FAILED)?;
+        if let Some(id) = without_delivery {
+            bail!("Message {id} has no Delivery for {receiver}");
+        }
+        transaction
+            .execute(
+                MARK_DELIVERIES_SQL,
+                params![ids_json, receiver, state, changed_at],
+            )
+            .context(MARK_FAILED)?;
+        transaction.commit().context(MARK_FAILED)?;
+        Ok(())
     }
 }
 

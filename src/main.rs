@@ -259,7 +259,8 @@ fn mark(args: MarkArgs, state: DeliveryState) -> Result<()> {
     let MarkArgs { receiver, prefixes } = args;
     let mut store = Store::open(&location::store_folder()?)?;
     store
-        .mark(&receiver, state, &prefixes)
+        .inbox(&receiver)
+        .mark(state, &prefixes)
         .map_err(hint_id_error)
 }
 
@@ -313,9 +314,10 @@ fn run(command: Command) -> Result<()> {
             } => {
                 let json = selection.json;
                 let filter = selection.into_filter();
-                let store = Store::open(&location::store_folder()?)?;
+                let mut store = Store::open(&location::store_folder()?)?;
                 let listing = store
-                    .inbox_list(&receiver, &state, &filter)
+                    .inbox(&receiver)
+                    .list(&state, &filter)
                     .map_err(hint_id_error)?;
                 print_listing(&listing, json);
             }
