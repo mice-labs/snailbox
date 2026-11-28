@@ -228,18 +228,15 @@ impl TryFrom<Vec<Name>> for Receivers {
     }
 }
 
-/// A new Message's Receivers named one Receiver more than once; it holds the first name given
-/// twice.
+/// The refusal of a new Message whose Receivers include one name more than once; it holds the
+/// first name given twice.
 #[derive(Debug)]
 pub struct RepeatedReceiver(pub Name);
 
 impl fmt::Display for RepeatedReceiver {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self(name) = self;
-        write!(
-            formatter,
-            "{name} is named more than once among the Receivers"
-        )
+        write!(f, "{name} is named more than once among the Receivers")
     }
 }
 
