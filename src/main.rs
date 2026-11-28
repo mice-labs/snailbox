@@ -11,7 +11,7 @@ use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
-use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, Subject};
+use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, RepeatedReceiver, Subject};
 use store::{Body, BodySource, IdArgument, Limit, ListFilter, NoMessageFor, Store};
 
 #[derive(Parser)]
@@ -223,7 +223,7 @@ fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
 /// Exits as clap does for any other argument mistake: its `error:` line, the `snailbox create`
 /// usage line and the `--help` hint on standard error, and exit status 2. clap hands a value
 /// parser one `--to` value at a time, so a repeat can only be found after parsing.
-fn refuse_repeated_receiver(repeated: &Name) -> ! {
+fn refuse_repeated_receiver(RepeatedReceiver(repeated): &RepeatedReceiver) -> ! {
     let mut cli = Cli::command();
     // Only the root's build gives each subcommand its `snailbox create` usage name; an
     // unbuilt subcommand's `error` would print a usage line without the binary name.

@@ -210,23 +210,40 @@ impl FromSql for Subject {
 }
 
 /// A new Message's Receivers in the order given, each named once; building one from names that
-/// repeat fails with the first name given twice.
+/// repeat fails with a `RepeatedReceiver` holding the first name given twice.
 #[derive(Serialize)]
 #[serde(transparent)]
 pub struct Receivers(Vec<Name>);
 
 impl TryFrom<Vec<Name>> for Receivers {
-    type Error = Name;
+    type Error = RepeatedReceiver;
 
     fn try_from(mut names: Vec<Name>) -> Result<Self, Self::Error> {
         let mut seen = HashSet::with_capacity(names.len());
         let repeated = names.iter().position(|name| !seen.insert(name));
         match repeated {
-            Some(index) => Err(names.swap_remove(index)),
+            Some(index) => Err(RepeatedReceiver(names.swap_remove(index))),
             None => Ok(Self(names)),
         }
     }
 }
+
+/// A new Message's Receivers named one Receiver more than once; it holds the first name given
+/// twice.
+#[derive(Debug)]
+pub struct RepeatedReceiver(pub Name);
+
+impl fmt::Display for RepeatedReceiver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(name) = self;
+        write!(
+            formatter,
+            "{name} is named more than once among the Receivers"
+        )
+    }
+}
+
+impl std::error::Error for RepeatedReceiver {}
 
 /// What a creator supplies for a new Message; the Store adds the id and creation time.
 pub struct NewMessage {
@@ -506,6 +523,22 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&(&id, &name)).expect("serializes"),
             format!(r#"["{id}","alice"]"#)
+        );
+    }
+
+    #[test]
+    fn receivers_that_repeat_a_name_fail_with_the_first_name_given_twice() {
+        let names = ["bob", "carol", "carol", "bob"]
+            .map(|text| text.parse::<Name>().expect("the name is not blank"));
+
+        let error: Box<dyn std::error::Error> = Receivers::try_from(names.to_vec())
+            .err()
+            .expect("a repeated name is refused")
+            .into();
+
+        assert_eq!(
+            error.to_string(),
+            "carol is named more than once among the Receivers"
         );
     }
 
