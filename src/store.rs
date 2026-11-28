@@ -258,8 +258,10 @@ impl Store {
     pub fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing> {
         self.list_entries(
             [LIST_OLDEST_SQL, LIST_NEWEST_SQL],
-            to,
-            None,
+            &ReceiverScope {
+                receiver: to,
+                states: None,
+            },
             filter,
             |row| message_from_row(row, names_from_json),
         )
@@ -281,8 +283,10 @@ impl Store {
         });
         self.list_entries(
             [INBOX_LIST_OLDEST_SQL, INBOX_LIST_NEWEST_SQL],
-            Some(receiver),
-            states.as_deref(),
+            &ReceiverScope {
+                receiver: Some(receiver),
+                states,
+            },
             filter,
             |row| {
                 let state: String = row.get("delivery_state")?;
@@ -299,13 +303,12 @@ impl Store {
         )
     }
 
-    /// Runs the listing query in `sql` (`[oldest, newest]`, by the end the limit keeps), with
-    /// `to` as ?2 and `states` as ?9, and reads each row as an entry by `read_entry`.
+    /// Runs the listing query in `sql` (`[oldest, newest]`, by the end the limit keeps), narrowed
+    /// to `scope`, and reads each row as an entry by `read_entry`.
     fn list_entries<E: ListEntry>(
         &self,
         sql: [&str; 2],
-        to: Option<&Name>,
-        states: Option<&str>,
+        scope: &ReceiverScope,
         filter: &ListFilter,
         read_entry: fn(&Row<'_>) -> Result<E>,
     ) -> Result<Listing<E>> {
@@ -321,14 +324,14 @@ impl Store {
                 .prepare(if paging_forward { oldest } else { newest })?;
         let mut rows = statement.query(params![
             filter.from,
-            to,
+            scope.receiver,
             after,
             before,
             upthread,
             downthread,
             thread,
             filter.limit.count(),
-            states,
+            scope.states,
         ])?;
         let mut matched = 0;
         let mut entries = Vec::new();
@@ -437,6 +440,15 @@ fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(stored)
         .with_context(|| format!("the Store holds a malformed time {stored}"))?
         .with_timezone(&Utc))
+}
+
+/// The Receiver a listing query is narrowed to and the Delivery states asked for, bound as the
+/// query's ?2 and ?9.
+struct ReceiverScope<'a> {
+    /// A Message must have a Delivery for this Receiver; `None` leaves it out.
+    receiver: Option<&'a Name>,
+    /// A JSON array of the Delivery states that Delivery must be in; `None` leaves it out.
+    states: Option<String>,
 }
 
 /// Which Messages `list` and `inbox list` return; a field left `None` does not narrow the result.

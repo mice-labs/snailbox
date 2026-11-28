@@ -52,8 +52,8 @@ oldest first, and `inbox list` does too; the order never depends on their creati
 _Avoid_: arrival order, creation order, chronological order, sort order
 
 **Cursor**:
-A Message id, or a unique prefix of one, that `list` or `inbox list` takes with `--after` or `--before` as a position
-in sequence-number order. It is never a date or time.
+A Message id, or a unique prefix of one, that `list` or `inbox list` takes with `--after` or
+`--before` as a position in sequence-number order. It is never a date or time.
 _Avoid_: offset, timestamp, page token
 
 **Body source**:
@@ -62,8 +62,8 @@ standard input. A Message has at most one, and none means a Message with no body
 _Avoid_: body input
 
 **Limit**:
-The most Messages `list` or `inbox list` returns, set by `--limit`. It is 50 when not given and at least 1;
-0 is refused, so there is no unlimited listing.
+The most Messages `list` or `inbox list` returns, set by `--limit`. It is 50 when not given and
+at least 1; 0 is refused, so there is no unlimited listing.
 _Avoid_: page size, count
 
 **Reply**:

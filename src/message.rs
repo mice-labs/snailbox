@@ -289,8 +289,8 @@ pub struct InboxEntry {
 }
 
 /// A stored Message, with one `R` per Receiver in the order they were given: a `Name` where
-/// only the Receivers are read (`list`), a `Delivery` where their Delivery states are too
-/// (`show`).
+/// only the Receivers are read (`list`, and the Message of an `inbox list` entry), a `Delivery`
+/// where their Delivery states are too (`show`).
 pub struct Message<R = Name> {
     pub id: MessageId,
     pub sender: Name,
@@ -389,12 +389,16 @@ impl Message<Delivery> {
     }
 }
 
-impl Message {
+impl ListEntry for Message {
+    fn id(&self) -> &MessageId {
+        &self.id
+    }
+
     /// One line for `list`: the first eight characters of the id, the creation time, the
     /// Sender, the Receivers joined by commas and the subject, separated by tabs. A tab or line
     /// break inside the Sender, a Receiver or the subject prints as a space, so the line keeps
     /// its five fields.
-    pub fn to_list_line(&self) -> String {
+    fn to_list_line(&self) -> String {
         let receivers: Vec<String> = self
             .receivers
             .iter()
@@ -412,22 +416,8 @@ impl Message {
 
     /// The object `list --json` holds per Message: the fields of `to_list_line`, with the full
     /// id and an RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
-    pub fn to_list_json_value(&self) -> serde_json::Value {
-        self.header_json_value(&self.receivers.iter().collect::<Vec<_>>())
-    }
-}
-
-impl ListEntry for Message {
-    fn id(&self) -> &MessageId {
-        &self.id
-    }
-
-    fn to_list_line(&self) -> String {
-        Message::to_list_line(self)
-    }
-
     fn to_list_json_value(&self) -> serde_json::Value {
-        Message::to_list_json_value(self)
+        self.header_json_value(&self.receivers.iter().collect::<Vec<_>>())
     }
 }
 

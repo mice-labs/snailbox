@@ -89,9 +89,9 @@ struct ListingArgs {
 }
 
 impl ListingArgs {
-    /// The filter the flags name, and whether `--json` was given.
-    fn into_filter(self) -> (ListFilter, bool) {
-        let filter = ListFilter {
+    /// The filter the flags name; `--json` is not part of it.
+    fn into_filter(self) -> ListFilter {
+        ListFilter {
             from: self.from,
             after: self.after,
             before: self.before,
@@ -99,8 +99,7 @@ impl ListingArgs {
             downthread: self.downthread,
             thread: self.thread,
             limit: self.limit,
-        };
-        (filter, self.json)
+        }
     }
 }
 
@@ -273,7 +272,8 @@ fn run(command: Command) -> Result<()> {
             println!("{id}");
         }
         Command::List { to, selection } => {
-            let (filter, json) = selection.into_filter();
+            let json = selection.json;
+            let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter).map_err(hint_id_error)?;
             print_listing(&listing, json);
@@ -293,7 +293,8 @@ fn run(command: Command) -> Result<()> {
                 state,
                 selection,
             } => {
-                let (filter, json) = selection.into_filter();
+                let json = selection.json;
+                let filter = selection.into_filter();
                 let store = Store::open(&location::store_folder()?)?;
                 let listing = store
                     .inbox_list(&receiver, &state, &filter)

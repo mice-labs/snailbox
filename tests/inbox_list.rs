@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{create, mark, snailbox, stderr, stdout, store_message, TempFolder};
+use common::{command_in, create, mark, snailbox, stderr, stdout, store_message, TempFolder};
 use serde_json::Value;
 use std::process::Output;
 
@@ -87,11 +87,32 @@ fn a_name_with_no_deliveries_prints_nothing_and_succeeds() {
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
 }
 
+/// The `state_changed_at` `show --json` prints for `name`'s Delivery of the Message `id`.
+fn stored_change_time(home: &TempFolder, id: &str, name: &str) -> String {
+    let shown: Value =
+        serde_json::from_str(&stdout(&snailbox(home.path(), &["show", id, "--json"])))
+            .expect("show --json prints JSON");
+    shown["deliveries"]
+        .as_array()
+        .expect("deliveries is an array")
+        .iter()
+        .find(|delivery| delivery["to"] == name)
+        .expect("a Delivery for the name")["state_changed_at"]
+        .as_str()
+        .expect("a time")
+        .to_owned()
+}
+
 #[test]
 fn each_text_line_ends_with_the_delivery_state_and_its_change_time() {
     let (home, ids) = home_with_mixed_states("inbox-list-text");
 
-    let text = stdout(&inbox_list(&home, &["--as", "bob"]));
+    let output = command_in(home.path())
+        .env("TZ", "UTC")
+        .args(["inbox", "list", "--as", "bob"])
+        .output()
+        .expect("the snailbox binary runs");
+    let text = stdout(&output);
 
     let lines: Vec<Vec<&str>> = text
         .lines()
@@ -107,10 +128,11 @@ fn each_text_line_ends_with_the_delivery_state_and_its_change_time() {
         assert_eq!(line[0], &id[..8]);
         assert_eq!(line[4], subject);
         assert_eq!(line[5], state);
-        assert!(
-            line[6].starts_with("20") && line[6].len() == "2026-11-28 09:00:00 +09:00".len(),
-            "change time was {}",
-            line[6]
+        let stored = stored_change_time(&home, id, "bob");
+        assert_eq!(
+            line[6],
+            stored.replace('T', " ").replace('Z', " +00:00"),
+            "change time of {subject}"
         );
     }
 }
@@ -126,12 +148,18 @@ fn json_elements_carry_state_and_state_changed_at_in_the_outer_object_of_list() 
     let first = &json["messages"][0];
     assert_eq!(first["id"], ids[0].as_str());
     assert_eq!(first["state"], "read");
-    let changed = first["state_changed_at"].as_str().expect("a time");
-    assert!(
-        changed.len() == "2026-11-28T09:00:00Z".len() && changed.ends_with('Z'),
-        "state_changed_at was {changed}"
-    );
     assert_eq!(first["to"], serde_json::json!(["bob"]));
+    for (element, id) in json["messages"]
+        .as_array()
+        .expect("messages is an array")
+        .iter()
+        .zip([&ids[0], &ids[2], &ids[3]])
+    {
+        assert_eq!(
+            element["state_changed_at"],
+            stored_change_time(&home, id, "bob").as_str()
+        );
+    }
     assert_eq!(json["messages"][1]["state"], "archived");
     assert_eq!(json["messages"][2]["state"], "unread");
     assert_eq!(json["left_out"], 0);
@@ -195,6 +223,38 @@ fn the_filters_of_list_apply_to_the_inbox() {
         subjects(&home, &["--as", "bob", "--before", &ids[3][..8]]),
         ["one", "three"]
     );
+}
+
+#[test]
+fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
+    let (home, _) = home_with_mixed_states("inbox-list-refusals");
+
+    let zero = failed_inbox_list(&home, &["--as", "bob", "--limit", "0"]);
+
+    assert!(
+        zero.starts_with(
+            "error: invalid value '0' for '--limit <N>': the limit must be at least 1"
+        ),
+        "stderr was {zero}"
+    );
+    for flag in [
+        "--after",
+        "--before",
+        "--upthread",
+        "--downthread",
+        "--thread",
+    ] {
+        let error = failed_inbox_list(&home, &["--as", "bob", flag, "ffffffff-ffff"]);
+        assert_eq!(
+            error,
+            format!(
+                "snailbox: no Message has an id starting with ffffffff-ffff; {flag} takes a \
+                 Message id (or a unique prefix of one), not a date or time; run `snailbox list` \
+                 to find one\n"
+            ),
+            "stderr for {flag}"
+        );
+    }
 }
 
 #[test]
