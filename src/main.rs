@@ -90,17 +90,17 @@ struct ListingArgs {
     json: bool,
 }
 
-/// The filter the flags name; `--json` is not part of it, so a caller reads it first.
-impl From<ListingArgs> for ListFilter {
-    fn from(args: ListingArgs) -> Self {
+impl ListingArgs {
+    /// The filter the flags name; `--json` is not part of it.
+    fn into_filter(self) -> ListFilter {
         ListFilter {
-            from: args.from,
-            after: args.after,
-            before: args.before,
-            upthread: args.upthread,
-            downthread: args.downthread,
-            thread: args.thread,
-            limit: args.limit,
+            from: self.from,
+            after: self.after,
+            before: self.before,
+            upthread: self.upthread,
+            downthread: self.downthread,
+            thread: self.thread,
+            limit: self.limit,
         }
     }
 }
@@ -292,7 +292,7 @@ fn run(command: Command) -> Result<()> {
         }
         Command::List { to, selection } => {
             let json = selection.json;
-            let filter = ListFilter::from(selection);
+            let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter).map_err(hint_id_error)?;
             print_listing(&listing, json);
@@ -313,7 +313,7 @@ fn run(command: Command) -> Result<()> {
                 selection,
             } => {
                 let json = selection.json;
-                let filter = ListFilter::from(selection);
+                let filter = selection.into_filter();
                 let mut store = Store::open(&location::store_folder()?)?;
                 let listing = store
                     .inbox(&receiver)
