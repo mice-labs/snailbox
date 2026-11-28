@@ -41,8 +41,15 @@ fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
     assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
 }
 
+/// Each marking verb and the Delivery state it sets, as `show --json` prints the state.
+const VERBS_AND_STATES: [(&str, &str); 3] = [
+    ("read", "read"),
+    ("archive", "archived"),
+    ("unread", "unread"),
+];
+
 /// What `inbox <verb> <args>` printed on standard error, failing the test unless it exited
-/// non-zero with nothing on standard output.
+/// non-zero with nothing on standard output. `args` are passed as given, `--as` among them.
 fn failed_mark(home: &TempFolder, verb: &str, args: &[&str]) -> String {
     let output = snailbox(home.path(), &[&["inbox", verb], args].concat());
     assert!(!output.status.success(), "{verb} succeeded");
@@ -52,13 +59,8 @@ fn failed_mark(home: &TempFolder, verb: &str, args: &[&str]) -> String {
 
 #[test]
 fn every_transition_between_the_three_states_works() {
-    let verbs = [
-        ("read", "read"),
-        ("archive", "archived"),
-        ("unread", "unread"),
-    ];
-    for (from_verb, _) in verbs {
-        for (to_verb, to_state) in verbs {
+    for (from_verb, _) in VERBS_AND_STATES {
+        for (to_verb, to_state) in VERBS_AND_STATES {
             let home = TempFolder::new("transitions");
             let id = store_message(&home, "alice", &["bob"], "hi");
             mark(&home, from_verb, "bob", &[&id]);
@@ -79,18 +81,14 @@ fn plain_text_show_prints_the_state_marking_set() {
     let home = TempFolder::new("mark-plain-show");
     let id = store_message(&home, "alice", &["bob"], "hi");
 
-    for (verb, state) in [
-        ("read", "read"),
-        ("archive", "archived"),
-        ("unread", "unread"),
-    ] {
+    for (verb, marked_state) in VERBS_AND_STATES {
         mark(&home, verb, "bob", &[&id]);
 
         let output = snailbox(home.path(), &["show", &id]);
 
         assert!(output.status.success(), "show failed: {}", stderr(&output));
         assert!(
-            stdout(&output).contains(&format!("bob ({state} since ")),
+            stdout(&output).contains(&format!("bob ({marked_state} since ")),
             "after {verb}, show printed {}",
             stdout(&output)
         );
@@ -144,9 +142,11 @@ fn a_prefix_that_matches_several_messages_marks_nothing_and_lists_them() {
     let error = failed_mark(&home, "read", &["--as", "bob", &other, &first_character]);
 
     assert!(
-        error.contains("matches several Messages")
-            && error.contains(&earlier)
-            && error.contains(&later),
+        error.starts_with(&format!(
+            "snailbox: the id prefix {first_character} matches several Messages:\n"
+        )) && error.contains(&earlier)
+            && error.contains(&later)
+            && error.ends_with("\ngive more characters of the id to pick one\n"),
         "stderr was {error}"
     );
     assert_eq!(state(&home, &other, "bob"), "unread");
@@ -161,9 +161,9 @@ fn a_message_with_no_delivery_for_the_name_marks_nothing_and_names_both() {
 
     let error = failed_mark(&home, "read", &["--as", "bob", &mine, &not_mine]);
 
-    assert!(
-        error.contains(&not_mine) && error.contains("bob") && error.contains("no Delivery"),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        format!("snailbox: Message {not_mine} has no Delivery for bob\n")
     );
     assert_eq!(state(&home, &mine, "bob"), "unread");
     assert_eq!(state(&home, &not_mine, "carol"), "unread");
@@ -232,11 +232,13 @@ fn a_missing_or_blank_as_is_refused_and_marks_nothing() {
 #[test]
 fn an_empty_id_is_refused() {
     let home = TempFolder::new("mark-empty-id");
+    let id = store_message(&home, "alice", &["bob"], "hi");
 
-    let error = failed_mark(&home, "read", &["--as", "bob", ""]);
+    let error = failed_mark(&home, "read", &["--as", "bob", &id, ""]);
 
     assert!(
         error.contains("an id prefix cannot be empty"),
         "stderr was {error}"
     );
+    assert_eq!(state(&home, &id, "bob"), "unread");
 }

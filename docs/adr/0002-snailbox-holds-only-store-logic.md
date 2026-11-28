@@ -6,9 +6,8 @@ status: accepted
 
 snailbox stores Messages and lets them be created, listed, shown and their Deliveries marked
 Read, Archived or Unread, and nothing more, so that it stays small enough to run with no
-daemon, no network access and no configuration.
-Identity, authentication and Connectors are separate tools built on top of it, using the same
-commands an agent or a person uses.
+daemon, no network access and no configuration. Identity, authentication and Connectors are
+separate tools built on top of it, using the same commands an agent or a person uses.
 
 ## Consequences
 

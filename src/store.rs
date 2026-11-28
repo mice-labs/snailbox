@@ -17,6 +17,7 @@ mod body;
 pub use body::{Body, BodySource};
 
 const DATABASE_FILE: &str = "store.sqlite3";
+const MARK_FAILED: &str = "cannot mark the Deliveries";
 
 // Several agents may write to one Store at once, each in its own process; SQLite lets one
 // write at a time, so the others wait up to this long for the lock rather than fail. Set here
@@ -225,8 +226,8 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .context("cannot mark the Deliveries")?;
-        let ids_json = serde_json::to_string(&ids).context("cannot mark the Deliveries")?;
+            .context(MARK_FAILED)?;
+        let ids_json = serde_json::to_string(&ids).context(MARK_FAILED)?;
         let without_delivery: Option<MessageId> = transaction
             .query_row(
                 FIND_WITHOUT_DELIVERY_SQL,
@@ -234,7 +235,7 @@ impl Store {
                 |row| row.get("value"),
             )
             .optional()
-            .context("cannot mark the Deliveries")?;
+            .context(MARK_FAILED)?;
         if let Some(id) = without_delivery {
             bail!("Message {id} has no Delivery for {receiver}");
         }
@@ -243,8 +244,8 @@ impl Store {
                 MARK_DELIVERIES_SQL,
                 params![ids_json, receiver, state, changed_at],
             )
-            .context("cannot mark the Deliveries")?;
-        transaction.commit().context("cannot mark the Deliveries")?;
+            .context(MARK_FAILED)?;
+        transaction.commit().context(MARK_FAILED)?;
         Ok(())
     }
 

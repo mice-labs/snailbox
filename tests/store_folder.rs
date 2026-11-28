@@ -1,8 +1,8 @@
 //! Which folder holds the Store, and that `create`, `show`, `list` and `inbox` each create it on
-//! first use for its owner only. A Message created under one setting is shown again with `SNAILBOX_HOME`
-//! pointing at the folder that setting should have chosen, and with none of the location
-//! variables set the command fails saying it cannot find the Store folder. Other tests read
-//! modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
+//! first use for its owner only. A Message created under one setting is shown again with
+//! `SNAILBOX_HOME` pointing at the folder that setting should have chosen, and with none of the
+//! location variables set the command fails saying it cannot find the Store folder. Other tests
+//! read modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
 //! and in a folder that already exists with mode 755 the database file snailbox creates is
 //! 600 while the folder keeps 755.
 

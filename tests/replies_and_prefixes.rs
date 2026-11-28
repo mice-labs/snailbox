@@ -35,6 +35,9 @@ fn id_argument_invocations(id: &str) -> Vec<Vec<&str>> {
         vec!["list", "--upthread", id],
         vec!["list", "--downthread", id],
         vec!["list", "--thread", id],
+        vec!["inbox", "read", "--as", "bob", id],
+        vec!["inbox", "archive", "--as", "bob", id],
+        vec!["inbox", "unread", "--as", "bob", id],
     ]
 }
 

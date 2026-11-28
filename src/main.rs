@@ -137,6 +137,7 @@ enum Command {
 
 // A `//` comment, not `///`, for the reason `ListingArgs` gives.
 #[derive(Args)]
+#[command(after_help = "Marking a Delivery with the state it has changes nothing.")]
 struct MarkArgs {
     /// The Receiver whose Deliveries are marked: a declared name, which snailbox does not
     /// verify, as it does not verify a Sender
@@ -150,11 +151,11 @@ struct MarkArgs {
 
 #[derive(Subcommand)]
 enum InboxCommand {
-    /// Mark Deliveries Read; marking a Delivery with the state it has changes nothing
+    /// Mark Deliveries Read
     Read(MarkArgs),
-    /// Mark Deliveries Archived; marking a Delivery with the state it has changes nothing
+    /// Mark Deliveries Archived
     Archive(MarkArgs),
-    /// Mark Deliveries Unread; marking a Delivery with the state it has changes nothing
+    /// Mark Deliveries Unread
     Unread(MarkArgs),
 }
 
