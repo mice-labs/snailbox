@@ -48,6 +48,46 @@ impl From<BodyArgs> for Option<BodySource> {
     }
 }
 
+/// The flags that pick which Messages a command reads and how it prints them, apart from
+/// `--to`; a command takes them by flattening a `SelectionArgs`.
+#[derive(Args)]
+struct SelectionArgs {
+    /// Only Messages from this Sender
+    #[arg(long)]
+    from: Option<Name>,
+    /// Only Messages stored after this one, named by its Message id or a unique prefix of it
+    /// (not a date or time)
+    #[arg(long, value_name = "ID")]
+    after: Option<IdPrefix>,
+    /// Only Messages stored before this one, named by its Message id or a unique prefix of it
+    /// (not a date or time)
+    #[arg(long, value_name = "ID")]
+    before: Option<IdPrefix>,
+    /// Only this Message, named by its Message id or a unique prefix of it (not a date or
+    /// time), and the chain of Messages it replies to, back to one that is not a Reply
+    #[arg(long, value_name = "ID")]
+    upthread: Option<IdPrefix>,
+    /// Only this Message, named by its Message id or a unique prefix of it (not a date or
+    /// time), and every Reply beneath it at any depth
+    #[arg(long, value_name = "ID")]
+    downthread: Option<IdPrefix>,
+    /// Only this Message, named by its Message id or a unique prefix of it (not a date or
+    /// time), with everything upthread and downthread of it; Replies on other branches are
+    /// left out
+    #[arg(long, value_name = "ID")]
+    thread: Option<IdPrefix>,
+    /// Return at most this many Messages, at least 1: the first n after --after, else the
+    /// last n before --before (alone), else the most recent n
+    #[arg(long, value_name = "N", default_value_t)]
+    limit: Limit,
+    /// Print one JSON object: `messages` (each with id, creation time, Sender, Receivers
+    /// and subject, as in the text; no body or parent, which `show --json` has),
+    /// `left_out` (how many the limit left out, 0 for none) and `next` (the flag and id
+    /// that read them, null when none were left out)
+    #[arg(long)]
+    json: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Store a Message and print its id
@@ -76,40 +116,8 @@ enum Command {
         /// Only Messages with this name among their Receivers
         #[arg(long)]
         to: Option<Name>,
-        /// Only Messages from this Sender
-        #[arg(long)]
-        from: Option<Name>,
-        /// Only Messages stored after this one, named by its Message id or a unique prefix of it
-        /// (not a date or time)
-        #[arg(long, value_name = "ID")]
-        after: Option<IdPrefix>,
-        /// Only Messages stored before this one, named by its Message id or a unique prefix of it
-        /// (not a date or time)
-        #[arg(long, value_name = "ID")]
-        before: Option<IdPrefix>,
-        /// Only this Message, named by its Message id or a unique prefix of it (not a date or
-        /// time), and the chain of Messages it replies to, back to one that is not a Reply
-        #[arg(long, value_name = "ID")]
-        upthread: Option<IdPrefix>,
-        /// Only this Message, named by its Message id or a unique prefix of it (not a date or
-        /// time), and every Reply beneath it at any depth
-        #[arg(long, value_name = "ID")]
-        downthread: Option<IdPrefix>,
-        /// Only this Message, named by its Message id or a unique prefix of it (not a date or
-        /// time), with everything upthread and downthread of it; Replies on other branches are
-        /// left out
-        #[arg(long, value_name = "ID")]
-        thread: Option<IdPrefix>,
-        /// Return at most this many Messages, at least 1: the first n after --after, else the
-        /// last n before --before (alone), else the most recent n
-        #[arg(long, value_name = "N", default_value_t)]
-        limit: Limit,
-        /// Print one JSON object: `messages` (each with id, creation time, Sender, Receivers
-        /// and subject, as in the text; no body or parent, which `show --json` has),
-        /// `left_out` (how many the limit left out, 0 for none) and `next` (the flag and id
-        /// that read them, null when none were left out)
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        selection: SelectionArgs,
     },
     /// Print one Message in full
     Show {
@@ -185,14 +193,17 @@ fn run(command: Command) -> Result<()> {
         }
         Command::List {
             to,
-            from,
-            after,
-            before,
-            upthread,
-            downthread,
-            thread,
-            limit,
-            json,
+            selection:
+                SelectionArgs {
+                    from,
+                    after,
+                    before,
+                    upthread,
+                    downthread,
+                    thread,
+                    limit,
+                    json,
+                },
         } => {
             let store = Store::open(&location::store_folder()?)?;
             let filter = ListFilter {
