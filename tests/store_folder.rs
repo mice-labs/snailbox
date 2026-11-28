@@ -2,9 +2,9 @@
 //! use for its owner only. A Message created under one setting is shown again with `SNAILBOX_HOME`
 //! pointing at the folder that setting should have chosen, and with none of the location
 //! variables set the command fails saying it cannot find the Store folder. Other tests read
-//! modes: a folder snailbox creates is 700 and holds a `store.sqlite3` database file that is
-//! 600, and in a folder that already exists with mode 755 the database file snailbox creates
-//! is 600 while the folder keeps 755.
+//! modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
+//! and in a folder that already exists with mode 755 the database file snailbox creates is
+//! 600 while the folder keeps 755.
 
 mod common;
 
@@ -119,7 +119,7 @@ fn mode_of(path: &Path) -> u32 {
 }
 
 #[test]
-fn a_fresh_home_gets_a_store_sqlite3_database_for_its_owner_only() {
+fn a_fresh_home_gets_the_store_database_file_for_its_owner_only() {
     let scratch = TempFolder::new("folder-fresh-database");
     let folder = scratch.path().join("new");
 
