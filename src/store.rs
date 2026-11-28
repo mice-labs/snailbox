@@ -211,7 +211,8 @@ impl Store {
         named_by(self.resolve(prefix), IdArgument::Show)
     }
 
-    /// `receiver`'s Inbox in this Store.
+    /// `receiver`'s Inbox in this Store. It borrows the Store mutably even for `Inbox::list`,
+    /// because `Inbox::mark` writes and Rust cannot pick the borrow by the method called next.
     pub fn inbox<'a>(&'a mut self, receiver: &'a Name) -> Inbox<'a> {
         Inbox {
             store: self,
@@ -285,8 +286,9 @@ impl Store {
     }
 }
 
-/// Of a Receiver: all of that Receiver's Deliveries in the Store, which `Store::inbox` hands
-/// out.
+/// Of a Receiver: all of that Receiver's Deliveries in the Store.
+///
+/// `Store::inbox` hands out an Inbox for one Receiver.
 pub struct Inbox<'a> {
     store: &'a mut Store,
     receiver: &'a Name,
