@@ -1,7 +1,9 @@
 //! A Message, its id, its Receivers and their Deliveries (`DeliveryState`, `Delivery`, and the
 //! `InboxEntry` that pairs a Message with one Receiver's Delivery), and the forms they print in:
 //! `show`'s text and JSON, `list`'s one-line text and the JSON object `list --json` holds per
-//! Message, and the line and JSON object `inbox list` prints per entry.
+//! Message, and the line and JSON object `inbox list` prints per entry. Its values (`Name`,
+//! `Subject`, `Body`, `IdPrefix`, `MessageId`, `DeliveryState`, `Receivers`) each refuse a text
+//! or list they cannot hold with an `InvalidValue`.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -12,6 +14,27 @@ use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
 use crate::listing::ListEntry;
+
+/// Why a text or list is not one of this module's values.
+#[derive(Debug, thiserror::Error)]
+pub enum InvalidValue {
+    #[error("the name is blank; give a name")]
+    BlankName,
+    #[error("the subject is blank; give a subject")]
+    BlankSubject,
+    #[error("an id prefix cannot be empty")]
+    EmptyIdPrefix,
+    #[error("{0} is not a Delivery state")]
+    NotADeliveryState(String),
+    /// Transparent, so its text is uuid's own, which a malformed stored id is reported with.
+    #[error(transparent)]
+    NotAMessageId(#[from] uuid::Error),
+    #[error("the body is empty; give a body or leave the body out")]
+    EmptyBody,
+    /// A new Message's Receivers include this name more than once.
+    #[error("{0} is named more than once among the Receivers")]
+    RepeatedReceiver(Name),
+}
 
 /// A Message's id: a random UUID version 4 that snailbox generates (ADR 0001).
 #[derive(Clone, Debug)]
@@ -35,10 +58,10 @@ impl fmt::Display for MessageId {
 }
 
 impl std::str::FromStr for MessageId {
-    type Err = uuid::Error;
+    type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Uuid::parse_str(text).map(Self)
+        Ok(Self(Uuid::parse_str(text)?))
     }
 }
 
@@ -59,7 +82,7 @@ impl FromSql for MessageId {
         value
             .as_str()?
             .parse()
-            .map_err(|error: uuid::Error| FromSqlError::Other(error.into()))
+            .map_err(|error: InvalidValue| FromSqlError::Other(error.into()))
     }
 }
 
@@ -83,11 +106,11 @@ impl fmt::Display for IdPrefix {
 }
 
 impl std::str::FromStr for IdPrefix {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text.is_empty() {
-            Err("an id prefix cannot be empty".to_string())
+            Err(InvalidValue::EmptyIdPrefix)
         } else {
             Ok(Self(text.to_string()))
         }
@@ -120,21 +143,21 @@ fn is_blank(text: &str) -> bool {
 }
 
 impl std::str::FromStr for Name {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.to_owned().try_into()
+        if is_blank(text) {
+            return Err(InvalidValue::BlankName);
+        }
+        Ok(Self(text.to_owned()))
     }
 }
 
 impl TryFrom<String> for Name {
-    type Error = String;
+    type Error = InvalidValue;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        if is_blank(&text) {
-            return Err("the name is blank; give a name".to_owned());
-        }
-        Ok(Self(text))
+        text.parse()
     }
 }
 
@@ -146,12 +169,14 @@ impl ToSql for Name {
 
 /// A text column read as `T`, the error `T` gives for a text it refuses becoming the column's
 /// conversion error, which the Store reports as a malformed value.
-pub(crate) fn from_text_column<T: TryFrom<String, Error = String>>(
-    value: ValueRef<'_>,
-) -> FromSqlResult<T> {
+pub(crate) fn from_text_column<T>(value: ValueRef<'_>) -> FromSqlResult<T>
+where
+    T: TryFrom<String>,
+    T::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     String::column_result(value)?
         .try_into()
-        .map_err(|error: String| FromSqlError::Other(error.into()))
+        .map_err(|error: T::Error| FromSqlError::Other(error.into()))
 }
 
 impl FromSql for Name {
@@ -185,21 +210,21 @@ impl Serialize for Subject {
 }
 
 impl std::str::FromStr for Subject {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.to_owned().try_into()
+        if is_blank(text) {
+            return Err(InvalidValue::BlankSubject);
+        }
+        Ok(Self(text.to_owned()))
     }
 }
 
 impl TryFrom<String> for Subject {
-    type Error = String;
+    type Error = InvalidValue;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        if is_blank(&text) {
-            return Err("the subject is blank; give a subject".to_owned());
-        }
-        Ok(Self(text))
+        text.parse()
     }
 }
 
@@ -215,38 +240,46 @@ impl FromSql for Subject {
     }
 }
 
+/// A `--body` text, which must not be empty: a stored empty body would differ from a Message
+/// with no body. Any other text is kept as given, whitespace included.
+#[derive(Clone, Debug)]
+pub struct Body(String);
+
+impl std::str::FromStr for Body {
+    type Err = InvalidValue;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if text.is_empty() {
+            return Err(InvalidValue::EmptyBody);
+        }
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl From<Body> for String {
+    fn from(Body(text): Body) -> Self {
+        text
+    }
+}
+
 /// A new Message's Receivers in the order given, each named once; building one from names that
-/// repeat fails with a `RepeatedReceiver` holding the first name given twice.
+/// repeat fails with `InvalidValue::RepeatedReceiver` holding the first name given twice.
 #[derive(Serialize)]
 #[serde(transparent)]
 pub struct Receivers(Vec<Name>);
 
 impl TryFrom<Vec<Name>> for Receivers {
-    type Error = RepeatedReceiver;
+    type Error = InvalidValue;
 
     fn try_from(mut names: Vec<Name>) -> Result<Self, Self::Error> {
         let mut seen = HashSet::with_capacity(names.len());
         let repeated = names.iter().position(|name| !seen.insert(name));
         match repeated {
-            Some(index) => Err(RepeatedReceiver(names.swap_remove(index))),
+            Some(index) => Err(InvalidValue::RepeatedReceiver(names.swap_remove(index))),
             None => Ok(Self(names)),
         }
     }
 }
-
-/// The refusal of a new Message whose Receivers include one name more than once; it holds the
-/// first name given twice.
-#[derive(Debug)]
-pub struct RepeatedReceiver(pub Name);
-
-impl fmt::Display for RepeatedReceiver {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(name) = self;
-        write!(f, "{name} is named more than once among the Receivers")
-    }
-}
-
-impl std::error::Error for RepeatedReceiver {}
 
 /// What a creator supplies for a new Message; the Store adds the id and creation time.
 pub struct NewMessage {
@@ -279,20 +312,20 @@ impl DeliveryState {
 }
 
 impl std::str::FromStr for DeliveryState {
-    type Err = String;
+    type Err = InvalidValue;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text {
             "unread" => Ok(Self::Unread),
             "read" => Ok(Self::Read),
             "archived" => Ok(Self::Archived),
-            _ => Err(format!("{text} is not a Delivery state")),
+            _ => Err(InvalidValue::NotADeliveryState(text.to_owned())),
         }
     }
 }
 
 impl TryFrom<String> for DeliveryState {
-    type Error = String;
+    type Error = InvalidValue;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
@@ -495,13 +528,73 @@ mod tests {
     #[test]
     fn a_blank_name_is_refused() {
         for blank in ["", "  ", " \t"] {
-            let error = blank.parse::<Name>().err();
+            let error = blank.parse::<Name>().expect_err("a blank name is refused");
+
+            assert!(matches!(error, InvalidValue::BlankName), "for {blank:?}");
             assert_eq!(
-                error.as_deref(),
-                Some("the name is blank; give a name"),
+                error.to_string(),
+                "the name is blank; give a name",
                 "for {blank:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_blank_subject_is_refused() {
+        let error = " "
+            .parse::<Subject>()
+            .expect_err("a blank subject is refused");
+
+        assert!(matches!(error, InvalidValue::BlankSubject));
+        assert_eq!(error.to_string(), "the subject is blank; give a subject");
+    }
+
+    #[test]
+    fn an_empty_id_prefix_is_refused() {
+        let error = ""
+            .parse::<IdPrefix>()
+            .expect_err("an empty prefix is refused");
+
+        assert!(matches!(error, InvalidValue::EmptyIdPrefix));
+        assert_eq!(error.to_string(), "an id prefix cannot be empty");
+    }
+
+    #[test]
+    fn a_text_that_is_not_a_delivery_state_is_refused() {
+        let error = "seen"
+            .parse::<DeliveryState>()
+            .expect_err("seen is not a state");
+
+        assert!(matches!(&error, InvalidValue::NotADeliveryState(text) if text == "seen"));
+        assert_eq!(error.to_string(), "seen is not a Delivery state");
+    }
+
+    #[test]
+    fn a_text_that_is_not_a_message_id_says_what_uuid_refused() {
+        let error = "not-an-id"
+            .parse::<MessageId>()
+            .expect_err("not-an-id is not a UUID");
+
+        assert!(matches!(error, InvalidValue::NotAMessageId(_)));
+        assert_eq!(error.to_string(), "invalid character: found `n` at 0");
+    }
+
+    #[test]
+    fn an_empty_body_is_refused() {
+        let error = "".parse::<Body>().expect_err("an empty body is refused");
+
+        assert!(matches!(error, InvalidValue::EmptyBody));
+        assert_eq!(
+            error.to_string(),
+            "the body is empty; give a body or leave the body out"
+        );
+    }
+
+    #[test]
+    fn a_body_is_kept_as_given() {
+        let body: Body = " \n".parse().expect("the body is not empty");
+
+        assert_eq!(String::from(body), " \n");
     }
 
     #[test]
@@ -554,11 +647,11 @@ mod tests {
         let names = ["bob", "carol", "carol", "bob"]
             .map(|text| text.parse::<Name>().expect("the name is not blank"));
 
-        let error: Box<dyn std::error::Error> = Receivers::try_from(Vec::from(names))
+        let error = Receivers::try_from(Vec::from(names))
             .err()
-            .expect("a repeated name is refused")
-            .into();
+            .expect("a repeated name is refused");
 
+        assert!(matches!(&error, InvalidValue::RepeatedReceiver(name) if name.as_str() == "carol"));
         assert_eq!(
             error.to_string(),
             "carol is named more than once among the Receivers"

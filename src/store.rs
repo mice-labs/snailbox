@@ -18,9 +18,6 @@ use crate::message::{
     NewMessage, ShownMessage,
 };
 
-mod body;
-pub use body::{Body, BodySource};
-
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 
 const DATABASE_FILE: &str = "store.sqlite3";

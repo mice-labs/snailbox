@@ -1,3 +1,4 @@
+mod body_source;
 mod listing;
 mod location;
 mod message;
@@ -10,9 +11,10 @@ use anyhow::Result;
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
+use body_source::{BodySource, BodySourceError};
 use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
-use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, RepeatedReceiver, Subject};
-use store::{Body, BodySource, IdArgument, Limit, ListFilter, Store, StoreError};
+use message::{Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject};
+use store::{IdArgument, Limit, ListFilter, Store, StoreError};
 
 #[derive(Parser)]
 #[command(
@@ -233,23 +235,35 @@ impl From<StoreError> for CliError {
     }
 }
 
-/// A repeated `--to`, reported as clap reports `create`'s other argument mistakes: its `error:`
-/// line, the `snailbox create` usage line and the `--help` hint. clap hands a value parser one
-/// `--to` value at a time, so a repeat can only be found after parsing.
-impl From<RepeatedReceiver> for CliError {
-    fn from(RepeatedReceiver(repeated): RepeatedReceiver) -> Self {
+/// A body source that gave no body: printed after `snailbox: `, exit status 1.
+impl From<BodySourceError> for CliError {
+    fn from(error: BodySourceError) -> Self {
+        Self::Failure(error.into())
+    }
+}
+
+/// A value refused after parsing, reported as clap reports the argument mistakes it finds: an
+/// `error:` line, a usage line and the `--help` hint, exit status 2. A repeated `--to` names the
+/// flag on the `snailbox create` usage line; clap hands a value parser one `--to` value at a
+/// time, so a repeat can only be found after parsing. clap's value parsers refuse the other
+/// values themselves, so no command reaches this with one today; it would be reported with its
+/// own message on the `snailbox` usage line.
+impl From<InvalidValue> for CliError {
+    fn from(error: InvalidValue) -> Self {
         let mut cli = Cli::command();
         // Only the root's build gives each subcommand its `snailbox create` usage name; an
         // unbuilt subcommand's `error` would print a usage line without the binary name.
         cli.build();
-        Self::Usage(
-            cli.find_subcommand_mut("create")
+        Self::Usage(match error {
+            InvalidValue::RepeatedReceiver(repeated) => cli
+                .find_subcommand_mut("create")
                 .expect("the create subcommand is defined")
                 .error(
                     ErrorKind::ValueValidation,
                     format!("--to names {repeated} more than once; give each Receiver once"),
                 ),
-        )
+            other => cli.error(ErrorKind::ValueValidation, other),
+        })
     }
 }
 
@@ -340,6 +354,20 @@ fn run(command: Command) -> Result<(), CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_refused_after_parsing_is_a_usage_error_with_its_own_message() {
+        let CliError::Usage(error) = CliError::from(InvalidValue::BlankName) else {
+            panic!("a refused value is a usage error");
+        };
+
+        assert_eq!(error.exit_code(), 2);
+        assert_eq!(
+            error.render().to_string(),
+            "error: the name is blank; give a name\n\nUsage: snailbox <COMMAND>\n\n\
+             For more information, try '--help'.\n"
+        );
+    }
 
     #[test]
     fn no_body_flag_means_no_body_source() {
