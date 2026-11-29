@@ -157,11 +157,16 @@ impl<E: ListEntry> Listing<E> {
     }
 }
 
-// These tests pin the page-size policy this module decides: Limit's refusal of zero and of a
-// non-number.
+// These tests pin the page-size policy this module decides: Limit's default of 50 and its
+// refusal of zero and of a non-number.
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_default_limit_is_fifty() {
+        assert_eq!(Limit::default().count(), 50);
+    }
 
     #[test]
     fn a_limit_of_zero_is_refused() {

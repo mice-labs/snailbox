@@ -503,18 +503,18 @@ struct StoredTime(DateTime<Utc>);
 /// chain is printed.
 #[derive(Debug, thiserror::Error)]
 #[error("{text} is not an RFC 3339 time: {reason}")]
-struct NotAStoredTime {
+struct InvalidStoredTime {
     text: String,
     reason: chrono::ParseError,
 }
 
 impl std::str::FromStr for StoredTime {
-    type Err = NotAStoredTime;
+    type Err = InvalidStoredTime;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         DateTime::parse_from_rfc3339(text)
             .map(|time| Self(time.with_timezone(&Utc)))
-            .map_err(|reason| NotAStoredTime {
+            .map_err(|reason| InvalidStoredTime {
                 text: text.to_owned(),
                 reason,
             })
@@ -522,7 +522,7 @@ impl std::str::FromStr for StoredTime {
 }
 
 impl TryFrom<String> for StoredTime {
-    type Error = NotAStoredTime;
+    type Error = InvalidStoredTime;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
@@ -755,10 +755,10 @@ mod test_folder {
     }
 }
 
-// These tests pin the rules the Store module decides: a listing's default limit, and the refusal
-// of a stored blank subject on show and list. They go through the
-// module's public types, never the command line; the blank subject is written at the database
-// because the CLI never stores one.
+// These tests pin the rules the Store module decides: a listing returns the most recent Messages
+// up to the limit it is given (Limit's default of 50 is decided in src/listing.rs), and show and
+// list refuse a stored blank subject. They go through the module's public types, never the
+// command line; the blank subject is written at the database because the CLI never stores one.
 #[cfg(test)]
 mod rule_tests {
     use super::test_folder::TempFolder;
