@@ -419,20 +419,24 @@ fn names_from_json(json: &str) -> Result<Vec<Name>> {
     Ok(serde_json::from_str(json)?)
 }
 
-/// A Delivery as `receiver_deliveries!` aggregates it, before its state and time are parsed.
+/// A Delivery as `receiver_deliveries!` aggregates it.
 #[derive(serde::Deserialize)]
 struct StoredDelivery {
     name: Name,
-    state: String,
-    state_changed_at: String,
+    state: DeliveryState,
+    state_changed_at: DateTime<Utc>,
 }
 
 /// The Deliveries `receiver_deliveries!` aggregates.
 fn deliveries_from_json(json: &str) -> Result<Vec<Delivery>> {
-    serde_json::from_str::<Vec<StoredDelivery>>(json)?
+    Ok(serde_json::from_str::<Vec<StoredDelivery>>(json)?
         .into_iter()
-        .map(|stored| delivery_from_stored(stored.name, &stored.state, &stored.state_changed_at))
-        .collect()
+        .map(|stored| Delivery {
+            receiver: stored.name,
+            state: stored.state,
+            state_changed_at: stored.state_changed_at,
+        })
+        .collect())
 }
 
 /// The Delivery for `receiver` whose state and change time are stored as the texts given.
@@ -444,13 +448,14 @@ fn delivery_from_stored(receiver: Name, state: &str, state_changed_at: &str) -> 
     })
 }
 
-/// A stored time, read as strict RFC 3339; a text that is not one fails with an error quoting
-/// it. Parsed here rather than by rusqlite's chrono `FromSql`, which also accepts a time with
-/// no offset.
+/// A stored time, read by chrono's `FromStr` as its serde `Deserialize` reads one in the JSON a
+/// query aggregates, so both accept the same texts; a text that is not one fails with an error
+/// quoting it. Parsed here rather than by rusqlite's chrono `FromSql`, which also accepts a time
+/// with no offset.
 fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
-    Ok(DateTime::parse_from_rfc3339(stored)
-        .with_context(|| format!("the Store holds a malformed time {stored}"))?
-        .with_timezone(&Utc))
+    stored
+        .parse()
+        .with_context(|| format!("the Store holds a malformed time {stored}"))
 }
 
 /// The current time as the Store writes a time: RFC 3339 text in UTC, to whole seconds, the form

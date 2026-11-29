@@ -288,7 +288,7 @@ fn a_stored_delivery_state_that_is_not_one_fails_show_saying_so() {
         "file-malformed-state",
         "state",
         "seen",
-        "seen is not a Delivery state",
+        "seen is not a Delivery state at line 1 column 29",
     );
 }
 
@@ -298,7 +298,7 @@ fn a_malformed_state_change_time_fails_show_saying_so() {
         "file-malformed-state-time",
         "state_changed_at",
         "yesterday",
-        "the Store holds a malformed time yesterday: premature end of input",
+        "input contains invalid characters at line 1 column 62",
     );
 }
 

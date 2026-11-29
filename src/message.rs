@@ -254,7 +254,8 @@ pub struct NewMessage {
 
 /// Where a Delivery stands for its Receiver. It is kept, read and printed as the text
 /// `as_str` gives.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(try_from = "String")]
 pub enum DeliveryState {
     Unread,
     Read,
@@ -281,6 +282,14 @@ impl std::str::FromStr for DeliveryState {
             "archived" => Ok(Self::Archived),
             _ => Err(format!("{text} is not a Delivery state")),
         }
+    }
+}
+
+impl TryFrom<String> for DeliveryState {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
     }
 }
 
