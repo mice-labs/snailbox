@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::listing::ListEntry;
 
 /// A Message's id: a random UUID version 4 that snailbox generates (ADR 0001).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MessageId(Uuid);
 
 impl MessageId {
@@ -153,8 +153,8 @@ impl FromSql for Name {
 }
 
 /// The subject of a Message, which must hold something other than whitespace. Reading a stored
-/// Message applies the same rule, so a `show` or `list` that reads a blank stored subject fails
-/// with rusqlite's conversion error.
+/// Message applies the same rule, so a `show` or `list` that reads a blank stored subject fails,
+/// saying the Store holds a malformed value.
 #[derive(Clone, Debug)]
 pub struct Subject(String);
 

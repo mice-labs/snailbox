@@ -12,7 +12,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
 use message::{DeliveryState, IdPrefix, Name, NewMessage, Receivers, RepeatedReceiver, Subject};
-use store::{Body, BodySource, IdArgument, Limit, ListFilter, NoMessageFor, Store};
+use store::{Body, BodySource, IdArgument, Limit, ListFilter, Store, StoreError};
 
 #[derive(Parser)]
 #[command(
@@ -192,34 +192,6 @@ enum InboxCommand {
     Unread(MarkArgs),
 }
 
-/// Adds to a no-match error from an argument or flag that takes a Message id the hint that it
-/// takes one, and where to find one. A date or time of any format reaches this error unless its
-/// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
-/// prefix, and ids are random UUIDs, ADR 0001).
-fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
-    let Some(NoMessageFor {
-        argument,
-        no_message,
-    }) = error.downcast_ref::<NoMessageFor>()
-    else {
-        return error;
-    };
-    let named = match argument {
-        IdArgument::After => AFTER_FLAG,
-        IdArgument::Before => BEFORE_FLAG,
-        IdArgument::Upthread => "--upthread",
-        IdArgument::Downthread => "--downthread",
-        IdArgument::Thread => "--thread",
-        IdArgument::Show => "show's ID argument",
-        IdArgument::Mark => "an ID argument of inbox read, archive and unread",
-        IdArgument::ReplyTo => "--reply-to",
-    };
-    anyhow::anyhow!(
-        "{no_message}; {named} takes a Message id (or a unique prefix of one), not a date or \
-         time; run `snailbox list` to find one"
-    )
-}
-
 /// How a command failed, which decides what `main` prints and the exit status.
 enum CliError {
     /// An argument mistake found after parsing: clap prints it with the usage line and exits 2,
@@ -232,6 +204,32 @@ enum CliError {
 impl From<anyhow::Error> for CliError {
     fn from(error: anyhow::Error) -> Self {
         Self::Failure(error)
+    }
+}
+
+/// A Store failure, its no-match error given the hint that the argument or flag takes a Message
+/// id, and where to find one. A date or time of any format reaches that error unless its
+/// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
+/// prefix, and ids are random UUIDs, ADR 0001).
+impl From<StoreError> for CliError {
+    fn from(error: StoreError) -> Self {
+        let StoreError::NoMessage { argument, .. } = &error else {
+            return Self::Failure(error.into());
+        };
+        let named = match argument {
+            IdArgument::After => AFTER_FLAG,
+            IdArgument::Before => BEFORE_FLAG,
+            IdArgument::Upthread => "--upthread",
+            IdArgument::Downthread => "--downthread",
+            IdArgument::Thread => "--thread",
+            IdArgument::Show => "show's ID argument",
+            IdArgument::Mark => "an ID argument of inbox read, archive and unread",
+            IdArgument::ReplyTo => "--reply-to",
+        };
+        Self::Failure(anyhow::anyhow!(
+            "{error}; {named} takes a Message id (or a unique prefix of one), not a date or \
+             time; run `snailbox list` to find one"
+        ))
     }
 }
 
@@ -274,13 +272,10 @@ fn print_listing<E: ListEntry>(listing: &Listing<E>, json: bool) {
     }
 }
 
-fn mark(args: MarkArgs, state: DeliveryState) -> Result<()> {
+fn mark(args: MarkArgs, state: DeliveryState) -> Result<(), CliError> {
     let MarkArgs { receiver, prefixes } = args;
     let mut store = Store::open(&location::store_folder()?)?;
-    store
-        .inbox(&receiver)
-        .mark(state, &prefixes)
-        .map_err(hint_id_error)
+    Ok(store.inbox(&receiver).mark(state, &prefixes)?)
 }
 
 fn run(command: Command) -> Result<(), CliError> {
@@ -297,27 +292,25 @@ fn run(command: Command) -> Result<(), CliError> {
                 .map(BodySource::read)
                 .transpose()?;
             let mut store = Store::open(&location::store_folder()?)?;
-            let id = store
-                .create(&NewMessage {
-                    sender: from,
-                    receivers,
-                    subject,
-                    body,
-                    reply_to,
-                })
-                .map_err(hint_id_error)?;
+            let id = store.create(&NewMessage {
+                sender: from,
+                receivers,
+                subject,
+                body,
+                reply_to,
+            })?;
             println!("{id}");
         }
         Command::List { to, selection } => {
             let json = selection.json;
             let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
-            let listing = store.list(to.as_ref(), &filter).map_err(hint_id_error)?;
+            let listing = store.list(to.as_ref(), &filter)?;
             print_listing(&listing, json);
         }
         Command::Show { prefix, json } => {
             let store = Store::open(&location::store_folder()?)?;
-            let message = store.show(&prefix).map_err(hint_id_error)?;
+            let message = store.show(&prefix)?;
             if json {
                 println!("{}", message.to_json());
             } else {
@@ -333,10 +326,7 @@ fn run(command: Command) -> Result<(), CliError> {
                 let json = selection.json;
                 let filter = selection.into_filter();
                 let mut store = Store::open(&location::store_folder()?)?;
-                let listing = store
-                    .inbox(&receiver)
-                    .list(&state, &filter)
-                    .map_err(hint_id_error)?;
+                let listing = store.inbox(&receiver).list(&state, &filter)?;
                 print_listing(&listing, json);
             }
             InboxCommand::Read(args) => mark(args, DeliveryState::Read)?,

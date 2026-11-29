@@ -3,7 +3,8 @@
 //! open, and still shows a Message's body and parent; and a stored creation time that is not an
 //! RFC 3339 time, one with no offset included, fails `show` and `list` with an error saying so;
 //! and a stored id that is not a Message id fails `show`, `create --reply-to` and `list
-//! --after` with rusqlite's conversion error, as a stored parent that is not one fails `show`;
+//! --after`, as a stored parent that is not one fails `show`, each with an error saying the
+//! Store holds a malformed value and why;
 //! and a blank stored Receiver name fails `show` and `list`, and a stored Delivery state or
 //! state change time that is malformed fails `show`, each with an error saying the Store holds
 //! malformed Deliveries. These tests write the database file directly, since the command line
@@ -162,11 +163,13 @@ fn assert_show_and_list_reject_time(name: &str, stored: &str) {
 
         assert!(!output.status.success(), "{args:?} succeeded");
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        let stderr = stderr(&output);
-        assert!(
-            stderr.starts_with("snailbox: Conversion error from type Text at index: ")
-                && stderr.contains(&format!("the Store holds a malformed time {stored}: ")),
-            "{args:?} stderr was {stderr}"
+        assert_eq!(
+            stderr(&output).trim_end(),
+            format!(
+                "snailbox: the Store holds a malformed value: {stored} is not an RFC 3339 time: \
+                 premature end of input"
+            ),
+            "{args:?}"
         );
     }
 }
@@ -180,6 +183,10 @@ fn a_malformed_creation_time_fails_show_and_list_saying_so() {
 fn a_creation_time_without_an_offset_is_malformed() {
     assert_show_and_list_reject_time("file-naive-time", "2026-11-26 01:02:03");
 }
+
+/// What snailbox prints for a stored id or parent that starts `not-`, which is not a UUID.
+const MALFORMED_ID_ERROR: &str =
+    "snailbox: the Store holds a malformed value: invalid character: found `n` at 0";
 
 #[test]
 fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
@@ -216,11 +223,7 @@ fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
 
         assert!(!output.status.success(), "{args:?} succeeded");
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        assert!(
-            stderr(&output).starts_with("snailbox: Conversion error from type Text at index: "),
-            "{args:?} stderr was {}",
-            stderr(&output)
-        );
+        assert_eq!(stderr(&output).trim_end(), MALFORMED_ID_ERROR, "{args:?}");
     }
 }
 
@@ -297,7 +300,7 @@ fn a_malformed_state_change_time_fails_show_saying_so() {
         "file-malformed-state-time",
         "state_changed_at",
         "yesterday",
-        "the Store holds a malformed time yesterday: premature end of input at line 1 column 63",
+        "yesterday is not an RFC 3339 time: premature end of input at line 1 column 63",
     );
 }
 
@@ -321,9 +324,5 @@ fn a_malformed_stored_parent_fails_show() {
 
     assert!(!output.status.success(), "show succeeded");
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert!(
-        stderr(&output).starts_with("snailbox: Conversion error from type Text at index: "),
-        "stderr was {}",
-        stderr(&output)
-    );
+    assert_eq!(stderr(&output).trim_end(), MALFORMED_ID_ERROR);
 }

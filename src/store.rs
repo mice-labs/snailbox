@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::Context;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
@@ -19,6 +19,8 @@ use crate::message::{
 
 mod body;
 pub use body::{Body, BodySource};
+
+type Result<T, E = StoreError> = std::result::Result<T, E>;
 
 const DATABASE_FILE: &str = "store.sqlite3";
 const MARK_FAILED: &str = "cannot mark the Deliveries";
@@ -76,19 +78,87 @@ pub struct Store {
     connection: Connection,
 }
 
-/// No Message has an id starting with `prefix`.
+/// How a Store operation failed, split by what a caller can act on.
 #[derive(Debug)]
-pub struct NoMessage {
-    prefix: IdPrefix,
+pub enum StoreError {
+    /// No Message has an id starting with `prefix`, which `argument` gave.
+    NoMessage {
+        argument: IdArgument,
+        prefix: IdPrefix,
+    },
+    /// Several Messages have an id starting with `prefix`; `ids` holds them all.
+    SeveralMessages {
+        prefix: IdPrefix,
+        ids: Vec<MessageId>,
+    },
+    /// The Message `id` names has no Delivery for `receiver`.
+    NoDelivery { id: MessageId, receiver: Name },
+    /// The Store holds `found`, a value snailbox never writes (the file was edited by hand or
+    /// damaged), which `cause` refused.
+    Malformed {
+        found: String,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The Store could not be opened, set up, read or written; the error says which.
+    Unavailable(anyhow::Error),
 }
 
-impl std::fmt::Display for NoMessage {
+impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "no Message has an id starting with {}", self.prefix)
+        match self {
+            Self::NoMessage { prefix, .. } => {
+                write!(f, "no Message has an id starting with {prefix}")
+            }
+            Self::SeveralMessages { prefix, ids } => {
+                let ids = ids.iter().map(MessageId::to_string).collect::<Vec<_>>();
+                write!(
+                    f,
+                    "the id prefix {prefix} matches several Messages:\n{}\n\
+                     give more characters of the id to pick one",
+                    ids.join("\n")
+                )
+            }
+            Self::NoDelivery { id, receiver } => {
+                write!(f, "Message {id} has no Delivery for {receiver}")
+            }
+            Self::Malformed { found, .. } => write!(f, "the Store holds {found}"),
+            // Only the outermost message: the rest of the chain is `source`'s.
+            Self::Unavailable(error) => write!(f, "{error}"),
+        }
     }
 }
 
-impl std::error::Error for NoMessage {}
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Malformed { cause, .. } => Some(cause.as_ref()),
+            Self::Unavailable(error) => error.source(),
+            _ => None,
+        }
+    }
+}
+
+/// A rusqlite failure: a value a column type refused to read is `Malformed`, with the type's own
+/// message as its cause rather than rusqlite's "Conversion error from type Text at index"
+/// wrapper around it; anything else is `Unavailable`.
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        match error {
+            rusqlite::Error::FromSqlConversionFailure(_, _, cause) => Self::Malformed {
+                found: "a malformed value".to_owned(),
+                cause,
+            },
+            other => Self::Unavailable(other.into()),
+        }
+    }
+}
+
+/// A failure the Store gave context with `anyhow`, such as "cannot store the Message".
+impl From<anyhow::Error> for StoreError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Unavailable(error)
+    }
+}
 
 /// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
 /// `show` prints, the Messages `inbox read`, `archive` and `unread` mark and the parent a new
@@ -104,22 +174,6 @@ pub enum IdArgument {
     Mark,
     ReplyTo,
 }
-
-/// An id argument named a prefix no Message matches; a caller downcasts to it to add a hint
-/// naming the argument.
-#[derive(Debug)]
-pub struct NoMessageFor {
-    pub argument: IdArgument,
-    pub no_message: NoMessage,
-}
-
-impl std::fmt::Display for NoMessageFor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.no_message.fmt(f)
-    }
-}
-
-impl std::error::Error for NoMessageFor {}
 
 impl Store {
     /// Opens the Store in `folder`, creating the folder and database on first use.
@@ -172,30 +226,30 @@ impl Store {
         Ok(id)
     }
 
-    /// The one Message whose id starts with `prefix` (ADR 0001); fails when no Message or
-    /// several do, listing the several.
-    fn resolve(&self, prefix: &IdPrefix) -> Result<ShownMessage> {
+    /// The one Message whose id starts with `prefix`, which `argument` gave (ADR 0001); fails
+    /// when no Message or several do, listing the several.
+    fn resolve(&self, prefix: &IdPrefix, argument: IdArgument) -> Result<ShownMessage> {
         let mut statement = self.connection.prepare(RESOLVE_SQL)?;
         let matches = statement
             .query_and_then([prefix.as_str()], |row| {
                 message_from_row(row, deliveries_from_json)
             })?
             .collect::<Result<Vec<_>>>()?;
-        one_of(prefix, matches, |message| message.id.to_string())
+        one_of(prefix, argument, matches, |message| message.id.clone())
     }
 
     /// `resolve` for the id alone, read by `RESOLVE_ID_SQL`, which loads no Message body or
     /// Receiver.
-    fn resolve_id(&self, prefix: &IdPrefix) -> Result<MessageId> {
+    fn resolve_id(&self, prefix: &IdPrefix, argument: IdArgument) -> Result<MessageId> {
         let mut statement = self.connection.prepare(RESOLVE_ID_SQL)?;
         let ids = statement
             .query_map([prefix.as_str()], |row| row.get("id"))?
             .collect::<rusqlite::Result<Vec<MessageId>>>()?;
-        one_of(prefix, ids, MessageId::to_string)
+        one_of(prefix, argument, ids, MessageId::clone)
     }
 
     /// The full id of the Message `prefix` names, or none when there is no `prefix`; fails as
-    /// `resolve_id` does, its no-match error naming `argument`.
+    /// `resolve_id` does.
     fn full_id_of(
         &self,
         prefix: &Option<IdPrefix>,
@@ -203,14 +257,14 @@ impl Store {
     ) -> Result<Option<MessageId>> {
         prefix
             .as_ref()
-            .map(|prefix| named_by(self.resolve_id(prefix), argument))
+            .map(|prefix| self.resolve_id(prefix, argument))
             .transpose()
     }
 
     /// The Message whose id is, or is the only one to start with, `prefix`; fails when no
     /// Message does or several do. It reads each Receiver's Delivery and writes nothing.
     pub fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage> {
-        named_by(self.resolve(prefix), IdArgument::Show)
+        self.resolve(prefix, IdArgument::Show)
     }
 
     /// `receiver`'s Inbox in this Store. It borrows the Store mutably even for `Inbox::list`,
@@ -334,7 +388,7 @@ impl Inbox<'_> {
         let receiver = self.receiver;
         let ids = prefixes
             .iter()
-            .map(|prefix| named_by(self.store.resolve_id(prefix), IdArgument::Mark))
+            .map(|prefix| self.store.resolve_id(prefix, IdArgument::Mark))
             .collect::<Result<Vec<_>>>()?;
         let changed_at = stored_now();
         let transaction = self
@@ -352,7 +406,10 @@ impl Inbox<'_> {
             .optional()
             .context(MARK_FAILED)?;
         if let Some(id) = without_delivery {
-            bail!("Message {id} has no Delivery for {receiver}");
+            return Err(StoreError::NoDelivery {
+                id,
+                receiver: receiver.clone(),
+            });
         }
         transaction
             .execute(
@@ -365,44 +422,40 @@ impl Inbox<'_> {
     }
 }
 
-/// The one of `matches` that the id prefix `prefix` names: fails when none does, or when several
-/// do, listing their ids as `id_of` gives them. Both resolvers decide 0, 1 or several here.
-fn one_of<T>(prefix: &IdPrefix, mut matches: Vec<T>, id_of: impl Fn(&T) -> String) -> Result<T> {
+/// The one of `matches` that the id prefix `prefix`, which `argument` gave, names: fails when
+/// none does, or when several do, listing their ids as `id_of` gives them. Both resolvers decide
+/// 0, 1 or several here.
+fn one_of<T>(
+    prefix: &IdPrefix,
+    argument: IdArgument,
+    mut matches: Vec<T>,
+    id_of: impl Fn(&T) -> MessageId,
+) -> Result<T> {
     match matches.len() {
-        0 => Err(NoMessage {
-            prefix: prefix.clone(),
-        }
-        .into()),
-        1 => Ok(matches.remove(0)),
-        _ => bail!(
-            "the id prefix {prefix} matches several Messages:\n{}\n\
-             give more characters of the id to pick one",
-            matches.iter().map(id_of).collect::<Vec<_>>().join("\n")
-        ),
-    }
-}
-
-/// `result`, its no-match error named for `argument`.
-fn named_by<T>(result: Result<T>, argument: IdArgument) -> Result<T> {
-    result.map_err(|error| match error.downcast::<NoMessage>() {
-        Ok(no_message) => NoMessageFor {
+        0 => Err(StoreError::NoMessage {
             argument,
-            no_message,
-        }
-        .into(),
-        Err(error) => error,
-    })
+            prefix: prefix.clone(),
+        }),
+        1 => Ok(matches.remove(0)),
+        _ => Err(StoreError::SeveralMessages {
+            prefix: prefix.clone(),
+            ids: matches.iter().map(id_of).collect(),
+        }),
+    }
 }
 
 /// The Message a row of `select_message!` holds, one entry per Receiver read by
 /// `read_per_receiver` from the JSON array the query aggregates.
 fn message_from_row<R>(
     row: &Row<'_>,
-    read_per_receiver: fn(&str) -> Result<Vec<R>>,
+    read_per_receiver: fn(&str) -> serde_json::Result<Vec<R>>,
 ) -> Result<Message<R>> {
     let per_receiver_json: String = row.get("per_receiver")?;
-    let per_receiver = read_per_receiver(&per_receiver_json)
-        .with_context(|| format!("the Store holds malformed Deliveries {per_receiver_json}"))?;
+    let per_receiver =
+        read_per_receiver(&per_receiver_json).map_err(|error| StoreError::Malformed {
+            found: format!("malformed Deliveries {per_receiver_json}"),
+            cause: error.into(),
+        })?;
     let StoredTime(created_at) = row.get("created_at")?;
     Ok(Message {
         id: row.get("id")?,
@@ -416,8 +469,8 @@ fn message_from_row<R>(
 }
 
 /// The Receivers' names `receiver_names!` aggregates.
-fn names_from_json(json: &str) -> Result<Vec<Name>> {
-    Ok(serde_json::from_str(json)?)
+fn names_from_json(json: &str) -> serde_json::Result<Vec<Name>> {
+    serde_json::from_str(json)
 }
 
 /// A Delivery as `receiver_deliveries!` aggregates it.
@@ -429,7 +482,7 @@ struct StoredDelivery {
 }
 
 /// The Deliveries `receiver_deliveries!` aggregates.
-fn deliveries_from_json(json: &str) -> Result<Vec<Delivery>> {
+fn deliveries_from_json(json: &str) -> serde_json::Result<Vec<Delivery>> {
     Ok(serde_json::from_str::<Vec<StoredDelivery>>(json)?
         .into_iter()
         .map(|stored| Delivery {
@@ -448,7 +501,12 @@ fn delivery_from_stored(
 ) -> Result<Delivery> {
     Ok(Delivery {
         receiver,
-        state: state.parse().map_err(anyhow::Error::msg)?,
+        state: state
+            .parse()
+            .map_err(|error: String| StoreError::Malformed {
+                found: "a malformed Delivery state".to_owned(),
+                cause: error.into(),
+            })?,
         state_changed_at,
     })
 }
@@ -467,7 +525,7 @@ impl std::str::FromStr for StoredTime {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         DateTime::parse_from_rfc3339(text)
             .map(|time| Self(time.with_timezone(&Utc)))
-            .map_err(|error| format!("the Store holds a malformed time {text}: {error}"))
+            .map_err(|error| format!("{text} is not an RFC 3339 time: {error}"))
     }
 }
 
@@ -832,14 +890,15 @@ mod rule_tests {
                 .err()
                 .expect("list refuses");
 
-            assert!(
-                shown.to_string().contains(expected),
-                "show of {blank:?}: {shown}"
-            );
-            assert!(
-                listed.to_string().contains(expected),
-                "list of {blank:?}: {listed}"
-            );
+            for (command, error) in [("show", shown), ("list", listed)] {
+                let StoreError::Malformed { cause, .. } = &error else {
+                    panic!("{command} of {blank:?} refused for another reason: {error}");
+                };
+                assert!(
+                    cause.to_string().contains(expected),
+                    "{command} of {blank:?}: {cause}"
+                );
+            }
         }
     }
 
