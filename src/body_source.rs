@@ -59,9 +59,9 @@ impl BodySource {
     }
 }
 
-fn not_blank(text: String, blank: BodySourceError) -> Result<String, BodySourceError> {
+fn not_blank(text: String, refusal: BodySourceError) -> Result<String, BodySourceError> {
     if text.trim().is_empty() {
-        return Err(blank);
+        return Err(refusal);
     }
     Ok(text)
 }

@@ -575,8 +575,9 @@ mod tests {
             .parse::<MessageId>()
             .expect_err("not-an-id is not a UUID");
 
+        let refusal = uuid::Uuid::parse_str("not-an-id").expect_err("not-an-id is not a UUID");
         assert!(matches!(error, InvalidValue::NotAMessageId(_)));
-        assert_eq!(error.to_string(), "invalid character: found `n` at 0");
+        assert_eq!(error.to_string(), refusal.to_string());
     }
 
     #[test]
