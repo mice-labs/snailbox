@@ -220,23 +220,6 @@ fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
     )
 }
 
-/// The error clap gives for any other argument mistake, which its `exit` prints as the `error:`
-/// line, the `snailbox create` usage line and the `--help` hint on standard error, with exit
-/// status 2. clap hands a value parser one `--to` value at a time, so a repeat can only be found
-/// after parsing.
-fn repeated_receiver_error(RepeatedReceiver(repeated): RepeatedReceiver) -> clap::Error {
-    let mut cli = Cli::command();
-    // Only the root's build gives each subcommand its `snailbox create` usage name; an
-    // unbuilt subcommand's `error` would print a usage line without the binary name.
-    cli.build();
-    cli.find_subcommand_mut("create")
-        .expect("the create subcommand is defined")
-        .error(
-            ErrorKind::ValueValidation,
-            format!("--to names {repeated} more than once; give each Receiver once"),
-        )
-}
-
 /// How a command failed, which decides what `main` prints and the exit status.
 enum CliError {
     /// An argument mistake found after parsing: clap prints it with the usage line and exits 2,
@@ -246,15 +229,29 @@ enum CliError {
     Failure(anyhow::Error),
 }
 
-impl From<clap::Error> for CliError {
-    fn from(error: clap::Error) -> Self {
-        Self::Usage(error)
-    }
-}
-
 impl From<anyhow::Error> for CliError {
     fn from(error: anyhow::Error) -> Self {
         Self::Failure(error)
+    }
+}
+
+/// A repeated `--to`, reported as clap reports `create`'s other argument mistakes: its `error:`
+/// line, the `snailbox create` usage line and the `--help` hint. clap hands a value parser one
+/// `--to` value at a time, so a repeat can only be found after parsing.
+impl From<RepeatedReceiver> for CliError {
+    fn from(RepeatedReceiver(repeated): RepeatedReceiver) -> Self {
+        let mut cli = Cli::command();
+        // Only the root's build gives each subcommand its `snailbox create` usage name; an
+        // unbuilt subcommand's `error` would print a usage line without the binary name.
+        cli.build();
+        Self::Usage(
+            cli.find_subcommand_mut("create")
+                .expect("the create subcommand is defined")
+                .error(
+                    ErrorKind::ValueValidation,
+                    format!("--to names {repeated} more than once; give each Receiver once"),
+                ),
+        )
     }
 }
 
@@ -295,7 +292,7 @@ fn run(command: Command) -> Result<(), CliError> {
             body_source,
             reply_to,
         } => {
-            let receivers = Receivers::try_from(to).map_err(repeated_receiver_error)?;
+            let receivers = Receivers::try_from(to)?;
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
