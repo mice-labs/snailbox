@@ -1,6 +1,6 @@
-//! How the Store reads the message module's values from SQLite columns and writes them to
-//! them: rusqlite's `ToSql` and `FromSql` for `MessageId`, `Name`, `Subject` and
-//! `DeliveryState`, kept here so only the Store names rusqlite.
+//! How the message module's values are read from and written to SQLite columns: rusqlite's
+//! `ToSql` and `FromSql` for `MessageId`, `Name`, `Subject` and `DeliveryState`, kept here so
+//! only the Store names rusqlite.
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 
