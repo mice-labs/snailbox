@@ -2,7 +2,7 @@
 //! snailbox offers on them.
 
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
 
 use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
-use crate::location;
+use crate::location::{self, LocationError};
 use crate::message::{
     from_text_column, Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name,
     NewMessage, ShownMessage,
@@ -21,7 +21,6 @@ use crate::message::{
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 
 const DATABASE_FILE: &str = "store.sqlite3";
-const MARK_FAILED: &str = "cannot mark the Deliveries";
 
 // Several agents may write to one Store at once, each in its own process; SQLite lets one
 // write at a time, so the others wait up to this long for the lock rather than fail. Set here
@@ -76,82 +75,85 @@ pub struct Store {
     connection: Connection,
 }
 
-/// How a Store operation failed, split by what a caller can act on.
-#[derive(Debug)]
+/// How a Store operation failed, split by what a caller can act on. A variant's message leaves
+/// out its cause, which is its `source`, so a caller printing the whole chain prints each once.
+#[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     /// No Message has an id starting with `prefix`, which `argument` gave.
+    #[error("no Message has an id starting with {prefix}")]
     NoMessage {
         argument: IdArgument,
         prefix: IdPrefix,
     },
     /// Several Messages have an id starting with `prefix`; `ids` holds them all.
+    #[error(
+        "the id prefix {prefix} matches several Messages:\n{}\n\
+         give more characters of the id to pick one",
+        ids.iter().map(MessageId::to_string).collect::<Vec<_>>().join("\n")
+    )]
     SeveralMessages {
         prefix: IdPrefix,
         ids: Vec<MessageId>,
     },
     /// The Message `id` names has no Delivery for `receiver`.
+    #[error("Message {id} has no Delivery for {receiver}")]
     NoDelivery { id: MessageId, receiver: Name },
     /// The Store holds a value snailbox never writes (the file was edited by hand or damaged),
     /// which `cause` refused.
+    #[error("the Store holds a malformed value")]
     Malformed {
+        #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// The Store could not be opened, set up, read or written; the error says which.
-    Unavailable(anyhow::Error),
+    /// The Store folder or its database file could not be found or made; the location error's
+    /// own message is printed, with nothing added.
+    #[error(transparent)]
+    Location(#[from] LocationError),
+    /// SQLite could not open the database file at `path`.
+    #[error("cannot open the Store at {}", path.display())]
+    Open {
+        path: PathBuf,
+        source: rusqlite::Error,
+    },
+    /// The opened database could not be configured or given its tables and indexes.
+    #[error("cannot set up the Store")]
+    SetUp(#[source] rusqlite::Error),
+    /// `create` could not write the Message and its Deliveries.
+    #[error("cannot store the Message")]
+    StoreMessage(#[source] rusqlite::Error),
+    /// `Inbox::mark` could not check or write the Deliveries.
+    #[error("cannot mark the Deliveries")]
+    MarkDeliveries(#[source] rusqlite::Error),
+    /// A read failed for a reason other than a malformed value, such as a query that cannot be
+    /// prepared against the tables the file holds.
+    #[error("cannot read the Store")]
+    Read(#[source] rusqlite::Error),
 }
 
-impl std::fmt::Display for StoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoMessage { prefix, .. } => {
-                write!(f, "no Message has an id starting with {prefix}")
-            }
-            Self::SeveralMessages { prefix, ids } => {
-                let ids = ids.iter().map(MessageId::to_string).collect::<Vec<_>>();
-                write!(
-                    f,
-                    "the id prefix {prefix} matches several Messages:\n{}\n\
-                     give more characters of the id to pick one",
-                    ids.join("\n")
-                )
-            }
-            Self::NoDelivery { id, receiver } => {
-                write!(f, "Message {id} has no Delivery for {receiver}")
-            }
-            Self::Malformed { .. } => write!(f, "the Store holds a malformed value"),
-            // Only the outermost message: the rest of the chain is `source`'s.
-            Self::Unavailable(error) => write!(f, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for StoreError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Malformed { cause } => Some(cause.as_ref()),
-            Self::Unavailable(error) => error.source(),
-            _ => None,
-        }
-    }
-}
-
-/// A rusqlite failure: a value a column type refused to read is `Malformed`, with the type's own
-/// message as its cause rather than rusqlite's "Conversion error from type Text at index"
-/// wrapper around it; anything else is `Unavailable`.
+/// A rusqlite failure on a read: a value a column type refused to read is `Malformed`, with the
+/// type's own message as its cause rather than rusqlite's "Conversion error from type Text at
+/// index" wrapper around it, and so is a value of a storage class the type does not read, such
+/// as a BLOB in a text column, with a `WrongStorageClass` cause naming the column and the class
+/// found; anything else is `Read`. The write paths map their failures to their own variants
+/// instead.
 impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {
         match error {
             rusqlite::Error::FromSqlConversionFailure(_, _, cause) => Self::Malformed { cause },
-            other => Self::Unavailable(other.into()),
+            rusqlite::Error::InvalidColumnType(_, column, found) => Self::Malformed {
+                cause: Box::new(WrongStorageClass { column, found }),
+            },
+            other => Self::Read(other),
         }
     }
 }
 
-/// A failure the Store gave context with `anyhow`, such as "cannot store the Message".
-impl From<anyhow::Error> for StoreError {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Unavailable(error)
-    }
+/// A column holding a value whose SQLite storage class its type does not read.
+#[derive(Debug, thiserror::Error)]
+#[error("the {column} column holds a {found}")]
+struct WrongStorageClass {
+    column: String,
+    found: rusqlite::types::Type,
 }
 
 /// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
@@ -175,17 +177,19 @@ impl Store {
         location::ensure_folder(folder)?;
         let path = folder.join(DATABASE_FILE);
         location::ensure_private_file(&path)?;
-        let connection = Connection::open(&path)
-            .with_context(|| format!("cannot open the Store at {}", path.display()))?;
+        let connection = match Connection::open(&path) {
+            Ok(connection) => connection,
+            Err(source) => return Err(StoreError::Open { path, source }),
+        };
         connection
             .busy_timeout(WRITER_WAIT)
-            .context("cannot set up the Store")?;
+            .map_err(StoreError::SetUp)?;
         connection
             .pragma_update(None, "foreign_keys", true)
-            .context("cannot set up the Store")?;
+            .map_err(StoreError::SetUp)?;
         connection
             .execute_batch(SCHEMA)
-            .context("cannot set up the Store")?;
+            .map_err(StoreError::SetUp)?;
         Ok(Self { connection })
     }
 
@@ -199,24 +203,23 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .context("cannot store the Message")?;
+            .map_err(StoreError::StoreMessage)?;
         transaction
             .execute(
                 "INSERT INTO messages (id, sender, subject, body, created_at, parent)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![id, new.sender, new.subject, new.body, created_at, parent],
             )
-            .context("cannot store the Message")?;
+            .map_err(StoreError::StoreMessage)?;
         let seq = transaction.last_insert_rowid();
-        let receivers =
-            serde_json::to_string(&new.receivers).context("cannot store the Message")?;
+        let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
         transaction
             .execute(
                 INSERT_DELIVERIES_SQL,
                 params![seq, receivers, DeliveryState::Unread, created_at],
             )
-            .context("cannot store the Message")?;
-        transaction.commit().context("cannot store the Message")?;
+            .map_err(StoreError::StoreMessage)?;
+        transaction.commit().map_err(StoreError::StoreMessage)?;
         Ok(id)
     }
 
@@ -387,8 +390,8 @@ impl Inbox<'_> {
             .store
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .context(MARK_FAILED)?;
-        let ids_json = serde_json::to_string(&ids).context(MARK_FAILED)?;
+            .map_err(StoreError::MarkDeliveries)?;
+        let ids_json = serde_json::to_string(&ids).expect("a list of ids serializes");
         let without_delivery: Option<MessageId> = transaction
             .query_row(
                 FIND_WITHOUT_DELIVERY_SQL,
@@ -396,7 +399,7 @@ impl Inbox<'_> {
                 |row| row.get("value"),
             )
             .optional()
-            .context(MARK_FAILED)?;
+            .map_err(StoreError::MarkDeliveries)?;
         if let Some(id) = without_delivery {
             return Err(StoreError::NoDelivery {
                 id,
@@ -408,8 +411,8 @@ impl Inbox<'_> {
                 MARK_DELIVERIES_SQL,
                 params![ids_json, receiver, state, changed_at],
             )
-            .context(MARK_FAILED)?;
-        transaction.commit().context(MARK_FAILED)?;
+            .map_err(StoreError::MarkDeliveries)?;
+        transaction.commit().map_err(StoreError::MarkDeliveries)?;
         Ok(())
     }
 }

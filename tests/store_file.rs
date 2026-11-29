@@ -7,10 +7,13 @@
 //! and an error saying the Store holds a malformed value and why;
 //! and a blank stored Receiver name fails `show`, `list` and `inbox list`, and a stored Delivery
 //! state or state change time that is malformed fails `show` and `inbox list`, each with exit status 1 and an error saying the Store holds a malformed value, quoting the
-//! stored text and why. These tests write the database file directly, since the command line
-//! cannot produce an index-less Store, a malformed time, id or Delivery state, or a blank
-//! Receiver name; everything they check is the built binary's output, apart from the index
-//! names, which only the file shows.
+//! stored text and why; a BLOB in a text column fails `show` the same way, naming the column and
+//! the storage class found; and a messages table missing a column the read needs fails `show`
+//! with exit status 1 and an error saying the Store cannot be read, followed by SQLite's reason.
+//! These tests write the database file directly, since the command line cannot produce an
+//! index-less Store, a malformed time, id or Delivery state, a blank Receiver name, a BLOB in a
+//! text column or a table missing a column; everything they check is the built binary's output,
+//! apart from the index names, which only the file shows.
 
 mod common;
 
@@ -345,6 +348,53 @@ fn a_malformed_state_change_time_fails_inbox_list_saying_so() {
         store_error(home.path(), &["inbox", "list", "--as", "bob"]),
         "snailbox: the Store holds a malformed value: yesterday is not an RFC 3339 time: \
          premature end of input"
+    );
+}
+
+#[test]
+fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
+    let home = TempFolder::new("file-missing-column");
+    Connection::open(database(home.path()))
+        .expect("the test can create the Store")
+        .execute_batch(
+            "CREATE TABLE messages (
+                 seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+                 id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                 sender     TEXT NOT NULL,
+                 subject    TEXT NOT NULL,
+                 created_at TEXT NOT NULL,
+                 parent     TEXT REFERENCES messages (id)
+             );",
+        )
+        .expect("the schema without a body column applies");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        "snailbox: cannot read the Store: no such column: messages.body in SELECT messages.id, \
+         messages.sender, messages.subject, messages.body, messages.created_at, \
+         messages.parent, (SELECT json_group_array(json_object('name', name, 'state', state, \
+         'state_changed_at', state_changed_at) ORDER BY position) FROM deliveries WHERE \
+         deliveries.seq = messages.seq) AS per_receiver FROM messages WHERE id >= ?1 AND id < \
+         ?1 || char(1114111) ORDER BY seq at offset 55: Error code 1: SQL error or missing \
+         database"
+    );
+}
+
+#[test]
+fn a_blob_in_a_text_column_fails_show_saying_so() {
+    let home = TempFolder::new("file-blob-subject");
+    write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
+    Connection::open(database(home.path()))
+        .expect("the Store opens")
+        .execute(
+            "UPDATE messages SET subject = X'00' WHERE id = ?1",
+            [ROOT_ID],
+        )
+        .expect("the subject updates");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        "snailbox: the Store holds a malformed value: the subject column holds a Blob"
     );
 }
 

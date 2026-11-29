@@ -13,6 +13,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use body_source::{BodySource, BodySourceError};
 use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
+use location::LocationError;
 use message::{Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject};
 use store::{IdArgument, Limit, ListFilter, Store, StoreError};
 
@@ -203,12 +204,6 @@ enum CliError {
     Failure(anyhow::Error),
 }
 
-impl From<anyhow::Error> for CliError {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Failure(error)
-    }
-}
-
 /// A Store failure, its no-match error given the hint that the argument or flag takes a Message
 /// id, and where to find one. A date or time of any format reaches that error unless its
 /// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
@@ -232,6 +227,13 @@ impl From<StoreError> for CliError {
             "{error}; {named} takes a Message id (or a unique prefix of one), not a date or \
              time; run `snailbox list` to find one"
         ))
+    }
+}
+
+/// The Store folder could not be found: printed after `snailbox: `, exit status 1.
+impl From<LocationError> for CliError {
+    fn from(error: LocationError) -> Self {
+        Self::Failure(error.into())
     }
 }
 
