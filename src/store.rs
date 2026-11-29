@@ -14,8 +14,8 @@ use serde::de::DeserializeOwned;
 use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
 use crate::location;
 use crate::message::{
-    Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
-    ShownMessage,
+    from_text_column, Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name,
+    NewMessage, ShownMessage,
 };
 
 mod body;
@@ -94,10 +94,9 @@ pub enum StoreError {
     },
     /// The Message `id` names has no Delivery for `receiver`.
     NoDelivery { id: MessageId, receiver: Name },
-    /// The Store holds `found`, a value snailbox never writes (the file was edited by hand or
-    /// damaged), which `cause` refused.
+    /// The Store holds a value snailbox never writes (the file was edited by hand or damaged),
+    /// which `cause` refused.
     Malformed {
-        found: String,
         cause: Box<dyn std::error::Error + Send + Sync>,
     },
     /// The Store could not be opened, set up, read or written; the error says which.
@@ -122,7 +121,7 @@ impl std::fmt::Display for StoreError {
             Self::NoDelivery { id, receiver } => {
                 write!(f, "Message {id} has no Delivery for {receiver}")
             }
-            Self::Malformed { found, .. } => write!(f, "the Store holds {found}"),
+            Self::Malformed { .. } => write!(f, "the Store holds a malformed value"),
             // Only the outermost message: the rest of the chain is `source`'s.
             Self::Unavailable(error) => write!(f, "{error}"),
         }
@@ -132,7 +131,7 @@ impl std::fmt::Display for StoreError {
 impl std::error::Error for StoreError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Malformed { cause, .. } => Some(cause.as_ref()),
+            Self::Malformed { cause } => Some(cause.as_ref()),
             Self::Unavailable(error) => error.source(),
             _ => None,
         }
@@ -145,10 +144,7 @@ impl std::error::Error for StoreError {
 impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {
         match error {
-            rusqlite::Error::FromSqlConversionFailure(_, _, cause) => Self::Malformed {
-                found: "a malformed value".to_owned(),
-                cause,
-            },
+            rusqlite::Error::FromSqlConversionFailure(_, _, cause) => Self::Malformed { cause },
             other => Self::Unavailable(other.into()),
         }
     }
@@ -234,7 +230,7 @@ impl Store {
         let matches = statement
             .query_and_then([prefix.as_str()], message_from_row::<StoredDelivery, _>)?
             .collect::<Result<Vec<_>>>()?;
-        one_of(prefix, argument, matches, |message| message.id.clone())
+        one_of(prefix, argument, matches, |message| message.id)
     }
 
     /// `resolve` for the id alone, read by `RESOLVE_ID_SQL`, which loads no Message body or
@@ -244,7 +240,7 @@ impl Store {
         let ids = statement
             .query_map([prefix.as_str()], |row| row.get("id"))?
             .collect::<rusqlite::Result<Vec<MessageId>>>()?;
-        one_of(prefix, argument, ids, MessageId::clone)
+        one_of(prefix, argument, ids, std::convert::identity)
     }
 
     /// The full id of the Message `prefix` names, or none when there is no `prefix`; fails as
@@ -428,7 +424,7 @@ fn one_of<T>(
     prefix: &IdPrefix,
     argument: IdArgument,
     mut matches: Vec<T>,
-    id_of: impl Fn(&T) -> MessageId,
+    id_of: impl Fn(T) -> MessageId,
 ) -> Result<T> {
     match matches.len() {
         0 => Err(StoreError::NoMessage {
@@ -438,7 +434,7 @@ fn one_of<T>(
         1 => Ok(matches.remove(0)),
         _ => Err(StoreError::SeveralMessages {
             prefix: prefix.clone(),
-            ids: matches.iter().map(id_of).collect(),
+            ids: matches.into_iter().map(id_of).collect(),
         }),
     }
 }
@@ -522,9 +518,7 @@ impl TryFrom<String> for StoredTime {
 
 impl FromSql for StoredTime {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        String::column_result(value)?
-            .parse()
-            .map_err(|error: String| FromSqlError::Other(error.into()))
+        from_text_column(value)
     }
 }
 
@@ -874,7 +868,7 @@ mod rule_tests {
                 .expect("list refuses");
 
             for (command, error) in [("show", shown), ("list", listed)] {
-                let StoreError::Malformed { cause, .. } = &error else {
+                let StoreError::Malformed { cause } = &error else {
                     panic!("{command} of {blank:?} refused for another reason: {error}");
                 };
                 assert!(

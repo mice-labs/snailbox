@@ -1,10 +1,10 @@
 //! The Store's database file as these tests write it by hand: a database file holding the
 //! Store's tables without their indexes still opens and lists, and gains the indexes on that
 //! open, and still shows a Message's body and parent; and a stored creation time that is not an
-//! RFC 3339 time, one with no offset included, fails `show` and `list` with an error saying so;
-//! and a stored id that is not a Message id fails `show`, `create --reply-to` and `list
-//! --after`, as a stored parent that is not one fails `show`, each with an error saying the
-//! Store holds a malformed value and why;
+//! RFC 3339 time, one with no offset included, fails `show` and `list` with exit status 1 and an
+//! error saying so; and a stored id that is not a Message id fails `show`, `create --reply-to`
+//! and `list --after`, as a stored parent that is not one fails `show`, each with exit status 1
+//! and an error saying the Store holds a malformed value and why;
 //! and a blank stored Receiver name fails `show`, `list` and `inbox list`, and a stored Delivery
 //! state or state change time that is malformed fails `show` and `inbox list`, each with exit status 1 and an error saying the Store holds a malformed value, quoting the
 //! stored text and why. These tests write the database file directly, since the command line
@@ -152,19 +152,15 @@ fn a_new_store_has_the_indexes() {
     assert_eq!(index_names(home.path()), EXPECTED_INDEXES);
 }
 
-/// Asserts that `show` and `list` each fail on a Store whose creation times are `stored`,
+/// Asserts that `show` and `list` each exit 1 on a Store whose creation times are `stored`,
 /// with an error quoting it.
 fn assert_show_and_list_reject_time(name: &str, stored: &str) {
     let home = TempFolder::new(name);
     write_store_without_indexes(home.path(), stored);
 
     for args in [&["show", ROOT_ID][..], &["list"][..]] {
-        let output = snailbox(home.path(), args);
-
-        assert!(!output.status.success(), "{args:?} succeeded");
-        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
         assert_eq!(
-            stderr(&output).trim_end(),
+            store_error(home.path(), args),
             format!(
                 "snailbox: the Store holds a malformed value: {stored} is not an RFC 3339 time: \
                  premature end of input"
@@ -219,11 +215,11 @@ fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
         &reply[..],
         &["list", "--after", "not"][..],
     ] {
-        let output = snailbox(home.path(), args);
-
-        assert!(!output.status.success(), "{args:?} succeeded");
-        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        assert_eq!(stderr(&output).trim_end(), MALFORMED_ID_ERROR, "{args:?}");
+        assert_eq!(
+            store_error(home.path(), args),
+            MALFORMED_ID_ERROR,
+            "{args:?}"
+        );
     }
 }
 
@@ -368,9 +364,8 @@ fn a_malformed_stored_parent_fails_show() {
         ))
         .expect("the row inserts");
 
-    let output = snailbox(home.path(), &["show", REPLY_ID]);
-
-    assert!(!output.status.success(), "show succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert_eq!(stderr(&output).trim_end(), MALFORMED_ID_ERROR);
+    assert_eq!(
+        store_error(home.path(), &["show", REPLY_ID]),
+        MALFORMED_ID_ERROR
+    );
 }

@@ -144,11 +144,19 @@ impl ToSql for Name {
     }
 }
 
+/// A text column read as `T`, the error `T` gives for a text it refuses becoming the column's
+/// conversion error, which the Store reports as a malformed value.
+pub(crate) fn from_text_column<T: TryFrom<String, Error = String>>(
+    value: ValueRef<'_>,
+) -> FromSqlResult<T> {
+    String::column_result(value)?
+        .try_into()
+        .map_err(|error: String| FromSqlError::Other(error.into()))
+}
+
 impl FromSql for Name {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        String::column_result(value)?
-            .try_into()
-            .map_err(|error: String| FromSqlError::Other(error.into()))
+        from_text_column(value)
     }
 }
 
@@ -203,9 +211,7 @@ impl ToSql for Subject {
 
 impl FromSql for Subject {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        String::column_result(value)?
-            .try_into()
-            .map_err(|error: String| FromSqlError::Other(error.into()))
+        from_text_column(value)
     }
 }
 
@@ -301,9 +307,7 @@ impl ToSql for DeliveryState {
 
 impl FromSql for DeliveryState {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        String::column_result(value)?
-            .parse()
-            .map_err(|error: String| FromSqlError::Other(error.into()))
+        from_text_column(value)
     }
 }
 
