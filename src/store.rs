@@ -557,10 +557,8 @@ struct ReceiverScope<'a> {
 impl ReceiverScope<'_> {
     /// `states` as the query's ?9 takes them: a JSON array, or NULL when there are none.
     fn states_json(&self) -> Option<String> {
-        (!self.states.is_empty()).then(|| {
-            serde_json::to_string(&self.states.iter().map(|s| s.as_str()).collect::<Vec<_>>())
-                .expect("a list of strings serializes")
-        })
+        (!self.states.is_empty())
+            .then(|| serde_json::to_string(self.states).expect("a list of states serializes"))
     }
 }
 

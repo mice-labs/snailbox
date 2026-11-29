@@ -259,6 +259,18 @@ impl DeliveryState {
     }
 }
 
+impl fmt::Display for DeliveryState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for DeliveryState {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 impl std::str::FromStr for DeliveryState {
     type Err = InvalidValue;
 
@@ -588,6 +600,21 @@ mod tests {
         ] {
             let parsed: DeliveryState = state.as_str().parse().expect("the text names a state");
 
+            assert_eq!(parsed.as_str(), state.as_str());
+        }
+    }
+
+    #[test]
+    fn each_delivery_state_serializes_to_and_parses_from_json_as_its_text() {
+        for state in [
+            DeliveryState::Unread,
+            DeliveryState::Read,
+            DeliveryState::Archived,
+        ] {
+            let json = serde_json::to_string(&state).expect("serializes");
+            assert_eq!(json, format!(r#""{}""#, state.as_str()));
+
+            let parsed: DeliveryState = serde_json::from_str(&json).expect("parses back");
             assert_eq!(parsed.as_str(), state.as_str());
         }
     }
