@@ -98,8 +98,9 @@ pub enum StoreError {
     /// The Message `id` names has no Delivery for `receiver`.
     #[error("Message {id} has no Delivery for {receiver}")]
     NoDelivery { id: MessageId, receiver: Name },
-    /// The Store holds a value snailbox never writes (the file was edited by hand or damaged),
-    /// which `cause` refused.
+    /// The Store holds a value snailbox never writes (the file was edited by hand or damaged);
+    /// `cause` says what is wrong with it: the column type's refusal of the value, or the
+    /// storage class found where the column's type reads another.
     #[error("the Store holds a malformed value")]
     Malformed {
         #[source]
@@ -177,10 +178,8 @@ impl Store {
         location::ensure_folder(folder)?;
         let path = folder.join(DATABASE_FILE);
         location::ensure_private_file(&path)?;
-        let connection = match Connection::open(&path) {
-            Ok(connection) => connection,
-            Err(source) => return Err(StoreError::Open { path, source }),
-        };
+        let connection =
+            Connection::open(&path).map_err(|source| StoreError::Open { path, source })?;
         connection
             .busy_timeout(WRITER_WAIT)
             .map_err(StoreError::SetUp)?;
@@ -212,6 +211,8 @@ impl Store {
             )
             .map_err(StoreError::StoreMessage)?;
         let seq = transaction.last_insert_rowid();
+        // Receivers serialize as an array of strings, which serde_json writes to a String
+        // without fail: it errs only on a map key that is not a string or an impl that errs.
         let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
         transaction
             .execute(
@@ -391,6 +392,7 @@ impl Inbox<'_> {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(StoreError::MarkDeliveries)?;
+        // As in `Store::create`: an array of strings serializes to a String without fail.
         let ids_json = serde_json::to_string(&ids).expect("a list of ids serializes");
         let without_delivery: Option<MessageId> = transaction
             .query_row(
