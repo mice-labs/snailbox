@@ -5,9 +5,8 @@
 //! and a stored id that is not a Message id fails `show`, `create --reply-to` and `list
 //! --after`, as a stored parent that is not one fails `show`, each with an error saying the
 //! Store holds a malformed value and why;
-//! and a blank stored Receiver name fails `show` and `list`, a stored Delivery state or state
-//! change time that is malformed fails `show`, and a malformed Delivery state fails `inbox list`,
-//! each with exit status 1 and an error saying the Store holds a malformed value, quoting the
+//! and a blank stored Receiver name fails `show`, `list` and `inbox list`, and a stored Delivery
+//! state or state change time that is malformed fails `show` and `inbox list`, each with exit status 1 and an error saying the Store holds a malformed value, quoting the
 //! stored text and why. These tests write the database file directly, since the command line
 //! cannot produce an index-less Store, a malformed time, id or Delivery state, or a blank
 //! Receiver name; everything they check is the built binary's output, apart from the index
@@ -261,7 +260,7 @@ fn store_with_root_delivery(name: &str, column: &str, stored: &str) -> TempFolde
 fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
     let home = store_with_root_delivery("file-malformed-receivers", "name", "");
 
-    for (args, deliveries, column) in [
+    for (args, deliveries, error_column) in [
         (
             &["show", ROOT_ID][..],
             &format!(r#"[{{"name":"","state":"unread","state_changed_at":"{STATE_CHANGED_AT}"}}]"#)
@@ -274,11 +273,31 @@ fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
             store_error(home.path(), args),
             format!(
                 "snailbox: the Store holds a malformed value: {deliveries}: \
-                 the name is blank; give a name at line 1 column {column}"
+                 the name is blank; give a name at line 1 column {error_column}"
             ),
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn a_blank_stored_receiver_name_fails_inbox_list_saying_so() {
+    let home = TempFolder::new("file-malformed-inbox-receivers");
+    write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
+    Connection::open(database(home.path()))
+        .expect("the Store opens")
+        .execute(
+            "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+             VALUES (1, 1, '', 'unread', ?1)",
+            [STATE_CHANGED_AT],
+        )
+        .expect("the blank-named Delivery inserts");
+
+    assert_eq!(
+        store_error(home.path(), &["inbox", "list", "--as", "bob"]),
+        "snailbox: the Store holds a malformed value: [\"bob\",\"\"]: \
+         the name is blank; give a name at line 1 column 10"
+    );
 }
 
 #[test]
@@ -315,6 +334,21 @@ fn a_malformed_state_change_time_fails_show_saying_so() {
         "snailbox: the Store holds a malformed value: \
          [{\"name\":\"bob\",\"state\":\"unread\",\"state_changed_at\":\"yesterday\"}]: \
          yesterday is not an RFC 3339 time: premature end of input at line 1 column 63"
+    );
+}
+
+#[test]
+fn a_malformed_state_change_time_fails_inbox_list_saying_so() {
+    let home = store_with_root_delivery(
+        "file-malformed-inbox-state-time",
+        "state_changed_at",
+        "yesterday",
+    );
+
+    assert_eq!(
+        store_error(home.path(), &["inbox", "list", "--as", "bob"]),
+        "snailbox: the Store holds a malformed value: yesterday is not an RFC 3339 time: \
+         premature end of input"
     );
 }
 
