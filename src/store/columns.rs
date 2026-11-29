@@ -2,20 +2,23 @@
 //! `ToSql` and `FromSql` for `MessageId`, `Name`, `Subject` and `DeliveryState`, kept here so
 //! only the Store names rusqlite.
 
+use std::str::FromStr;
+
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 
-use crate::message::{DeliveryState, InvalidValue, MessageId, Name, Subject};
+use crate::message::{DeliveryState, MessageId, Name, Subject};
 
 /// A text column read as `T`, the error `T` gives for a text it refuses becoming the column's
 /// conversion error, which the Store reports as a malformed value.
 pub(super) fn from_text_column<T>(value: ValueRef<'_>) -> FromSqlResult<T>
 where
-    T: TryFrom<String>,
-    T::Error: std::error::Error + Send + Sync + 'static,
+    T: FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
 {
-    String::column_result(value)?
-        .try_into()
-        .map_err(|error: T::Error| FromSqlError::Other(Box::new(error)))
+    value
+        .as_str()?
+        .parse()
+        .map_err(|error: T::Err| FromSqlError::Other(Box::new(error)))
 }
 
 impl ToSql for MessageId {
@@ -26,10 +29,7 @@ impl ToSql for MessageId {
 
 impl FromSql for MessageId {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        value
-            .as_str()?
-            .parse()
-            .map_err(|error: InvalidValue| FromSqlError::Other(error.into()))
+        from_text_column(value)
     }
 }
 
