@@ -267,7 +267,7 @@ impl fmt::Display for DeliveryState {
 
 impl Serialize for DeliveryState {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
+        serializer.collect_str(self)
     }
 }
 
@@ -402,7 +402,7 @@ impl ShownMessage {
             .map(|delivery| {
                 serde_json::json!({
                     "to": delivery.receiver,
-                    "state": delivery.state.as_str(),
+                    "state": delivery.state,
                     "state_changed_at": rfc3339_utc(delivery.state_changed_at),
                 })
             })
@@ -463,7 +463,7 @@ impl ListEntry for InboxEntry {
     /// (RFC 3339 UTC).
     fn to_list_json_value(&self) -> serde_json::Value {
         let mut value = self.message.to_list_json_value();
-        value["state"] = serde_json::json!(self.delivery.state.as_str());
+        value["state"] = serde_json::json!(self.delivery.state);
         value["state_changed_at"] = serde_json::json!(rfc3339_utc(self.delivery.state_changed_at));
         value
     }
