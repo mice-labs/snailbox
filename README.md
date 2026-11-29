@@ -33,7 +33,9 @@ Giving two body sources is an error, and so is an empty `--body ''` (leave the b
 for none), which clap refuses while parsing the arguments, and a `--body-file` or `--stdin`
 input that is empty or only whitespace, so an upstream command that failed before printing
 anything cannot store a blank Message (one that failed after printing some text still gives
-a body). With no Body source the Message has no body. Subject and body have no length cap of
+a body). Each is refused as an argument mistake, with the `snailbox create` usage line and
+exit status 2. A body file or standard input that cannot be read is a failure instead: its
+message follows `snailbox: `, with exit status 1. With no Body source the Message has no body. Subject and body have no length cap of
 snailbox's own; the operating system limits the total size of the command-line arguments,
 which caps `--subject` and `--body` but not `--body-file` or `--stdin`.
 
