@@ -784,33 +784,40 @@ mod rule_tests {
         }
     }
 
-    fn store_messages(store: &mut Store, count: usize) {
-        for _ in 0..count {
-            store
-                .create(&NewMessage {
-                    sender: name("alice"),
-                    receivers: vec![name("bob")]
-                        .try_into()
-                        .expect("one Receiver is named once"),
-                    subject: "hi".parse().expect("the subject is not blank"),
-                    body: None,
-                    reply_to: None,
-                })
-                .expect("the Message is stored");
-        }
+    fn store_messages(store: &mut Store, count: usize) -> Vec<String> {
+        (0..count)
+            .map(|_| {
+                store
+                    .create(&NewMessage {
+                        sender: name("alice"),
+                        receivers: vec![name("bob")]
+                            .try_into()
+                            .expect("one Receiver is named once"),
+                        subject: "hi".parse().expect("the subject is not blank"),
+                        body: None,
+                        reply_to: None,
+                    })
+                    .expect("the Message is stored")
+                    .to_string()
+            })
+            .collect()
     }
 
     #[test]
-    fn a_listing_without_a_limit_keeps_the_most_recent_fifty() {
-        let folder = TempFolder::new("default-limit");
+    fn a_listing_keeps_the_most_recent_messages_up_to_its_limit() {
+        let folder = TempFolder::new("limit-cut");
         let mut store = Store::open(folder.path()).expect("the Store opens");
-        store_messages(&mut store, 52);
+        let stored = store_messages(&mut store, 5);
+        let limit: Limit = "3".parse().expect("3 is a limit");
 
-        let listing = store
-            .list(None, &unfiltered(Limit::default()))
-            .expect("lists");
+        let listing = store.list(None, &unfiltered(limit)).expect("lists");
 
-        assert_eq!(listing.entries.len(), 50);
+        let listed: Vec<String> = listing
+            .entries
+            .iter()
+            .map(|entry| entry.id().to_string())
+            .collect();
+        assert_eq!(listed, stored[2..]);
         assert_eq!(listing.left_out.expect("two were left out").count, 2);
     }
 

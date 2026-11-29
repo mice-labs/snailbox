@@ -4,12 +4,13 @@
 //! RFC 3339 time, one with no offset included, fails `show` and `list` with exit status 1 and an
 //! error saying so; and a stored id that is not a Message id fails `show`, `create --reply-to`
 //! and `list --after`, as a stored parent that is not one fails `show`, each with exit status 1
-//! and an error saying the Store holds a malformed value and why;
-//! and a blank stored Receiver name fails `show`, `list` and `inbox list`, and a stored Delivery
-//! state or state change time that is malformed fails `show` and `inbox list`, each with exit status 1 and an error saying the Store holds a malformed value, quoting the
-//! stored text and why; a BLOB in a text column fails `show` the same way, naming the column and
-//! the storage class found; and a messages table missing a column the read needs fails `show`
-//! with exit status 1 and an error saying the Store cannot be read, followed by SQLite's reason.
+//! and an error saying the Store holds a malformed value and why; and a blank stored Receiver
+//! name fails `show`, `list` and `inbox list`, and a stored Delivery state or state change time
+//! that is malformed fails `show` and `inbox list`, each with exit status 1 and an error saying
+//! the Store holds a malformed value, quoting the stored text and why; a BLOB in a text column
+//! fails `show` the same way, naming the column and the storage class found; and a messages
+//! table missing a column the read needs fails `show` with exit status 1 and an error saying the
+//! Store cannot be read, followed by SQLite's reason.
 //! These tests write the database file directly, since the command line cannot produce an
 //! index-less Store, a malformed time, id or Delivery state, a blank Receiver name, a BLOB in a
 //! text column or a table missing a column; everything they check is the built binary's output,

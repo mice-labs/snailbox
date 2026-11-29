@@ -11,7 +11,7 @@ use crate::message::{ListedMessage, MessageId};
 pub const AFTER_FLAG: &str = "--after";
 pub const BEFORE_FLAG: &str = "--before";
 
-/// The most Messages a `list` returns: 50 unless the caller says otherwise, and never fewer
+/// The most Messages a `list` or `inbox list` returns: 50 unless the caller says otherwise, and never fewer
 /// than 1; there is no unlimited listing.
 #[derive(Clone, Copy, Debug)]
 pub struct Limit(NonZeroUsize);
