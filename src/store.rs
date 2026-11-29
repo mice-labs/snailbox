@@ -1,17 +1,15 @@
 //! The Store, kept in a SQLite database file: the Messages it keeps, and the operations
 //! snailbox offers on them.
 
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::Context;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
 
-use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
+use crate::listing::{Cursor, LeftOut, Limit, ListEntry, Listing};
 use crate::location::{self, LocationError};
 use crate::message::{
     from_text_column, Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name,
@@ -500,18 +498,31 @@ impl From<StoredDelivery> for Delivery {
 #[serde(try_from = "String")]
 struct StoredTime(DateTime<Utc>);
 
+/// A stored text that is not a `StoredTime`. chrono's reason is in the Display, not a `source`:
+/// serde's `try_from` keeps only the Display, and a source would print twice where the whole
+/// chain is printed.
+#[derive(Debug, thiserror::Error)]
+#[error("{text} is not an RFC 3339 time: {reason}")]
+struct NotAStoredTime {
+    text: String,
+    reason: chrono::ParseError,
+}
+
 impl std::str::FromStr for StoredTime {
-    type Err = String;
+    type Err = NotAStoredTime;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         DateTime::parse_from_rfc3339(text)
             .map(|time| Self(time.with_timezone(&Utc)))
-            .map_err(|error| format!("{text} is not an RFC 3339 time: {error}"))
+            .map_err(|reason| NotAStoredTime {
+                text: text.to_owned(),
+                reason,
+            })
     }
 }
 
 impl TryFrom<String> for StoredTime {
-    type Error = String;
+    type Error = NotAStoredTime;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
@@ -568,42 +579,6 @@ pub struct ListFilter {
     pub thread: Option<IdPrefix>,
     /// The most Messages to return.
     pub limit: Limit,
-}
-
-/// The most Messages a `list` returns: 50 unless the caller says otherwise, and never fewer
-/// than 1; there is no unlimited listing.
-#[derive(Clone, Copy, Debug)]
-pub struct Limit(NonZeroUsize);
-
-impl Limit {
-    const DEFAULT: NonZeroUsize = NonZeroUsize::new(50).expect("50 is not zero");
-
-    fn count(self) -> usize {
-        self.0.get()
-    }
-}
-
-impl Default for Limit {
-    fn default() -> Self {
-        Self(Self::DEFAULT)
-    }
-}
-
-impl std::fmt::Display for Limit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::str::FromStr for Limit {
-    type Err = anyhow::Error;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let count: usize = text.parse()?;
-        NonZeroUsize::new(count)
-            .map(Self)
-            .context("the limit must be at least 1")
-    }
 }
 
 /// Prepends the SELECT that reads a whole Message, its Receivers aggregated in position order
@@ -780,8 +755,8 @@ mod test_folder {
     }
 }
 
-// These tests pin the rules the Store module decides: Limit's default and its refusal of zero and
-// of a non-number, and the refusal of a stored blank subject on show and list. They go through the
+// These tests pin the rules the Store module decides: a listing's default limit, and the refusal
+// of a stored blank subject on show and list. They go through the
 // module's public types, never the command line; the blank subject is written at the database
 // because the CLI never stores one.
 #[cfg(test)]
@@ -879,20 +854,6 @@ mod rule_tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn a_limit_of_zero_is_refused() {
-        let error = "0".parse::<Limit>().expect_err("0 is not a limit");
-
-        assert_eq!(error.to_string(), "the limit must be at least 1");
-    }
-
-    #[test]
-    fn a_limit_that_is_not_a_number_is_refused() {
-        let error = "many".parse::<Limit>().expect_err("many is not a number");
-
-        assert_eq!(error.to_string(), "invalid digit found in string");
     }
 }
 

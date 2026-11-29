@@ -1,5 +1,7 @@
-//! What `list` and `inbox list` found, and the forms they print in: text lines with a notice,
-//! and one JSON object.
+//! The limit `list` and `inbox list` ask for, what they found, and the forms they print in: text
+//! lines with a notice, and one JSON object.
+
+use std::num::{NonZeroUsize, ParseIntError};
 
 use crate::message::{ListedMessage, MessageId};
 
@@ -8,6 +10,49 @@ use crate::message::{ListedMessage, MessageId};
 // flag is named in one place and stays a literal there.
 pub const AFTER_FLAG: &str = "--after";
 pub const BEFORE_FLAG: &str = "--before";
+
+/// The most Messages a `list` returns: 50 unless the caller says otherwise, and never fewer
+/// than 1; there is no unlimited listing.
+#[derive(Clone, Copy, Debug)]
+pub struct Limit(NonZeroUsize);
+
+impl Limit {
+    const DEFAULT: NonZeroUsize = NonZeroUsize::new(50).expect("50 is not zero");
+
+    pub fn count(self) -> usize {
+        self.0.get()
+    }
+}
+
+impl Default for Limit {
+    fn default() -> Self {
+        Self(Self::DEFAULT)
+    }
+}
+
+impl std::fmt::Display for Limit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A text that is not a `Limit`.
+#[derive(Debug, thiserror::Error)]
+pub enum InvalidLimit {
+    #[error(transparent)]
+    NotANumber(#[from] ParseIntError),
+    #[error("the limit must be at least 1")]
+    Zero,
+}
+
+impl std::str::FromStr for Limit {
+    type Err = InvalidLimit;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let count: usize = text.parse()?;
+        NonZeroUsize::new(count).map(Self).ok_or(InvalidLimit::Zero)
+    }
+}
 
 /// One entry of a listing: a Message `list` found, or a Message with the Delivery `inbox list`
 /// found for it. It prints as one line of text output and as one element of `messages` in JSON
@@ -109,5 +154,26 @@ impl<E: ListEntry> Listing<E> {
             "next": self.left_out.as_ref().map(LeftOut::next_args),
         })
         .to_string()
+    }
+}
+
+// These tests pin the page-size policy this module decides: Limit's refusal of zero and of a
+// non-number.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_of_zero_is_refused() {
+        let error = "0".parse::<Limit>().expect_err("0 is not a limit");
+
+        assert_eq!(error.to_string(), "the limit must be at least 1");
+    }
+
+    #[test]
+    fn a_limit_that_is_not_a_number_is_refused() {
+        let error = "many".parse::<Limit>().expect_err("many is not a number");
+
+        assert_eq!(error.to_string(), "invalid digit found in string");
     }
 }

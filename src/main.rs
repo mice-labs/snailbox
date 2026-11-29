@@ -12,10 +12,10 @@ use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use body_source::{BodySource, BodySourceError};
-use listing::{ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
+use listing::{Limit, ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
 use location::LocationError;
 use message::{Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject};
-use store::{IdArgument, Limit, ListFilter, Store, StoreError};
+use store::{IdArgument, ListFilter, Store, StoreError};
 
 #[derive(Parser)]
 #[command(

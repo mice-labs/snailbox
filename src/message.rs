@@ -172,11 +172,11 @@ impl ToSql for Name {
 pub(crate) fn from_text_column<T>(value: ValueRef<'_>) -> FromSqlResult<T>
 where
     T: TryFrom<String>,
-    T::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    T::Error: std::error::Error + Send + Sync + 'static,
 {
     String::column_result(value)?
         .try_into()
-        .map_err(|error: T::Error| FromSqlError::Other(error.into()))
+        .map_err(|error: T::Error| FromSqlError::Other(Box::new(error)))
 }
 
 impl FromSql for Name {
