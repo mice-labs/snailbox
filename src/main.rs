@@ -237,10 +237,32 @@ fn repeated_receiver_error(RepeatedReceiver(repeated): RepeatedReceiver) -> clap
         )
 }
 
+/// How a command failed, which decides what `main` prints and the exit status.
+enum CliError {
+    /// An argument mistake found after parsing: clap prints it with the usage line and exits 2,
+    /// as for the mistakes it finds itself.
+    Usage(clap::Error),
+    /// Anything else: printed after `snailbox: `, exit status 1.
+    Failure(anyhow::Error),
+}
+
+impl From<clap::Error> for CliError {
+    fn from(error: clap::Error) -> Self {
+        Self::Usage(error)
+    }
+}
+
+impl From<anyhow::Error> for CliError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failure(error)
+    }
+}
+
 fn main() -> ExitCode {
     match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+        Err(CliError::Usage(error)) => error.exit(),
+        Err(CliError::Failure(error)) => {
             eprintln!("snailbox: {error:#}");
             ExitCode::FAILURE
         }
@@ -264,7 +286,7 @@ fn mark(args: MarkArgs, state: DeliveryState) -> Result<()> {
         .map_err(hint_id_error)
 }
 
-fn run(command: Command) -> Result<()> {
+fn run(command: Command) -> Result<(), CliError> {
     match command {
         Command::Create {
             from,
@@ -273,9 +295,7 @@ fn run(command: Command) -> Result<()> {
             body_source,
             reply_to,
         } => {
-            let receivers = Receivers::try_from(to)
-                .map_err(repeated_receiver_error)
-                .unwrap_or_else(|error| error.exit());
+            let receivers = Receivers::try_from(to).map_err(repeated_receiver_error)?;
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
