@@ -14,6 +14,7 @@ use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
 use crate::location;
 use crate::message::{
     Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
+    ShownMessage,
 };
 
 mod body;
@@ -173,7 +174,7 @@ impl Store {
 
     /// The one Message whose id starts with `prefix` (ADR 0001); fails when no Message or
     /// several do, listing the several.
-    fn resolve(&self, prefix: &IdPrefix) -> Result<Message<Delivery>> {
+    fn resolve(&self, prefix: &IdPrefix) -> Result<ShownMessage> {
         let mut statement = self.connection.prepare(RESOLVE_SQL)?;
         let matches = statement
             .query_and_then([prefix.as_str()], |row| {
@@ -208,7 +209,7 @@ impl Store {
 
     /// The Message whose id is, or is the only one to start with, `prefix`; fails when no
     /// Message does or several do. It reads each Receiver's Delivery and writes nothing.
-    pub fn show(&self, prefix: &IdPrefix) -> Result<Message<Delivery>> {
+    pub fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage> {
         named_by(self.resolve(prefix), IdArgument::Show)
     }
 

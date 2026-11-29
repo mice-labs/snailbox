@@ -1,7 +1,7 @@
 //! What `list` and `inbox list` found, and the forms they print in: text lines with a notice,
 //! and one JSON object.
 
-use crate::message::{Message, MessageId};
+use crate::message::{ListedMessage, MessageId};
 
 // Only the cursor flags are constants, because two outputs must name them alike: the left-out
 // notice tells the reader to run them, and main's id hint names them in its error. Every other
@@ -21,7 +21,7 @@ pub trait ListEntry {
 }
 
 /// What a listing found: the entries returned, oldest first, and what the limit cut.
-pub struct Listing<E = Message> {
+pub struct Listing<E = ListedMessage> {
     pub entries: Vec<E>,
     /// `None` when the limit cut nothing.
     pub left_out: Option<LeftOut>,

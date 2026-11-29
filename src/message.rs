@@ -308,14 +308,13 @@ pub struct Delivery {
 
 /// A Message with the Delivery of it that `inbox list` found for one Receiver.
 pub struct InboxEntry {
-    pub message: Message,
+    pub message: ListedMessage,
     pub delivery: Delivery,
 }
 
-/// A stored Message, with one `R` per Receiver in the order they were given: a `Name` where
-/// only the Receivers are read (`list`, and the Message of an `inbox list` entry), a `Delivery`
-/// where their Delivery states are too (`show`).
-pub struct Message<R = Name> {
+/// A stored Message, with one `R` per Receiver in the order they were given: a `ListedMessage`
+/// or a `ShownMessage`.
+pub struct Message<R> {
     pub id: MessageId,
     pub sender: Name,
     pub per_receiver: Vec<R>,
@@ -324,6 +323,12 @@ pub struct Message<R = Name> {
     pub parent: Option<MessageId>,
     pub created_at: DateTime<Utc>,
 }
+
+/// A Message with only its Receivers' names, as `list` and `inbox list` read it.
+pub type ListedMessage = Message<Name>;
+
+/// A Message with each Receiver's Delivery, as `show` reads it.
+pub type ShownMessage = Message<Delivery>;
 
 /// `text` with each tab, carriage return and line feed replaced by a space; `to_list_line` uses it.
 fn one_line(text: &str) -> String {
@@ -352,7 +357,7 @@ impl<R> Message<R> {
     }
 }
 
-impl Message<Delivery> {
+impl ShownMessage {
     /// Header lines (with a `Parent:` line after `Subject:` for a Reply), then a blank line and
     /// the body when there is one. `To:` holds one line per Receiver with its Delivery state
     /// and the time that state was set. Times are in the local time zone.
@@ -413,7 +418,7 @@ impl Message<Delivery> {
     }
 }
 
-impl ListEntry for Message {
+impl ListEntry for ListedMessage {
     fn id(&self) -> &MessageId {
         &self.id
     }
