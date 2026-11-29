@@ -220,10 +220,11 @@ fn hint_id_error(error: anyhow::Error) -> anyhow::Error {
     )
 }
 
-/// Exits as clap does for any other argument mistake: its `error:` line, the `snailbox create`
-/// usage line and the `--help` hint on standard error, and exit status 2. clap hands a value
-/// parser one `--to` value at a time, so a repeat can only be found after parsing.
-fn refuse_repeated_receiver(RepeatedReceiver(repeated): &RepeatedReceiver) -> ! {
+/// The error clap gives for any other argument mistake, which its `exit` prints as the `error:`
+/// line, the `snailbox create` usage line and the `--help` hint on standard error, with exit
+/// status 2. clap hands a value parser one `--to` value at a time, so a repeat can only be found
+/// after parsing.
+fn repeated_receiver_error(RepeatedReceiver(repeated): RepeatedReceiver) -> clap::Error {
     let mut cli = Cli::command();
     // Only the root's build gives each subcommand its `snailbox create` usage name; an
     // unbuilt subcommand's `error` would print a usage line without the binary name.
@@ -234,7 +235,6 @@ fn refuse_repeated_receiver(RepeatedReceiver(repeated): &RepeatedReceiver) -> ! 
             ErrorKind::ValueValidation,
             format!("--to names {repeated} more than once; give each Receiver once"),
         )
-        .exit()
 }
 
 fn main() -> ExitCode {
@@ -274,7 +274,8 @@ fn run(command: Command) -> Result<()> {
             reply_to,
         } => {
             let receivers = Receivers::try_from(to)
-                .unwrap_or_else(|repeated| refuse_repeated_receiver(&repeated));
+                .map_err(repeated_receiver_error)
+                .unwrap_or_else(|error| error.exit());
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
