@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 
 use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
@@ -313,13 +314,12 @@ impl Inbox<'_> {
             filter,
             |row| {
                 let state: String = row.get("delivery_state")?;
-                let changed_at: String = row.get("delivery_changed_at")?;
                 Ok(InboxEntry {
                     message: message_from_row(row, names_from_json)?,
                     delivery: delivery_from_stored(
                         row.get("delivery_receiver")?,
                         &state,
-                        &changed_at,
+                        row.get("delivery_changed_at")?,
                     )?,
                 })
             },
@@ -402,7 +402,7 @@ fn message_from_row<R>(
     let per_receiver_json: String = row.get("per_receiver")?;
     let per_receiver = read_per_receiver(&per_receiver_json)
         .with_context(|| format!("the Store holds malformed Deliveries {per_receiver_json}"))?;
-    let created_at: String = row.get("created_at")?;
+    let StoredTime(created_at) = row.get("created_at")?;
     Ok(Message {
         id: row.get("id")?,
         sender: row.get("sender")?,
@@ -410,7 +410,7 @@ fn message_from_row<R>(
         subject: row.get("subject")?,
         body: row.get("body")?,
         parent: row.get("parent")?,
-        created_at: stored_time(&created_at)?,
+        created_at,
     })
 }
 
@@ -424,7 +424,7 @@ fn names_from_json(json: &str) -> Result<Vec<Name>> {
 struct StoredDelivery {
     name: Name,
     state: DeliveryState,
-    state_changed_at: DateTime<Utc>,
+    state_changed_at: StoredTime,
 }
 
 /// The Deliveries `receiver_deliveries!` aggregates.
@@ -434,32 +434,60 @@ fn deliveries_from_json(json: &str) -> Result<Vec<Delivery>> {
         .map(|stored| Delivery {
             receiver: stored.name,
             state: stored.state,
-            state_changed_at: stored.state_changed_at,
+            state_changed_at: stored.state_changed_at.0,
         })
         .collect())
 }
 
-/// The Delivery for `receiver` whose state and change time are stored as the texts given.
-fn delivery_from_stored(receiver: Name, state: &str, state_changed_at: &str) -> Result<Delivery> {
+/// The Delivery for `receiver` whose state is stored as the text given.
+fn delivery_from_stored(
+    receiver: Name,
+    state: &str,
+    StoredTime(state_changed_at): StoredTime,
+) -> Result<Delivery> {
     Ok(Delivery {
         receiver,
         state: state.parse().map_err(anyhow::Error::msg)?,
-        state_changed_at: stored_time(state_changed_at)?,
+        state_changed_at,
     })
 }
 
-/// A stored time, read by chrono's `FromStr` as its serde `Deserialize` reads one in the JSON a
+/// A time as the Store holds it, read as strict RFC 3339 both from a column and from the JSON a
 /// query aggregates, so both accept the same texts; a text that is not one fails with an error
 /// quoting it. Parsed here rather than by rusqlite's chrono `FromSql`, which also accepts a time
 /// with no offset.
-fn stored_time(stored: &str) -> Result<DateTime<Utc>> {
-    stored
-        .parse()
-        .with_context(|| format!("the Store holds a malformed time {stored}"))
+#[derive(serde::Deserialize)]
+#[serde(try_from = "String")]
+struct StoredTime(DateTime<Utc>);
+
+impl std::str::FromStr for StoredTime {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        DateTime::parse_from_rfc3339(text)
+            .map(|time| Self(time.with_timezone(&Utc)))
+            .map_err(|error| format!("the Store holds a malformed time {text}: {error}"))
+    }
+}
+
+impl TryFrom<String> for StoredTime {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl FromSql for StoredTime {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        String::column_result(value)?
+            .parse()
+            .map_err(|error: String| FromSqlError::Other(error.into()))
+    }
 }
 
 /// The current time as the Store writes a time: RFC 3339 text in UTC, to whole seconds, the form
-/// `stored_time` reads back.
+/// `StoredTime` reads back.
 fn stored_now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }

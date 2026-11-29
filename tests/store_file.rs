@@ -162,12 +162,11 @@ fn assert_show_and_list_reject_time(name: &str, stored: &str) {
 
         assert!(!output.status.success(), "{args:?} succeeded");
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+        let stderr = stderr(&output);
         assert!(
-            stderr(&output).starts_with(&format!(
-                "snailbox: the Store holds a malformed time {stored}: "
-            )),
-            "{args:?} stderr was {}",
-            stderr(&output)
+            stderr.starts_with("snailbox: Conversion error from type Text at index: ")
+                && stderr.contains(&format!("the Store holds a malformed time {stored}: ")),
+            "{args:?} stderr was {stderr}"
         );
     }
 }
@@ -298,7 +297,7 @@ fn a_malformed_state_change_time_fails_show_saying_so() {
         "file-malformed-state-time",
         "state_changed_at",
         "yesterday",
-        "input contains invalid characters at line 1 column 62",
+        "the Store holds a malformed time yesterday: premature end of input at line 1 column 63",
     );
 }
 
