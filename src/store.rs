@@ -1,5 +1,8 @@
 //! The Store, kept in a SQLite database file: the Messages it keeps, and the operations
-//! snailbox offers on them.
+//! snailbox offers on them. How the message module's values sit in its columns is the private
+//! submodule `columns`.
+
+mod columns;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,9 +15,10 @@ use serde::de::DeserializeOwned;
 use crate::listing::{Cursor, LeftOut, Limit, ListEntry, Listing};
 use crate::location::{self, LocationError};
 use crate::message::{
-    from_text_column, Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name,
-    NewMessage, ShownMessage,
+    Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
+    ShownMessage,
 };
+use columns::from_text_column;
 
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 

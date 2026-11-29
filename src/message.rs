@@ -9,7 +9,6 @@ use std::collections::HashSet;
 use std::fmt;
 
 use chrono::{DateTime, Local, SecondsFormat, Utc};
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -68,21 +67,6 @@ impl std::str::FromStr for MessageId {
 impl Serialize for MessageId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
-    }
-}
-
-impl ToSql for MessageId {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.to_string()))
-    }
-}
-
-impl FromSql for MessageId {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        value
-            .as_str()?
-            .parse()
-            .map_err(|error: InvalidValue| FromSqlError::Other(error.into()))
     }
 }
 
@@ -161,30 +145,6 @@ impl TryFrom<String> for Name {
     }
 }
 
-impl ToSql for Name {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        self.0.to_sql()
-    }
-}
-
-/// A text column read as `T`, the error `T` gives for a text it refuses becoming the column's
-/// conversion error, which the Store reports as a malformed value.
-pub(crate) fn from_text_column<T>(value: ValueRef<'_>) -> FromSqlResult<T>
-where
-    T: TryFrom<String>,
-    T::Error: std::error::Error + Send + Sync + 'static,
-{
-    String::column_result(value)?
-        .try_into()
-        .map_err(|error: T::Error| FromSqlError::Other(Box::new(error)))
-}
-
-impl FromSql for Name {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
-    }
-}
-
 /// The subject of a Message, which must hold something other than whitespace. Reading a stored
 /// Message applies the same rule, so a `show` or `list` that reads a blank stored subject fails,
 /// saying the Store holds a malformed value.
@@ -225,18 +185,6 @@ impl TryFrom<String> for Subject {
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
-    }
-}
-
-impl ToSql for Subject {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        self.0.to_sql()
-    }
-}
-
-impl FromSql for Subject {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
     }
 }
 
@@ -329,18 +277,6 @@ impl TryFrom<String> for DeliveryState {
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
         text.parse()
-    }
-}
-
-impl ToSql for DeliveryState {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
-    }
-}
-
-impl FromSql for DeliveryState {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
     }
 }
 
@@ -610,33 +546,10 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_name_is_refused_when_read_from_the_store() {
-        let connection = rusqlite::Connection::open_in_memory().expect("opens");
-
-        let error = connection
-            .query_row("SELECT ' '", [], |row| row.get::<_, Name>(0))
-            .expect_err("a blank name is refused");
-
-        assert!(
-            error.to_string().contains("the name is blank; give a name"),
-            "refused for another reason: {error}"
-        );
-    }
-
-    #[test]
-    fn names_and_ids_round_trip_through_the_store_and_json() {
+    fn names_and_ids_serialize_to_json_as_their_text() {
         let id = MessageId::random();
         let name: Name = "alice".parse().expect("the name is not blank");
-        let connection = rusqlite::Connection::open_in_memory().expect("opens");
 
-        let (read_id, read_name): (MessageId, Name) = connection
-            .query_row("SELECT ?1, ?2", rusqlite::params![id, name], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .expect("reads back");
-
-        assert_eq!(read_id.to_string(), id.to_string());
-        assert_eq!(read_name.as_str(), "alice");
         assert_eq!(
             serde_json::to_string(&(&id, &name)).expect("serializes"),
             format!(r#"["{id}","alice"]"#)
