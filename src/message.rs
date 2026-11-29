@@ -299,6 +299,14 @@ impl ToSql for DeliveryState {
     }
 }
 
+impl FromSql for DeliveryState {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        String::column_result(value)?
+            .parse()
+            .map_err(|error: String| FromSqlError::Other(error.into()))
+    }
+}
+
 /// A Message as it stands for one of its Receivers.
 pub struct Delivery {
     pub receiver: Name,

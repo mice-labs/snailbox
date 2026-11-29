@@ -9,6 +9,7 @@ use anyhow::Context;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use serde::de::DeserializeOwned;
 
 use crate::listing::{Cursor, LeftOut, ListEntry, Listing};
 use crate::location;
@@ -231,9 +232,7 @@ impl Store {
     fn resolve(&self, prefix: &IdPrefix, argument: IdArgument) -> Result<ShownMessage> {
         let mut statement = self.connection.prepare(RESOLVE_SQL)?;
         let matches = statement
-            .query_and_then([prefix.as_str()], |row| {
-                message_from_row(row, deliveries_from_json)
-            })?
+            .query_and_then([prefix.as_str()], message_from_row::<StoredDelivery, _>)?
             .collect::<Result<Vec<_>>>()?;
         one_of(prefix, argument, matches, |message| message.id.clone())
     }
@@ -288,7 +287,7 @@ impl Store {
                 states: &[],
             },
             filter,
-            |row| message_from_row(row, names_from_json),
+            message_from_row::<Name, _>,
         )
     }
 
@@ -368,14 +367,14 @@ impl Inbox<'_> {
             },
             filter,
             |row| {
-                let state: String = row.get("delivery_state")?;
+                let StoredTime(state_changed_at) = row.get("delivery_changed_at")?;
                 Ok(InboxEntry {
-                    message: message_from_row(row, names_from_json)?,
-                    delivery: delivery_from_stored(
-                        row.get("delivery_receiver")?,
-                        &state,
-                        row.get("delivery_changed_at")?,
-                    )?,
+                    message: message_from_row::<Name, _>(row)?,
+                    delivery: Delivery {
+                        receiver: row.get("delivery_receiver")?,
+                        state: row.get("delivery_state")?,
+                        state_changed_at,
+                    },
                 })
             },
         )
@@ -444,23 +443,19 @@ fn one_of<T>(
     }
 }
 
-/// The Message a row of `select_message!` holds, one entry per Receiver read by
-/// `read_per_receiver` from the JSON array the query aggregates.
-fn message_from_row<R>(
-    row: &Row<'_>,
-    read_per_receiver: fn(&str) -> serde_json::Result<Vec<R>>,
-) -> Result<Message<R>> {
-    let per_receiver_json: String = row.get("per_receiver")?;
-    let per_receiver =
-        read_per_receiver(&per_receiver_json).map_err(|error| StoreError::Malformed {
-            found: format!("malformed Deliveries {per_receiver_json}"),
-            cause: error.into(),
-        })?;
+/// The Message a row of `select_message!` holds, one `R` per Receiver, each converted from the
+/// `S` the query aggregates into a JSON array.
+fn message_from_row<S, R>(row: &Row<'_>) -> Result<Message<R>>
+where
+    S: DeserializeOwned,
+    R: From<S>,
+{
+    let Json(stored): Json<Vec<S>> = row.get("per_receiver")?;
     let StoredTime(created_at) = row.get("created_at")?;
     Ok(Message {
         id: row.get("id")?,
         sender: row.get("sender")?,
-        per_receiver,
+        per_receiver: stored.into_iter().map(R::from).collect(),
         subject: row.get("subject")?,
         body: row.get("body")?,
         parent: row.get("parent")?,
@@ -468,9 +463,17 @@ fn message_from_row<R>(
     })
 }
 
-/// The Receivers' names `receiver_names!` aggregates.
-fn names_from_json(json: &str) -> serde_json::Result<Vec<Name>> {
-    serde_json::from_str(json)
+/// A column holding JSON that a query aggregates, read as `T`; JSON that does not read as `T`
+/// fails with an error quoting the stored text and saying why.
+struct Json<T>(T);
+
+impl<T: DeserializeOwned> FromSql for Json<T> {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = String::column_result(value)?;
+        serde_json::from_str(&text)
+            .map(Self)
+            .map_err(|error| FromSqlError::Other(format!("{text}: {error}").into()))
+    }
 }
 
 /// A Delivery as `receiver_deliveries!` aggregates it.
@@ -481,34 +484,14 @@ struct StoredDelivery {
     state_changed_at: StoredTime,
 }
 
-/// The Deliveries `receiver_deliveries!` aggregates.
-fn deliveries_from_json(json: &str) -> serde_json::Result<Vec<Delivery>> {
-    Ok(serde_json::from_str::<Vec<StoredDelivery>>(json)?
-        .into_iter()
-        .map(|stored| Delivery {
+impl From<StoredDelivery> for Delivery {
+    fn from(stored: StoredDelivery) -> Self {
+        Self {
             receiver: stored.name,
             state: stored.state,
             state_changed_at: stored.state_changed_at.0,
-        })
-        .collect())
-}
-
-/// The Delivery for `receiver` whose state is stored as the text given.
-fn delivery_from_stored(
-    receiver: Name,
-    state: &str,
-    StoredTime(state_changed_at): StoredTime,
-) -> Result<Delivery> {
-    Ok(Delivery {
-        receiver,
-        state: state
-            .parse()
-            .map_err(|error: String| StoreError::Malformed {
-                found: "a malformed Delivery state".to_owned(),
-                cause: error.into(),
-            })?,
-        state_changed_at,
-    })
+        }
+    }
 }
 
 /// A time as the Store holds it, read as strict RFC 3339 both from a column and from the JSON a
@@ -648,14 +631,14 @@ macro_rules! select_message {
     };
 }
 
-/// Each Receiver as its name alone, which `names_from_json` reads.
+/// Each Receiver as its name alone, which `list` and `inbox list` read as a `Name`.
 macro_rules! receiver_names {
     () => {
         "name"
     };
 }
 
-/// Each Receiver as its Delivery, which `deliveries_from_json` reads.
+/// Each Receiver as its Delivery, which `show` reads as a `StoredDelivery`.
 macro_rules! receiver_deliveries {
     () => {
         "json_object('name', name, 'state', state, 'state_changed_at', state_changed_at)"

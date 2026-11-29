@@ -5,9 +5,10 @@
 //! and a stored id that is not a Message id fails `show`, `create --reply-to` and `list
 //! --after`, as a stored parent that is not one fails `show`, each with an error saying the
 //! Store holds a malformed value and why;
-//! and a blank stored Receiver name fails `show` and `list`, and a stored Delivery state or
-//! state change time that is malformed fails `show`, each with an error saying the Store holds
-//! malformed Deliveries. These tests write the database file directly, since the command line
+//! and a blank stored Receiver name fails `show` and `list`, a stored Delivery state or state
+//! change time that is malformed fails `show`, and a malformed Delivery state fails `inbox list`,
+//! each with exit status 1 and an error saying the Store holds a malformed value, quoting the
+//! stored text and why. These tests write the database file directly, since the command line
 //! cannot produce an index-less Store, a malformed time, id or Delivery state, or a blank
 //! Receiver name; everything they check is the built binary's output, apart from the index
 //! names, which only the file shows.
@@ -227,40 +228,23 @@ fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
     }
 }
 
-#[test]
-fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
-    let home = TempFolder::new("file-malformed-receivers");
-    write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
-    Connection::open(database(home.path()))
-        .expect("the Store opens")
-        .execute_batch("UPDATE deliveries SET name = '' WHERE seq = 1;")
-        .expect("the receiver name updates");
-
-    for (args, deliveries) in [
-        (
-            &["show", ROOT_ID][..],
-            &format!(r#"[{{"name":"","state":"unread","state_changed_at":"{STATE_CHANGED_AT}"}}]"#)
-                [..],
-        ),
-        (&["list"][..], r#"[""]"#),
-    ] {
-        let output = snailbox(home.path(), args);
-
-        assert!(!output.status.success(), "{args:?} succeeded");
-        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        assert!(
-            stderr(&output).starts_with(&format!(
-                "snailbox: the Store holds malformed Deliveries {deliveries}: the name is blank"
-            )),
-            "{args:?} stderr was {}",
-            stderr(&output)
-        );
-    }
+/// What snailbox printed on standard error with `args` in `home`, trailing newline trimmed,
+/// failing the test unless it exited 1 with nothing on standard output.
+fn store_error(home: &Path, args: &[&str]) -> String {
+    let output = snailbox(home, args);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{args:?} exited {}",
+        output.status
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    stderr(&output).trim_end().to_owned()
 }
 
-/// Asserts that `show` fails on a Store whose root Message's Delivery has `column` set to
-/// `stored`, with an error quoting that Delivery and ending with `reason`.
-fn assert_show_rejects_delivery(name: &str, column: &str, stored: &str, reason: &str) {
+/// A Store written by `write_store_without_indexes` whose root Message's Delivery has `column`
+/// set to `stored`.
+fn store_with_root_delivery(name: &str, column: &str, stored: &str) -> TempFolder {
     let home = TempFolder::new(name);
     write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
     Connection::open(database(home.path()))
@@ -270,37 +254,67 @@ fn assert_show_rejects_delivery(name: &str, column: &str, stored: &str, reason: 
             [stored],
         )
         .expect("the Delivery updates");
+    home
+}
 
-    let output = snailbox(home.path(), &["show", ROOT_ID]);
+#[test]
+fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
+    let home = store_with_root_delivery("file-malformed-receivers", "name", "");
 
-    assert!(!output.status.success(), "show succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    let stderr = stderr(&output);
-    assert!(
-        stderr.starts_with("snailbox: the Store holds malformed Deliveries [{")
-            && stderr.contains(stored)
-            && stderr.trim_end().ends_with(reason),
-        "stderr was {stderr}"
-    );
+    for (args, deliveries, column) in [
+        (
+            &["show", ROOT_ID][..],
+            &format!(r#"[{{"name":"","state":"unread","state_changed_at":"{STATE_CHANGED_AT}"}}]"#)
+                [..],
+            11,
+        ),
+        (&["list"][..], r#"[""]"#, 4),
+    ] {
+        assert_eq!(
+            store_error(home.path(), args),
+            format!(
+                "snailbox: the Store holds a malformed value: {deliveries}: \
+                 the name is blank; give a name at line 1 column {column}"
+            ),
+            "{args:?}"
+        );
+    }
 }
 
 #[test]
 fn a_stored_delivery_state_that_is_not_one_fails_show_saying_so() {
-    assert_show_rejects_delivery(
-        "file-malformed-state",
-        "state",
-        "seen",
-        "seen is not a Delivery state at line 1 column 29",
+    let home = store_with_root_delivery("file-malformed-state", "state", "seen");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        format!(
+            "snailbox: the Store holds a malformed value: \
+             [{{\"name\":\"bob\",\"state\":\"seen\",\"state_changed_at\":\"{STATE_CHANGED_AT}\"}}]: \
+             seen is not a Delivery state at line 1 column 29"
+        )
+    );
+}
+
+#[test]
+fn a_stored_delivery_state_that_is_not_one_fails_inbox_list_saying_so() {
+    let home = store_with_root_delivery("file-malformed-inbox-state", "state", "seen");
+
+    assert_eq!(
+        store_error(home.path(), &["inbox", "list", "--as", "bob"]),
+        "snailbox: the Store holds a malformed value: seen is not a Delivery state"
     );
 }
 
 #[test]
 fn a_malformed_state_change_time_fails_show_saying_so() {
-    assert_show_rejects_delivery(
-        "file-malformed-state-time",
-        "state_changed_at",
-        "yesterday",
-        "yesterday is not an RFC 3339 time: premature end of input at line 1 column 63",
+    let home =
+        store_with_root_delivery("file-malformed-state-time", "state_changed_at", "yesterday");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        "snailbox: the Store holds a malformed value: \
+         [{\"name\":\"bob\",\"state\":\"unread\",\"state_changed_at\":\"yesterday\"}]: \
+         yesterday is not an RFC 3339 time: premature end of input at line 1 column 63"
     );
 }
 
