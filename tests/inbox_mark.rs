@@ -1,7 +1,7 @@
 //! `inbox read`, `inbox archive` and `inbox unread` set a Receiver's Delivery state: every
 //! transition works, several ids are marked together or not at all, marking a Delivery with the
 //! state it has changes nothing, one Receiver's marking leaves another's Delivery alone, and a
-//! command with no id or a missing or blank `--as` is a usage error. Each test runs the built
+//! command with no id, an empty id, or a missing or blank `--as` is a usage error. Each test runs the built
 //! binary against a temporary `SNAILBOX_HOME`.
 
 mod common;
@@ -254,7 +254,7 @@ fn an_empty_id_is_refused() {
     let home = TempFolder::new("mark-empty-id");
     let id = store_message(&home, "alice", &["bob"], "hi");
 
-    let error = failed_mark(&home, "read", &["--as", "bob", &id, ""]);
+    let error = refused_arguments(&home, &["inbox", "read", "--as", "bob", &id, ""]);
 
     assert_eq!(
         error,
