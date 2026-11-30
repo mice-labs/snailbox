@@ -245,22 +245,27 @@ impl From<BodySourceError> for CliError {
     fn from(error: BodySourceError) -> Self {
         match error {
             blank @ (BodySourceError::BlankFile { .. } | BodySourceError::BlankStdin) => {
-                Self::Usage(create_usage_error(blank))
+                Self::usage("create", blank)
             }
             unreadable => Self::Failure(unreadable.into()),
         }
     }
 }
 
-/// `message` as clap reports an argument mistake of `snailbox create`.
-fn create_usage_error(message: impl std::fmt::Display) -> clap::Error {
-    let mut cli = Cli::command();
-    // Only the root's build gives each subcommand its `snailbox create` usage name; an
-    // unbuilt subcommand's `error` would print a usage line without the binary name.
-    cli.build();
-    cli.find_subcommand_mut("create")
-        .expect("the create subcommand is defined")
-        .error(ErrorKind::ValueValidation, message)
+impl CliError {
+    /// `message` as clap reports an argument mistake of `subcommand`, a direct subcommand of
+    /// `snailbox`, on that subcommand's usage line.
+    fn usage(subcommand: &str, message: impl Display) -> Self {
+        let mut cli = Cli::command();
+        // Only the root's build gives each subcommand its `snailbox create` usage name; an
+        // unbuilt subcommand's `error` would print a usage line without the binary name.
+        cli.build();
+        Self::Usage(
+            cli.find_subcommand_mut(subcommand)
+                .expect("the subcommand is defined")
+                .error(ErrorKind::ValueValidation, message),
+        )
+    }
 }
 
 /// A value refused after parsing, reported as clap reports the argument mistakes it finds: an
@@ -271,12 +276,13 @@ fn create_usage_error(message: impl std::fmt::Display) -> clap::Error {
 /// own message on the `snailbox` usage line.
 impl From<InvalidValue> for CliError {
     fn from(error: InvalidValue) -> Self {
-        Self::Usage(match error {
-            InvalidValue::RepeatedReceiver(repeated) => create_usage_error(format!(
-                "--to names {repeated} more than once; give each Receiver once"
-            )),
-            other => Cli::command().error(ErrorKind::ValueValidation, other),
-        })
+        match error {
+            InvalidValue::RepeatedReceiver(repeated) => Self::usage(
+                "create",
+                format!("--to names {repeated} more than once; give each Receiver once"),
+            ),
+            other => Self::Usage(Cli::command().error(ErrorKind::ValueValidation, other)),
+        }
     }
 }
 
