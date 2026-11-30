@@ -124,7 +124,7 @@ pub enum StoreError {
     /// `create` could not write the Message and its Deliveries.
     #[error("cannot store the Message")]
     StoreMessage(#[source] rusqlite::Error),
-    /// `Inbox::mark` could not check or write the Deliveries.
+    /// `InboxMut::mark` could not check or write the Deliveries.
     #[error("cannot mark the Deliveries")]
     MarkDeliveries(#[source] rusqlite::Error),
     /// A read failed for a reason other than a malformed value, such as a query that cannot be
@@ -296,10 +296,18 @@ impl Store {
         self.resolve(prefix, IdArgument::Show)
     }
 
-    /// `receiver`'s Inbox in this Store. It borrows the Store mutably even for `Inbox::list`,
-    /// because `Inbox::mark` writes and Rust cannot pick the borrow by the method called next.
-    pub fn inbox<'a>(&'a mut self, receiver: &'a Name) -> Inbox<'a> {
+    /// `receiver`'s Inbox in this Store, to list; it borrows the Store shared and writes nothing.
+    pub fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a> {
         Inbox {
+            store: self,
+            receiver,
+        }
+    }
+
+    /// `receiver`'s Inbox in this Store, to mark; it borrows the Store mutably because marking
+    /// writes.
+    pub fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a> {
+        InboxMut {
             store: self,
             receiver,
         }
@@ -371,9 +379,9 @@ impl Store {
 
 /// Of a Receiver: all of that Receiver's Deliveries in the Store.
 ///
-/// `Store::inbox` hands out an Inbox for one Receiver.
+/// `Store::inbox` hands out an Inbox for one Receiver, which only reads.
 pub struct Inbox<'a> {
-    store: &'a mut Store,
+    store: &'a Store,
     receiver: &'a Name,
 }
 
@@ -396,7 +404,16 @@ impl Inbox<'_> {
             filter,
         )
     }
+}
 
+/// A Receiver's Inbox held through a mutable borrow of the Store, for marking; it has no list.
+/// `Store::inbox_mut` hands it out.
+pub struct InboxMut<'a> {
+    store: &'a mut Store,
+    receiver: &'a Name,
+}
+
+impl InboxMut<'_> {
     /// Sets this Receiver's Delivery of each Message `prefixes` name to `state`, all or none:
     /// every prefix is resolved and every Message checked for a Delivery to this Receiver before
     /// one transaction writes. A Delivery already in `state` keeps its change time.
@@ -836,20 +853,12 @@ mod test_folder {
     }
 }
 
-// These tests pin the rules the Store module decides: a listing returns the most recent Messages
-// up to the limit it is given (Limit's default of 50 is decided in src/listing.rs), and show and
-// list refuse a stored blank subject. They go through the module's public types, never the
-// command line; the blank subject is written at the database because the CLI never stores one.
 #[cfg(test)]
-mod rule_tests {
-    use super::test_folder::TempFolder;
-    use super::*;
+mod test_filter {
+    use super::{Limit, ListFilter};
 
-    fn name(text: &str) -> Name {
-        text.parse().expect("the name is not blank")
-    }
-
-    fn unfiltered(limit: Limit) -> ListFilter {
+    /// A filter that names no Message and keeps `limit`.
+    pub fn unfiltered(limit: Limit) -> ListFilter {
         ListFilter {
             from: None,
             after: None,
@@ -859,6 +868,21 @@ mod rule_tests {
             thread: None,
             limit,
         }
+    }
+}
+
+// These tests pin the rules the Store module decides: a listing returns the most recent Messages
+// up to the limit it is given (Limit's default of 50 is decided in src/listing.rs), and show and
+// list refuse a stored blank subject. They go through the module's public types, never the
+// command line; the blank subject is written at the database because the CLI never stores one.
+#[cfg(test)]
+mod rule_tests {
+    use super::test_filter::unfiltered;
+    use super::test_folder::TempFolder;
+    use super::*;
+
+    fn name(text: &str) -> Name {
+        text.parse().expect("the name is not blank")
     }
 
     fn store_messages(store: &mut Store, count: usize) -> Vec<String> {
@@ -952,6 +976,7 @@ mod rule_tests {
 // without it too. They test at the database because the CLI never writes such a row.
 #[cfg(test)]
 mod tests {
+    use super::test_filter::unfiltered;
     use super::test_folder::TempFolder;
     use super::*;
 
@@ -992,6 +1017,32 @@ mod tests {
             )
             .expect("the Message is stored");
         (folder, store)
+    }
+
+    #[test]
+    fn an_inbox_lists_through_a_shared_borrow_of_the_store() {
+        let (_folder, store) = store_holding_one_message("inbox-shared");
+        store
+            .connection
+            .execute(
+                "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+                 SELECT seq, 0, 'bob', 'unread', created_at FROM messages WHERE id = ?1",
+                [STORED_ID],
+            )
+            .expect("the Delivery is stored");
+        let receiver = Name::try_from("bob".to_owned()).expect("a valid name");
+
+        let listing = store
+            .inbox(&receiver)
+            .list(&[], &unfiltered(Limit::default()))
+            .expect("the Inbox lists");
+
+        let listed: Vec<String> = listing
+            .entries
+            .iter()
+            .map(|entry| entry.as_ref().to_string())
+            .collect();
+        assert_eq!(listed, [STORED_ID]);
     }
 
     #[test]
