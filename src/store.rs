@@ -406,7 +406,7 @@ impl Inbox<'_> {
     }
 }
 
-/// An Inbox that can also be marked, which `Store::inbox_to_mark` hands out.
+/// A Receiver's Inbox for marking, which `Store::inbox_to_mark` hands out.
 pub struct MarkableInbox<'a> {
     store: &'a mut Store,
     receiver: &'a Name,
@@ -852,20 +852,12 @@ mod test_folder {
     }
 }
 
-// These tests pin the rules the Store module decides: a listing returns the most recent Messages
-// up to the limit it is given (Limit's default of 50 is decided in src/listing.rs), and show and
-// list refuse a stored blank subject. They go through the module's public types, never the
-// command line; the blank subject is written at the database because the CLI never stores one.
 #[cfg(test)]
-mod rule_tests {
-    use super::test_folder::TempFolder;
-    use super::*;
+mod test_filter {
+    use super::{Limit, ListFilter};
 
-    fn name(text: &str) -> Name {
-        text.parse().expect("the name is not blank")
-    }
-
-    fn unfiltered(limit: Limit) -> ListFilter {
+    /// A filter that names no Message and keeps `limit`.
+    pub fn unfiltered(limit: Limit) -> ListFilter {
         ListFilter {
             from: None,
             after: None,
@@ -875,6 +867,21 @@ mod rule_tests {
             thread: None,
             limit,
         }
+    }
+}
+
+// These tests pin the rules the Store module decides: a listing returns the most recent Messages
+// up to the limit it is given (Limit's default of 50 is decided in src/listing.rs), and show and
+// list refuse a stored blank subject. They go through the module's public types, never the
+// command line; the blank subject is written at the database because the CLI never stores one.
+#[cfg(test)]
+mod rule_tests {
+    use super::test_filter::unfiltered;
+    use super::test_folder::TempFolder;
+    use super::*;
+
+    fn name(text: &str) -> Name {
+        text.parse().expect("the name is not blank")
     }
 
     fn store_messages(store: &mut Store, count: usize) -> Vec<String> {
@@ -968,6 +975,7 @@ mod rule_tests {
 // without it too. They test at the database because the CLI never writes such a row.
 #[cfg(test)]
 mod tests {
+    use super::test_filter::unfiltered;
     use super::test_folder::TempFolder;
     use super::*;
 
@@ -1013,23 +1021,27 @@ mod tests {
     #[test]
     fn an_inbox_lists_through_a_shared_borrow_of_the_store() {
         let (_folder, store) = store_holding_one_message("inbox-shared");
+        store
+            .connection
+            .execute(
+                "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+                 SELECT seq, 0, 'bob', 'unread', created_at FROM messages WHERE id = ?1",
+                [STORED_ID],
+            )
+            .expect("the Delivery is stored");
         let receiver = Name::try_from("bob".to_owned()).expect("a valid name");
-        let filter = ListFilter {
-            from: None,
-            after: None,
-            before: None,
-            upthread: None,
-            downthread: None,
-            thread: None,
-            limit: Limit::default(),
-        };
 
         let listing = store
             .inbox(&receiver)
-            .list(&[], &filter)
+            .list(&[], &unfiltered(Limit::default()))
             .expect("the Inbox lists");
 
-        assert!(listing.entries.is_empty());
+        let listed: Vec<String> = listing
+            .entries
+            .iter()
+            .map(|entry| entry.as_ref().to_string())
+            .collect();
+        assert_eq!(listed, [STORED_ID]);
     }
 
     #[test]
