@@ -124,7 +124,7 @@ pub enum StoreError {
     /// `create` could not write the Message and its Deliveries.
     #[error("cannot store the Message")]
     StoreMessage(#[source] rusqlite::Error),
-    /// `Inbox::mark` could not check or write the Deliveries.
+    /// `MarkableInbox::mark` could not check or write the Deliveries.
     #[error("cannot mark the Deliveries")]
     MarkDeliveries(#[source] rusqlite::Error),
     /// A read failed for a reason other than a malformed value, such as a query that cannot be
@@ -296,10 +296,18 @@ impl Store {
         self.resolve(prefix, IdArgument::Show)
     }
 
-    /// `receiver`'s Inbox in this Store. It borrows the Store mutably even for `Inbox::list`,
-    /// because `Inbox::mark` writes and Rust cannot pick the borrow by the method called next.
-    pub fn inbox<'a>(&'a mut self, receiver: &'a Name) -> Inbox<'a> {
+    /// `receiver`'s Inbox in this Store, to list; it borrows the Store shared and writes nothing.
+    pub fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a> {
         Inbox {
+            store: self,
+            receiver,
+        }
+    }
+
+    /// `receiver`'s Inbox in this Store, to mark; it borrows the Store mutably because marking
+    /// writes.
+    pub fn inbox_to_mark<'a>(&'a mut self, receiver: &'a Name) -> MarkableInbox<'a> {
+        MarkableInbox {
             store: self,
             receiver,
         }
@@ -371,9 +379,9 @@ impl Store {
 
 /// Of a Receiver: all of that Receiver's Deliveries in the Store.
 ///
-/// `Store::inbox` hands out an Inbox for one Receiver.
+/// `Store::inbox` hands out an Inbox for one Receiver, which only reads.
 pub struct Inbox<'a> {
-    store: &'a mut Store,
+    store: &'a Store,
     receiver: &'a Name,
 }
 
@@ -396,7 +404,15 @@ impl Inbox<'_> {
             filter,
         )
     }
+}
 
+/// An Inbox that can also be marked, which `Store::inbox_to_mark` hands out.
+pub struct MarkableInbox<'a> {
+    store: &'a mut Store,
+    receiver: &'a Name,
+}
+
+impl MarkableInbox<'_> {
     /// Sets this Receiver's Delivery of each Message `prefixes` name to `state`, all or none:
     /// every prefix is resolved and every Message checked for a Delivery to this Receiver before
     /// one transaction writes. A Delivery already in `state` keeps its change time.
@@ -992,6 +1008,28 @@ mod tests {
             )
             .expect("the Message is stored");
         (folder, store)
+    }
+
+    #[test]
+    fn an_inbox_lists_through_a_shared_borrow_of_the_store() {
+        let (_folder, store) = store_holding_one_message("inbox-shared");
+        let receiver = Name::try_from("bob".to_owned()).expect("a valid name");
+        let filter = ListFilter {
+            from: None,
+            after: None,
+            before: None,
+            upthread: None,
+            downthread: None,
+            thread: None,
+            limit: Limit::default(),
+        };
+
+        let listing = store
+            .inbox(&receiver)
+            .list(&[], &filter)
+            .expect("the Inbox lists");
+
+        assert!(listing.entries.is_empty());
     }
 
     #[test]
