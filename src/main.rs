@@ -9,8 +9,9 @@ use std::fmt::Display;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::builder::{BoolValueParser, TypedValueParser};
 use clap::error::ErrorKind;
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
 
 use body_source::{BodySource, BodySourceError};
 use listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
@@ -91,16 +92,17 @@ struct ListingArgs {
     /// no body or parent, which `show --json` has),
     /// `left_out` (how many the limit left out, 0 for none) and `next` (the flag and id
     /// that read them, null when none were left out)
-    #[arg(long)]
-    json: bool,
+    #[arg(long = "json", action = ArgAction::SetTrue, value_parser = json_flag())]
+    format: Format,
+}
+
+/// Reads the `--json` flag as the `Format` it asks for, so the flag becomes a `Format` where clap
+/// reads the arguments.
+fn json_flag() -> impl TypedValueParser<Value = Format> {
+    BoolValueParser::new().map(Format::from_json_flag)
 }
 
 impl ListingArgs {
-    /// The form `--json` asks for.
-    fn format(&self) -> Format {
-        Format::from_json_flag(self.json)
-    }
-
     /// The filter the flags name; `--json` is not part of it.
     fn into_filter(self) -> ListFilter {
         ListFilter {
@@ -152,8 +154,8 @@ enum Command {
         #[arg(value_name = "ID")]
         prefix: IdPrefix,
         /// Print the Message as JSON
-        #[arg(long)]
-        json: bool,
+        #[arg(long = "json", action = ArgAction::SetTrue, value_parser = json_flag())]
+        format: Format,
     },
     /// List a Receiver's Inbox, or mark its Deliveries
     Inbox {
@@ -333,14 +335,13 @@ fn run(command: Command) -> Result<(), CliError> {
             println!("{id}");
         }
         Command::List { to, selection } => {
-            let format = selection.format();
+            let format = selection.format;
             let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter)?;
             print!("{}", format.render(&listing));
         }
-        Command::Show { prefix, json } => {
-            let format = Format::from_json_flag(json);
+        Command::Show { prefix, format } => {
             let store = Store::open(&location::store_folder()?)?;
             print!("{}", format.render(&store.show(&prefix)?));
         }
@@ -350,7 +351,7 @@ fn run(command: Command) -> Result<(), CliError> {
                 state,
                 selection,
             } => {
-                let format = selection.format();
+                let format = selection.format;
                 let filter = selection.into_filter();
                 let mut store = Store::open(&location::store_folder()?)?;
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
