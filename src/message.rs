@@ -425,7 +425,11 @@ impl<'a> From<&'a ShownMessage> for ShownMessageOutput<'a> {
             id: &message.id,
             parent: message.parent.as_ref(),
             subject: &message.subject,
-            to: message.per_receiver.iter().map(|delivery| &delivery.receiver).collect(),
+            to: message
+                .per_receiver
+                .iter()
+                .map(|delivery| &delivery.receiver)
+                .collect(),
         }
     }
 }
