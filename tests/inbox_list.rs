@@ -82,6 +82,33 @@ fn it_lists_only_the_messages_with_a_delivery_for_the_name_oldest_first() {
     assert_eq!(subjects(&home, &["--as", "carol"]), ["two", "three"]);
 }
 
+/// Waits a second, so the next Delivery change is a whole second after the last: change times
+/// are printed at second resolution.
+fn let_a_second_pass() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+#[test]
+fn marking_an_older_message_after_a_newer_one_does_not_reorder_the_listing() {
+    let home = TempFolder::new("inbox-list-marked-late");
+    let ids: Vec<String> = ["m1", "m2", "m3"]
+        .iter()
+        .map(|subject| store_message(&home, "alice", &["bob"], subject))
+        .collect();
+
+    // Change times run m3, m1, m2: neither the creation order nor its reverse, so an ordering
+    // by change time cannot match by chance.
+    mark(&home, "read", "bob", &[&ids[2]]);
+    let_a_second_pass();
+    mark(&home, "read", "bob", &[&ids[0]]);
+    let_a_second_pass();
+    mark(&home, "read", "bob", &[&ids[1]]);
+
+    assert!(stored_change_time(&home, &ids[2], "bob") < stored_change_time(&home, &ids[0], "bob"));
+    assert!(stored_change_time(&home, &ids[0], "bob") < stored_change_time(&home, &ids[1], "bob"));
+    assert_eq!(subjects(&home, &["--as", "bob"]), ["m1", "m2", "m3"]);
+}
+
 #[test]
 fn a_message_its_sender_addressed_to_themselves_is_in_their_inbox_unread_and_markable() {
     let home = TempFolder::new("inbox-list-to-self");
