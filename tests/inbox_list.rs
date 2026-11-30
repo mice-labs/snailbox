@@ -275,7 +275,10 @@ fn state_combined_with_from_keeps_only_that_senders_deliveries_in_the_state() {
         ["six"]
     );
     assert_eq!(
-        subjects(&home, &["--as", "bob", "--from", "alice", "--state", "unread"]),
+        subjects(
+            &home,
+            &["--as", "bob", "--from", "alice", "--state", "unread"]
+        ),
         ["four"]
     );
 }
@@ -294,7 +297,14 @@ fn state_combined_with_before_keeps_only_the_older_deliveries_in_the_state() {
     assert_eq!(
         subjects(
             &home,
-            &["--as", "bob", "--state", "archived", "--before", &ids[3][..8]]
+            &[
+                "--as",
+                "bob",
+                "--state",
+                "archived",
+                "--before",
+                &ids[3][..8]
+            ]
         ),
         ["three"]
     );
