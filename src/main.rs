@@ -2,6 +2,7 @@ mod body_source;
 mod listing;
 mod location;
 mod message;
+mod output;
 mod store;
 
 use std::fmt::Display;
@@ -10,12 +11,12 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use serde::Serialize;
 
 use body_source::{BodySource, BodySourceError};
 use listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
 use location::LocationError;
 use message::{Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject};
+use output::Format;
 use store::{IdArgument, ListFilter, Store, StoreError};
 
 #[derive(Parser)]
@@ -297,18 +298,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// `value` on standard output: its `Serialize` as one line of JSON when `json`, else its
-/// `Display`.
-fn print<T: Display + Serialize>(value: &T, json: bool) {
-    if json {
-        let text = serde_json::to_string(value)
-            .expect("the printed models are string-keyed objects of strings, numbers, lists and nulls, which serialize");
-        println!("{text}");
-    } else {
-        print!("{value}");
-    }
-}
-
 fn mark(args: MarkArgs, state: DeliveryState) -> Result<(), CliError> {
     let MarkArgs { receiver, prefixes } = args;
     let mut store = Store::open(&location::store_folder()?)?;
@@ -339,15 +328,16 @@ fn run(command: Command) -> Result<(), CliError> {
             println!("{id}");
         }
         Command::List { to, selection } => {
-            let json = selection.json;
+            let format = Format::from(selection.json);
             let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter)?;
-            print(&listing, json);
+            print!("{}", format.render(&listing));
         }
         Command::Show { prefix, json } => {
+            let format = Format::from(json);
             let store = Store::open(&location::store_folder()?)?;
-            print(&store.show(&prefix)?, json);
+            print!("{}", format.render(&store.show(&prefix)?));
         }
         Command::Inbox { command } => match command {
             InboxCommand::List {
@@ -355,11 +345,11 @@ fn run(command: Command) -> Result<(), CliError> {
                 state,
                 selection,
             } => {
-                let json = selection.json;
+                let format = Format::from(selection.json);
                 let filter = selection.into_filter();
                 let mut store = Store::open(&location::store_folder()?)?;
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
-                print(&listing, json);
+                print!("{}", format.render(&listing));
             }
             InboxCommand::Read(args) => mark(args, DeliveryState::Read)?,
             InboxCommand::Archive(args) => mark(args, DeliveryState::Archived)?,
