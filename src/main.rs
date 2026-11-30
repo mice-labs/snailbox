@@ -4,14 +4,16 @@ mod location;
 mod message;
 mod store;
 
+use std::fmt::Display;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use serde::Serialize;
 
 use body_source::{BodySource, BodySourceError};
-use listing::{Limit, ListEntry, Listing, AFTER_FLAG, BEFORE_FLAG};
+use listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
 use location::LocationError;
 use message::{Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject};
 use store::{IdArgument, ListFilter, Store, StoreError};
@@ -289,11 +291,15 @@ fn main() -> ExitCode {
     }
 }
 
-fn print_listing<E: ListEntry>(listing: &Listing<E>, json: bool) {
+/// `value` on standard output: its `Serialize` as one line of JSON when `json`, else its
+/// `Display`.
+fn print<T: Display + Serialize>(value: &T, json: bool) {
     if json {
-        println!("{}", listing.to_json());
+        let text = serde_json::to_string(value)
+            .expect("the printed models hold only strings, numbers and lists, which serialize");
+        println!("{text}");
     } else {
-        print!("{}", listing.to_text());
+        print!("{value}");
     }
 }
 
@@ -331,16 +337,11 @@ fn run(command: Command) -> Result<(), CliError> {
             let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter)?;
-            print_listing(&listing, json);
+            print(&listing, json);
         }
         Command::Show { prefix, json } => {
             let store = Store::open(&location::store_folder()?)?;
-            let message = store.show(&prefix)?;
-            if json {
-                println!("{}", message.to_json());
-            } else {
-                print!("{}", message.to_text());
-            }
+            print(&store.show(&prefix)?, json);
         }
         Command::Inbox { command } => match command {
             InboxCommand::List {
@@ -352,7 +353,7 @@ fn run(command: Command) -> Result<(), CliError> {
                 let filter = selection.into_filter();
                 let mut store = Store::open(&location::store_folder()?)?;
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
-                print_listing(&listing, json);
+                print(&listing, json);
             }
             InboxCommand::Read(args) => mark(args, DeliveryState::Read)?,
             InboxCommand::Archive(args) => mark(args, DeliveryState::Archived)?,

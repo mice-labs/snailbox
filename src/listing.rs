@@ -1,7 +1,10 @@
 //! The limit `list` and `inbox list` ask for, what they found, and the forms they print in: text
 //! lines with a notice, and one JSON object.
 
+use std::fmt::{self, Display};
 use std::num::{NonZeroUsize, ParseIntError};
+
+use serde::{Serialize, Serializer};
 
 use crate::message::{ListedMessage, MessageId};
 
@@ -55,14 +58,10 @@ impl std::str::FromStr for Limit {
 }
 
 /// One entry of a listing: a Message `list` found, or a Message with the Delivery `inbox list`
-/// found for it. It prints as one line of text output and as one element of `messages` in JSON
-/// output.
-pub trait ListEntry {
+/// found for it. Its `Display` is its line of text output, without its line feed, and its
+/// `Serialize` is one element of `messages` in JSON output.
+pub trait ListEntry: Display + Serialize {
     fn id(&self) -> &MessageId;
-    /// The entry's line of text output, without its line feed.
-    fn to_list_line(&self) -> String;
-    /// The entry's element of `messages` in JSON output.
-    fn to_list_json_value(&self) -> serde_json::Value;
 }
 
 /// What a listing found: the entries returned, oldest first, and what the limit cut.
@@ -127,33 +126,40 @@ impl LeftOut {
     }
 }
 
-impl<E: ListEntry> Listing<E> {
-    /// One `ListEntry::to_list_line` per entry, each ending in a line feed, then the left-out
-    /// notice as a last line when the limit cut Messages.
-    pub fn to_text(&self) -> String {
-        let mut text = String::new();
+impl<E: ListEntry> Display for Listing<E> {
+    /// Each entry's `Display`, each ending in a line feed, then the left-out notice as a last
+    /// line when the limit cut Messages. An entry's times are in the machine's local time
+    /// zone, which chrono reads from `TZ` or else the system setting.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for entry in &self.entries {
-            text.push_str(&entry.to_list_line());
-            text.push('\n');
+            writeln!(f, "{entry}")?;
         }
         if let Some(left_out) = &self.left_out {
-            text.push_str(&left_out.notice());
-            text.push('\n');
+            writeln!(f, "{}", left_out.notice())?;
         }
-        text
+        Ok(())
     }
+}
 
-    /// One JSON object, whether or not the limit cut anything: `messages` (as
-    /// `ListEntry::to_list_json_value`), `left_out` (the count, 0 for none) and `next` (the
-    /// flag and id that read them, null for none).
-    pub fn to_json(&self) -> String {
-        let messages: Vec<_> = self.entries.iter().map(E::to_list_json_value).collect();
-        serde_json::json!({
-            "messages": messages,
-            "left_out": self.left_out.as_ref().map_or(0, |left_out| left_out.count),
-            "next": self.left_out.as_ref().map(LeftOut::next_args),
-        })
-        .to_string()
+/// What `list --json` and `inbox list --json` print, whether or not the limit cut anything:
+/// `left_out` (the count, 0 for none), `messages` (each entry's `Serialize`) and `next` (the
+/// flag and id that read them, null for none). Fields are in alphabetical order, as the keys of
+/// the `serde_json::json!` object this replaced were sorted.
+#[derive(Serialize)]
+struct ListingOutput<'a, E> {
+    left_out: usize,
+    messages: &'a [E],
+    next: Option<String>,
+}
+
+impl<E: ListEntry> Serialize for Listing<E> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ListingOutput {
+            left_out: self.left_out.as_ref().map_or(0, |left_out| left_out.count),
+            messages: &self.entries,
+            next: self.left_out.as_ref().map(LeftOut::next_args),
+        }
+        .serialize(serializer)
     }
 }
 

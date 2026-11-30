@@ -1,7 +1,8 @@
 //! A Message, its id, its Receivers and their Deliveries (`DeliveryState`, `Delivery`, and the
-//! `InboxEntry` that pairs a Message with one Receiver's Delivery), and the forms they print in:
-//! `show`'s text and JSON, `list`'s one-line text and the JSON object `list --json` holds per
-//! Message, and the line and JSON object `inbox list` prints per entry. Its values (`Name`,
+//! `InboxEntry` that pairs a Message with one Receiver's Delivery), and the forms they print in,
+//! each written by the type's `Display` (text) and `Serialize` (JSON): `show`'s text and JSON,
+//! `list`'s one-line text and the JSON object `list --json` holds per Message, and the line and
+//! JSON object `inbox list` prints per entry. Its values (`Name`,
 //! `Subject`, `Body`, `IdPrefix`, `MessageId`, `DeliveryState`, `Receivers`) each refuse a text
 //! or list they cannot hold with an `InvalidValue`.
 
@@ -323,7 +324,8 @@ pub type ListedMessage = Message<Name>;
 /// A Message with each Receiver's Delivery, as `show` reads it.
 pub type ShownMessage = Message<Delivery>;
 
-/// `text` with each tab, carriage return and line feed replaced by a space; `to_list_line` uses it.
+/// `text` with each tab, carriage return and line feed replaced by a space; a Message's list line
+/// uses it.
 fn one_line(text: &str) -> String {
     text.replace(['\t', '\r', '\n'], " ")
 }
@@ -337,29 +339,63 @@ fn rfc3339_utc(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-impl<R> Message<R> {
-    /// The fields `show --json` and `list --json` both print, with `to` the Receivers' names.
-    fn header_json_value(&self, to: &[&Name]) -> serde_json::Value {
-        serde_json::json!({
-            "id": self.id,
-            "from": self.sender,
-            "to": to,
-            "subject": self.subject,
-            "created_at": rfc3339_utc(self.created_at),
-        })
-    }
+// The output structs below declare their fields in alphabetical order because the JSON printed
+// before they existed was built with `serde_json::json!`, whose objects are sorted by key
+// (serde_json without its `preserve_order` feature); a struct writes its fields as declared, and
+// the printed bytes are kept.
+
+/// What `show --json` prints for one Receiver's Delivery. Times are RFC 3339 in UTC.
+#[derive(Serialize)]
+struct DeliveryOutput<'a> {
+    state: DeliveryState,
+    state_changed_at: String,
+    to: &'a Name,
 }
 
-impl ShownMessage {
+/// What `show --json` prints: the fields of `list --json`, `body` and `parent` (null when
+/// absent), and `deliveries`, one object per Receiver. Times are RFC 3339 in UTC.
+#[derive(Serialize)]
+struct ShownMessageOutput<'a> {
+    body: Option<&'a str>,
+    created_at: String,
+    deliveries: Vec<DeliveryOutput<'a>>,
+    from: &'a Name,
+    id: &'a MessageId,
+    parent: Option<&'a MessageId>,
+    subject: &'a Subject,
+    to: Vec<&'a Name>,
+}
+
+/// What `list --json` prints per Message: the fields of its list line, with the full id and an
+/// RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
+#[derive(Serialize)]
+struct ListedMessageOutput<'a> {
+    created_at: String,
+    from: &'a Name,
+    id: &'a MessageId,
+    subject: &'a Subject,
+    to: &'a [Name],
+}
+
+/// What `inbox list --json` prints per entry: `list --json`'s fields, with `state` and
+/// `state_changed_at` (RFC 3339 UTC).
+#[derive(Serialize)]
+struct InboxEntryOutput<'a> {
+    created_at: String,
+    from: &'a Name,
+    id: &'a MessageId,
+    state: DeliveryState,
+    state_changed_at: String,
+    subject: &'a Subject,
+    to: &'a [Name],
+}
+
+impl fmt::Display for ShownMessage {
     /// Header lines (with a `Parent:` line after `Subject:` for a Reply), then a blank line and
-    /// the body when there is one. `To:` holds one line per Receiver with its Delivery state
-    /// and the time that state was set. Times are in the local time zone.
-    pub fn to_text(&self) -> String {
-        let parent = self
-            .parent
-            .as_ref()
-            .map(|parent| format!("Parent:   {parent}\n"))
-            .unwrap_or_default();
+    /// the body when there is one, each line ending in a line feed. `To:` holds one line per
+    /// Receiver with its Delivery state and the time that state was set. Times are in the
+    /// machine's local time zone, which chrono reads from `TZ` or else the system setting.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let to = self
             .per_receiver
             .iter()
@@ -367,47 +403,49 @@ impl ShownMessage {
                 format!(
                     "{} ({} since {})",
                     delivery.receiver,
-                    delivery.state.as_str(),
+                    delivery.state,
                     local_time(delivery.state_changed_at)
                 )
             })
             .collect::<Vec<_>>()
             .join("\n          ");
-        let mut text = format!(
-            "Id:       {}\nFrom:     {}\nTo:       {to}\nSubject:  {}\n{parent}Created:  {}\n",
-            self.id,
-            self.sender,
-            self.subject,
-            local_time(self.created_at),
-        );
-        if let Some(body) = &self.body {
-            text.push('\n');
-            text.push_str(body);
-            text.push('\n');
+        write!(
+            f,
+            "Id:       {}\nFrom:     {}\nTo:       {to}\nSubject:  {}\n",
+            self.id, self.sender, self.subject
+        )?;
+        if let Some(parent) = &self.parent {
+            writeln!(f, "Parent:   {parent}")?;
         }
-        text
+        writeln!(f, "Created:  {}", local_time(self.created_at))?;
+        if let Some(body) = &self.body {
+            write!(f, "\n{body}\n")?;
+        }
+        Ok(())
     }
+}
 
-    /// One JSON object: the fields of `list --json`, `body` and `parent` (null when absent),
-    /// and `deliveries`, one object per Receiver with `to`, `state` and `state_changed_at`.
-    /// Times are RFC 3339 in UTC.
-    pub fn to_json(&self) -> String {
-        let names: Vec<&Name> = self.per_receiver.iter().map(|d| &d.receiver).collect();
-        let mut value = self.header_json_value(&names);
-        value["body"] = serde_json::json!(self.body);
-        value["parent"] = serde_json::json!(self.parent);
-        value["deliveries"] = self
-            .per_receiver
-            .iter()
-            .map(|delivery| {
-                serde_json::json!({
-                    "to": delivery.receiver,
-                    "state": delivery.state,
-                    "state_changed_at": rfc3339_utc(delivery.state_changed_at),
+impl Serialize for ShownMessage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ShownMessageOutput {
+            body: self.body.as_deref(),
+            created_at: rfc3339_utc(self.created_at),
+            deliveries: self
+                .per_receiver
+                .iter()
+                .map(|delivery| DeliveryOutput {
+                    state: delivery.state,
+                    state_changed_at: rfc3339_utc(delivery.state_changed_at),
+                    to: &delivery.receiver,
                 })
-            })
-            .collect();
-        value.to_string()
+                .collect(),
+            from: &self.sender,
+            id: &self.id,
+            parent: self.parent.as_ref(),
+            subject: &self.subject,
+            to: self.per_receiver.iter().map(|d| &d.receiver).collect(),
+        }
+        .serialize(serializer)
     }
 }
 
@@ -415,18 +453,22 @@ impl ListEntry for ListedMessage {
     fn id(&self) -> &MessageId {
         &self.id
     }
+}
 
-    /// One line for `list`: the first eight characters of the id, the creation time, the
-    /// Sender, the Receivers joined by commas and the subject, separated by tabs. A tab or line
-    /// break inside the Sender, a Receiver or the subject prints as a space, so the line keeps
-    /// its five fields.
-    fn to_list_line(&self) -> String {
+impl fmt::Display for ListedMessage {
+    /// One line for `list`, without its line feed: the first eight characters of the id, the
+    /// creation time in the machine's local time zone (from `TZ` or else the system setting),
+    /// the Sender, the Receivers joined by commas and the subject, separated by tabs. A tab or
+    /// line break inside the Sender, a Receiver or the subject prints as a space, so the line
+    /// keeps its five fields.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let receivers: Vec<String> = self
             .per_receiver
             .iter()
             .map(|r| one_line(r.as_str()))
             .collect();
-        format!(
+        write!(
+            f,
             "{}\t{}\t{}\t{}\t{}",
             self.id.short(),
             local_time(self.created_at),
@@ -435,11 +477,18 @@ impl ListEntry for ListedMessage {
             one_line(self.subject.as_str())
         )
     }
+}
 
-    /// The object `list --json` holds per Message: the fields of `to_list_line`, with the full
-    /// id and an RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
-    fn to_list_json_value(&self) -> serde_json::Value {
-        self.header_json_value(&self.per_receiver.iter().collect::<Vec<_>>())
+impl Serialize for ListedMessage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ListedMessageOutput {
+            created_at: rfc3339_utc(self.created_at),
+            from: &self.sender,
+            id: &self.id,
+            subject: &self.subject,
+            to: &self.per_receiver,
+        }
+        .serialize(serializer)
     }
 }
 
@@ -447,25 +496,35 @@ impl ListEntry for InboxEntry {
     fn id(&self) -> &MessageId {
         &self.message.id
     }
+}
 
+impl fmt::Display for InboxEntry {
     /// The line `list` prints for the Message, then the Delivery state and the time it last
-    /// changed, in the local time zone, as two more tab-separated fields.
-    fn to_list_line(&self) -> String {
-        format!(
+    /// changed, in the machine's local time zone, as two more tab-separated fields.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
             "{}\t{}\t{}",
-            self.message.to_list_line(),
-            self.delivery.state.as_str(),
+            self.message,
+            self.delivery.state,
             local_time(self.delivery.state_changed_at)
         )
     }
+}
 
-    /// The object `list --json` holds for the Message, with `state` and `state_changed_at`
-    /// (RFC 3339 UTC).
-    fn to_list_json_value(&self) -> serde_json::Value {
-        let mut value = self.message.to_list_json_value();
-        value["state"] = serde_json::json!(self.delivery.state);
-        value["state_changed_at"] = serde_json::json!(rfc3339_utc(self.delivery.state_changed_at));
-        value
+impl Serialize for InboxEntry {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let message = &self.message;
+        InboxEntryOutput {
+            created_at: rfc3339_utc(message.created_at),
+            from: &message.sender,
+            id: &message.id,
+            state: self.delivery.state,
+            state_changed_at: rfc3339_utc(self.delivery.state_changed_at),
+            subject: &message.subject,
+            to: &message.per_receiver,
+        }
+        .serialize(serializer)
     }
 }
 
