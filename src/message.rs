@@ -510,11 +510,7 @@ impl Serialize for ShownMessage {
     }
 }
 
-impl ListEntry for ListedMessage {
-    fn id(&self) -> &MessageId {
-        &self.id
-    }
-}
+impl ListEntry for ListedMessage {}
 
 impl fmt::Display for ListedMessage {
     /// One line for `list`, without its line feed: the first eight characters of the id, the
@@ -546,11 +542,13 @@ impl Serialize for ListedMessage {
     }
 }
 
-impl ListEntry for InboxEntry {
-    fn id(&self) -> &MessageId {
-        &self.message.id
+impl AsRef<MessageId> for InboxEntry {
+    fn as_ref(&self) -> &MessageId {
+        self.message.as_ref()
     }
 }
+
+impl ListEntry for InboxEntry {}
 
 impl fmt::Display for InboxEntry {
     /// The line `list` prints for the Message, then the Delivery state and the time it last

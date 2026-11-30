@@ -329,9 +329,9 @@ impl Store {
         let left_out = (count > 0).then(|| LeftOut {
             count,
             cursor: if paging_forward {
-                Cursor::After(entries.last().expect("a kept Message").id().clone())
+                Cursor::after(entries.last().expect("a kept Message"))
             } else {
-                Cursor::Before(entries.first().expect("a kept Message").id().clone())
+                Cursor::before(entries.first().expect("a kept Message"))
             },
         });
         Ok(Listing { entries, left_out })
@@ -447,6 +447,26 @@ impl Stored for Delivery {
     type Shape = StoredDelivery;
 }
 
+impl Stored for DateTime<Utc> {
+    type Shape = StoredTime;
+}
+
+/// Reads a column as the `Shape` of the type asked for, then converts it.
+trait RowExt {
+    fn stored<T: Stored>(&self, column: &str) -> rusqlite::Result<T>
+    where
+        T::Shape: FromSql;
+}
+
+impl RowExt for Row<'_> {
+    fn stored<T: Stored>(&self, column: &str) -> rusqlite::Result<T>
+    where
+        T::Shape: FromSql,
+    {
+        self.get::<_, T::Shape>(column).map(Into::into)
+    }
+}
+
 /// The Message a row of `select_message!` holds, one `R` per Receiver, each converted from the
 /// `R::Shape` the query aggregates into a JSON array.
 impl<R> FromRow for Message<R>
@@ -456,7 +476,6 @@ where
 {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         let Json(stored): Json<Vec<R::Shape>> = row.get("per_receiver")?;
-        let StoredTime(created_at) = row.get("created_at")?;
         Ok(Self {
             id: row.get("id")?,
             sender: row.get("sender")?,
@@ -464,7 +483,7 @@ where
             subject: row.get("subject")?,
             body: row.get("body")?,
             parent: row.get("parent")?,
-            created_at,
+            created_at: row.stored("created_at")?,
         })
     }
 }
@@ -472,13 +491,12 @@ where
 /// A row of the Inbox listing: the Message and this Receiver's Delivery of it.
 impl FromRow for InboxEntry {
     fn from_row(row: &Row<'_>) -> Result<Self> {
-        let StoredTime(state_changed_at) = row.get("delivery_changed_at")?;
         Ok(Self {
             message: Message::from_row(row)?,
             delivery: Delivery {
                 receiver: row.get("delivery_receiver")?,
                 state: row.get("delivery_state")?,
-                state_changed_at,
+                state_changed_at: row.stored("delivery_changed_at")?,
             },
         })
     }
@@ -510,8 +528,14 @@ impl From<StoredDelivery> for Delivery {
         Self {
             receiver: stored.name,
             state: stored.state,
-            state_changed_at: stored.state_changed_at.0,
+            state_changed_at: stored.state_changed_at.into(),
         }
+    }
+}
+
+impl From<StoredTime> for DateTime<Utc> {
+    fn from(StoredTime(time): StoredTime) -> Self {
+        time
     }
 }
 
@@ -834,7 +858,7 @@ mod rule_tests {
         let listed: Vec<String> = listing
             .entries
             .iter()
-            .map(|entry| entry.id().to_string())
+            .map(|entry| entry.as_ref().to_string())
             .collect();
         assert_eq!(listed, stored[2..]);
         assert_eq!(listing.left_out.expect("two were left out").count, 2);

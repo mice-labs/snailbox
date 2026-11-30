@@ -59,10 +59,9 @@ impl std::str::FromStr for Limit {
 
 /// One entry of a listing: a Message `list` found, or a Message with the Delivery `inbox list`
 /// found for it. Its `Display` is its line of text output, without its line feed, and its
-/// `Serialize` is one element of `messages` in JSON output.
-pub trait ListEntry: Display + Serialize {
-    fn id(&self) -> &MessageId;
-}
+/// `Serialize` is one element of `messages` in JSON output. It lends the id of its Message through
+/// `AsRef`.
+pub trait ListEntry: Display + Serialize + AsRef<MessageId> {}
 
 /// What a listing found: the entries returned, oldest first, and what the limit cut.
 pub struct Listing<E = ListedMessage> {
@@ -86,6 +85,16 @@ pub enum Cursor {
 }
 
 impl Cursor {
+    /// The cursor to the Messages stored before `kept`, the first Message returned.
+    pub fn before(kept: &impl AsRef<MessageId>) -> Self {
+        Self::Before(kept.as_ref().clone())
+    }
+
+    /// The cursor to the Messages stored after `kept`, the last Message returned.
+    pub fn after(kept: &impl AsRef<MessageId>) -> Self {
+        Self::After(kept.as_ref().clone())
+    }
+
     fn direction(&self) -> &'static str {
         match self {
             Cursor::Before(_) => "older",
