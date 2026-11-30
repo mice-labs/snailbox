@@ -182,15 +182,7 @@ impl Store {
         location::ensure_private_file(&path)?;
         let connection =
             Connection::open(&path).map_err(|source| StoreError::Open { path, source })?;
-        connection
-            .busy_timeout(WRITER_WAIT)
-            .map_err(StoreError::SetUp)?;
-        connection
-            .pragma_update(None, "foreign_keys", true)
-            .map_err(StoreError::SetUp)?;
-        connection
-            .execute_batch(SCHEMA)
-            .map_err(StoreError::SetUp)?;
+        set_up(&connection).map_err(StoreError::SetUp)?;
         Ok(Self { connection })
     }
 
@@ -198,32 +190,71 @@ impl Store {
     pub fn create(&mut self, new: &NewMessage) -> Result<MessageId> {
         let parent = self.full_id_of(&new.reply_to, IdArgument::ReplyTo)?;
         let id = MessageId::random();
-        let created_at = stored_now();
-        // Immediate makes the lock point explicit: the write lock is taken at BEGIN, where a
-        // busy writer waits out WRITER_WAIT.
-        let transaction = self
-            .connection
+        self.insert_message(&id, parent.as_ref(), new, &stored_now())
+            .map_err(StoreError::StoreMessage)?;
+        Ok(id)
+    }
+
+    /// Opens a write transaction. Immediate makes the lock point explicit: the write lock is
+    /// taken at BEGIN, where a busy writer waits out WRITER_WAIT.
+    fn begin_write(&mut self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(StoreError::StoreMessage)?;
-        transaction
-            .execute(
-                "INSERT INTO messages (id, sender, subject, body, created_at, parent)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, new.sender, new.subject, new.body, created_at, parent],
-            )
-            .map_err(StoreError::StoreMessage)?;
+    }
+
+    /// Writes the Message `new` under `id` and its Deliveries in one transaction.
+    fn insert_message(
+        &mut self,
+        id: &MessageId,
+        parent: Option<&MessageId>,
+        new: &NewMessage,
+        created_at: &str,
+    ) -> rusqlite::Result<()> {
+        let transaction = self.begin_write()?;
+        transaction.execute(
+            "INSERT INTO messages (id, sender, subject, body, created_at, parent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, new.sender, new.subject, new.body, created_at, parent],
+        )?;
         let seq = transaction.last_insert_rowid();
         // Receivers serialize as an array of strings, which serde_json writes to a String
         // without fail: it errs only on a map key that is not a string or an impl that errs.
         let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
-        transaction
-            .execute(
-                INSERT_DELIVERIES_SQL,
-                params![seq, receivers, DeliveryState::Unread, created_at],
+        transaction.execute(
+            INSERT_DELIVERIES_SQL,
+            params![seq, receivers, DeliveryState::Unread, created_at],
+        )?;
+        transaction.commit()
+    }
+
+    /// Sets `receiver`'s Delivery of each Message in `ids` to `state` in one transaction, unless
+    /// a Message has no Delivery for `receiver`: then it writes nothing and says which Message.
+    fn write_marks(
+        &mut self,
+        receiver: &Name,
+        ids: &[MessageId],
+        state: DeliveryState,
+        changed_at: &str,
+    ) -> rusqlite::Result<MarkOutcome> {
+        let transaction = self.begin_write()?;
+        // As in `insert_message`: an array of strings serializes to a String without fail.
+        let ids_json = serde_json::to_string(ids).expect("a list of ids serializes");
+        let without_delivery: Option<MessageId> = transaction
+            .query_row(
+                FIND_WITHOUT_DELIVERY_SQL,
+                params![ids_json, receiver],
+                |row| row.get("value"),
             )
-            .map_err(StoreError::StoreMessage)?;
-        transaction.commit().map_err(StoreError::StoreMessage)?;
-        Ok(id)
+            .optional()?;
+        if let Some(id) = without_delivery {
+            return Ok(MarkOutcome::NoDelivery(id));
+        }
+        transaction.execute(
+            MARK_DELIVERIES_SQL,
+            params![ids_json, receiver, state, changed_at],
+        )?;
+        transaction.commit()?;
+        Ok(MarkOutcome::Marked)
     }
 
     /// The one Message whose id starts with `prefix`, which `argument` gave (ADR 0001); fails
@@ -375,37 +406,25 @@ impl Inbox<'_> {
             .iter()
             .map(|prefix| self.store.resolve_id(prefix, IdArgument::Mark))
             .collect::<Result<Vec<_>>>()?;
-        let changed_at = stored_now();
-        let transaction = self
+        let outcome = self
             .store
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .write_marks(receiver, &ids, state, &stored_now())
             .map_err(StoreError::MarkDeliveries)?;
-        // As in `Store::create`: an array of strings serializes to a String without fail.
-        let ids_json = serde_json::to_string(&ids).expect("a list of ids serializes");
-        let without_delivery: Option<MessageId> = transaction
-            .query_row(
-                FIND_WITHOUT_DELIVERY_SQL,
-                params![ids_json, receiver],
-                |row| row.get("value"),
-            )
-            .optional()
-            .map_err(StoreError::MarkDeliveries)?;
-        if let Some(id) = without_delivery {
-            return Err(StoreError::NoDelivery {
+        match outcome {
+            MarkOutcome::NoDelivery(id) => Err(StoreError::NoDelivery {
                 id,
                 receiver: receiver.clone(),
-            });
+            }),
+            MarkOutcome::Marked => Ok(()),
         }
-        transaction
-            .execute(
-                MARK_DELIVERIES_SQL,
-                params![ids_json, receiver, state, changed_at],
-            )
-            .map_err(StoreError::MarkDeliveries)?;
-        transaction.commit().map_err(StoreError::MarkDeliveries)?;
-        Ok(())
     }
+}
+
+/// What `Store::write_marks` did.
+enum MarkOutcome {
+    Marked,
+    /// Nothing was written: this Message has no Delivery for the Receiver.
+    NoDelivery(MessageId),
 }
 
 /// The one of `matches` that the id prefix `prefix`, which `argument` gave, names: fails when
@@ -596,6 +615,13 @@ impl FromSql for StoredTime {
 /// `StoredTime` reads back.
 fn stored_now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// Configures a freshly opened connection and gives its database the tables and indexes.
+fn set_up(connection: &Connection) -> rusqlite::Result<()> {
+    connection.busy_timeout(WRITER_WAIT)?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    connection.execute_batch(SCHEMA)
 }
 
 /// The Receiver a listing query is narrowed to and the Delivery states asked for, bound as the

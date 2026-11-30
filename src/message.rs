@@ -26,8 +26,8 @@ pub enum InvalidValue {
     EmptyIdPrefix,
     #[error("{0} is not a Delivery state")]
     NotADeliveryState(String),
-    /// Transparent, so its text is uuid's own, which a malformed stored id is reported with.
-    #[error(transparent)]
+    /// The text is not a UUID; uuid's refusal is the cause.
+    #[error("the text is not a Message id")]
     NotAMessageId(#[from] uuid::Error),
     #[error("the body is empty; give a body or leave the body out")]
     EmptyBody,
@@ -111,10 +111,8 @@ impl std::str::FromStr for IdPrefix {
 }
 
 /// A Sender's or Receiver's name, which must hold something other than whitespace. Reading
-/// one from the Store or from JSON applies the same rule. With `serde_json` it serializes as
-/// its bare text, because serde_json writes a newtype struct as its field (another format may
-/// wrap it), and `#[serde(transparent)]` cannot be combined with `try_from`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// one from the Store or from JSON applies the same rule. It serializes as its bare text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Name(String);
 
@@ -127,6 +125,12 @@ impl Name {
 impl fmt::Display for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl Serialize for Name {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -620,14 +624,16 @@ mod tests {
     }
 
     #[test]
-    fn a_text_that_is_not_a_message_id_says_what_uuid_refused() {
+    fn a_text_that_is_not_a_message_id_says_so_and_names_what_uuid_refused() {
         let error = "not-an-id"
             .parse::<MessageId>()
             .expect_err("not-an-id is not a UUID");
 
         let refusal = uuid::Uuid::parse_str("not-an-id").expect_err("not-an-id is not a UUID");
         assert!(matches!(error, InvalidValue::NotAMessageId(_)));
-        assert_eq!(error.to_string(), refusal.to_string());
+        assert_eq!(error.to_string(), "the text is not a Message id");
+        let reason = std::error::Error::source(&error).expect("uuid's refusal is the cause");
+        assert_eq!(reason.to_string(), refusal.to_string());
     }
 
     #[test]
