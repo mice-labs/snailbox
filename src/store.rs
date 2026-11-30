@@ -224,6 +224,38 @@ impl Store {
         transaction.commit()
     }
 
+    /// Sets `receiver`'s Delivery of each Message in `ids` to `state` in one transaction, unless
+    /// a Message has no Delivery for `receiver`: then it writes nothing and says which Message.
+    fn write_marks(
+        &mut self,
+        receiver: &Name,
+        ids: &[MessageId],
+        state: DeliveryState,
+        changed_at: &str,
+    ) -> rusqlite::Result<MarkOutcome> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // As in `insert_message`: an array of strings serializes to a String without fail.
+        let ids_json = serde_json::to_string(ids).expect("a list of ids serializes");
+        let without_delivery: Option<MessageId> = transaction
+            .query_row(
+                FIND_WITHOUT_DELIVERY_SQL,
+                params![ids_json, receiver],
+                |row| row.get("value"),
+            )
+            .optional()?;
+        if let Some(id) = without_delivery {
+            return Ok(MarkOutcome::NoDelivery(id));
+        }
+        transaction.execute(
+            MARK_DELIVERIES_SQL,
+            params![ids_json, receiver, state, changed_at],
+        )?;
+        transaction.commit()?;
+        Ok(MarkOutcome::Marked)
+    }
+
     /// The one Message whose id starts with `prefix`, which `argument` gave (ADR 0001); fails
     /// when no Message or several do, listing the several.
     fn resolve(&self, prefix: &IdPrefix, argument: IdArgument) -> Result<ShownMessage> {
@@ -373,53 +405,25 @@ impl Inbox<'_> {
             .iter()
             .map(|prefix| self.store.resolve_id(prefix, IdArgument::Mark))
             .collect::<Result<Vec<_>>>()?;
-        let without_delivery = self
+        let outcome = self
             .store
             .write_marks(receiver, &ids, state, &stored_now())
             .map_err(StoreError::MarkDeliveries)?;
-        match without_delivery {
-            Some(id) => Err(StoreError::NoDelivery {
+        match outcome {
+            MarkOutcome::NoDelivery(id) => Err(StoreError::NoDelivery {
                 id,
                 receiver: receiver.clone(),
             }),
-            None => Ok(()),
+            MarkOutcome::Marked => Ok(()),
         }
     }
 }
 
-impl Store {
-    /// Sets `receiver`'s Delivery of each Message in `ids` to `state` in one transaction, unless
-    /// a Message has no Delivery for `receiver`: then it writes nothing and returns that
-    /// Message's id.
-    fn write_marks(
-        &mut self,
-        receiver: &Name,
-        ids: &[MessageId],
-        state: DeliveryState,
-        changed_at: &str,
-    ) -> rusqlite::Result<Option<MessageId>> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // As in `insert_message`: an array of strings serializes to a String without fail.
-        let ids_json = serde_json::to_string(ids).expect("a list of ids serializes");
-        let without_delivery: Option<MessageId> = transaction
-            .query_row(
-                FIND_WITHOUT_DELIVERY_SQL,
-                params![ids_json, receiver],
-                |row| row.get("value"),
-            )
-            .optional()?;
-        if without_delivery.is_some() {
-            return Ok(without_delivery);
-        }
-        transaction.execute(
-            MARK_DELIVERIES_SQL,
-            params![ids_json, receiver, state, changed_at],
-        )?;
-        transaction.commit()?;
-        Ok(None)
-    }
+/// What `Store::write_marks` did.
+enum MarkOutcome {
+    Marked,
+    /// Nothing was written: this Message has no Delivery for the Receiver.
+    NoDelivery(MessageId),
 }
 
 /// The one of `matches` that the id prefix `prefix`, which `argument` gave, names: fails when
