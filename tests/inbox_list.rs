@@ -275,15 +275,6 @@ fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
         ),
         "stderr was {zero}"
     );
-    let not_a_number = refused_inbox_list(&home, &["--as", "bob", "--limit", "many"]);
-
-    assert!(
-        not_a_number.starts_with(
-            "error: invalid value 'many' for '--limit <N>': the limit is not a number: invalid \
-             digit found in string\n"
-        ),
-        "stderr was {not_a_number}"
-    );
     for flag in [
         "--after",
         "--before",
@@ -302,6 +293,21 @@ fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
             "stderr for {flag}"
         );
     }
+}
+
+#[test]
+fn a_limit_that_is_not_a_number_is_refused_with_the_reason() {
+    let (home, _) = home_with_mixed_states("inbox-list-limit-not-a-number");
+
+    let not_a_number = refused_inbox_list(&home, &["--as", "bob", "--limit", "many"]);
+
+    assert!(
+        not_a_number.starts_with(
+            "error: invalid value 'many' for '--limit <N>': the limit is not a number: invalid \
+             digit found in string\n"
+        ),
+        "stderr was {not_a_number}"
+    );
 }
 
 #[test]

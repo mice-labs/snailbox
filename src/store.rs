@@ -195,6 +195,13 @@ impl Store {
         Ok(id)
     }
 
+    /// Opens a write transaction. Immediate makes the lock point explicit: the write lock is
+    /// taken at BEGIN, where a busy writer waits out WRITER_WAIT.
+    fn begin_write(&mut self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        self.connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+    }
+
     /// Writes the Message `new` under `id` and its Deliveries in one transaction.
     fn insert_message(
         &mut self,
@@ -203,11 +210,7 @@ impl Store {
         new: &NewMessage,
         created_at: &str,
     ) -> rusqlite::Result<()> {
-        // Immediate makes the lock point explicit: the write lock is taken at BEGIN, where a
-        // busy writer waits out WRITER_WAIT.
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = self.begin_write()?;
         transaction.execute(
             "INSERT INTO messages (id, sender, subject, body, created_at, parent)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -233,9 +236,7 @@ impl Store {
         state: DeliveryState,
         changed_at: &str,
     ) -> rusqlite::Result<MarkOutcome> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let transaction = self.begin_write()?;
         // As in `insert_message`: an array of strings serializes to a String without fail.
         let ids_json = serde_json::to_string(ids).expect("a list of ids serializes");
         let without_delivery: Option<MessageId> = transaction
