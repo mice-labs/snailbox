@@ -308,7 +308,7 @@ fn main() -> ExitCode {
 fn mark(args: MarkArgs, state: DeliveryState) -> Result<(), CliError> {
     let MarkArgs { receiver, prefixes } = args;
     let mut store = Store::open(&location::store_folder()?)?;
-    Ok(store.inbox_to_mark(&receiver).mark(state, &prefixes)?)
+    Ok(store.inbox_mut(&receiver).mark(state, &prefixes)?)
 }
 
 fn run(command: Command) -> Result<(), CliError> {

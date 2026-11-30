@@ -124,7 +124,7 @@ pub enum StoreError {
     /// `create` could not write the Message and its Deliveries.
     #[error("cannot store the Message")]
     StoreMessage(#[source] rusqlite::Error),
-    /// `MarkableInbox::mark` could not check or write the Deliveries.
+    /// `InboxMut::mark` could not check or write the Deliveries.
     #[error("cannot mark the Deliveries")]
     MarkDeliveries(#[source] rusqlite::Error),
     /// A read failed for a reason other than a malformed value, such as a query that cannot be
@@ -306,8 +306,8 @@ impl Store {
 
     /// `receiver`'s Inbox in this Store, to mark; it borrows the Store mutably because marking
     /// writes.
-    pub fn inbox_to_mark<'a>(&'a mut self, receiver: &'a Name) -> MarkableInbox<'a> {
-        MarkableInbox {
+    pub fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a> {
+        InboxMut {
             store: self,
             receiver,
         }
@@ -406,13 +406,14 @@ impl Inbox<'_> {
     }
 }
 
-/// A Receiver's Inbox for marking, which `Store::inbox_to_mark` hands out.
-pub struct MarkableInbox<'a> {
+/// A Receiver's Inbox held through a mutable borrow of the Store, for marking; it has no list.
+/// `Store::inbox_mut` hands it out.
+pub struct InboxMut<'a> {
     store: &'a mut Store,
     receiver: &'a Name,
 }
 
-impl MarkableInbox<'_> {
+impl InboxMut<'_> {
     /// Sets this Receiver's Delivery of each Message `prefixes` name to `state`, all or none:
     /// every prefix is resolved and every Message checked for a Delivery to this Receiver before
     /// one transaction writes. A Delivery already in `state` keeps its change time.
