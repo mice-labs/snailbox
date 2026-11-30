@@ -75,8 +75,8 @@ snailbox inbox archive --as bob "${id:0:8}" "$other"
 ```
 
 `--as` is a declared name that snailbox does not verify, as it does not verify a Sender (ADR
-0002); clap refuses a missing or blank `--as`, or no id at all, with exit status 2 and marks
-nothing. Any Delivery state moves to any other, so
+0002); clap refuses a missing or blank `--as`, no id at all, or an empty id, with exit status 2
+and marks nothing. Any Delivery state moves to any other, so
 `read` on an Archived Delivery un-archives it. Marking is all or nothing: every id is resolved,
 and every Message checked for a Delivery to the `--as` name, before anything is written, so a
 prefix that matches no Message or several (the errors of `show`), or a Message with no Delivery

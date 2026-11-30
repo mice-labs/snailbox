@@ -179,17 +179,22 @@ pub fn failed(home: &TempFolder, args: &[&str]) -> String {
 /// the arguments: exit status 2, nothing on standard output, and an `error:` line first and the
 /// `--help` hint last on standard error.
 pub fn refused_arguments(home: &TempFolder, args: &[&str]) -> String {
-    let output = snailbox(home.path(), args);
+    assert_refusal(&snailbox(home.path(), args))
+}
+
+/// What the binary printed on standard error in `output`, failing the test unless `output` is
+/// clap's refusal of the arguments: exit status 2, nothing on standard output, and an `error:`
+/// line first and the `--help` hint last on standard error.
+pub fn assert_refusal(output: &Output) -> String {
     assert_eq!(
         output.status.code(),
         Some(2),
-        "{} exited {}: {}",
-        args.join(" "),
+        "exited {}: {}",
         output.status,
-        stderr(&output)
+        stderr(output)
     );
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    let error = stderr(&output);
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(output));
+    let error = stderr(output);
     assert!(
         error.starts_with("error: ")
             && error.ends_with("\n\nFor more information, try '--help'.\n"),

@@ -82,6 +82,33 @@ fn it_lists_only_the_messages_with_a_delivery_for_the_name_oldest_first() {
     assert_eq!(subjects(&home, &["--as", "carol"]), ["two", "three"]);
 }
 
+/// Waits a second, so the next Delivery change is a whole second after the last: change times
+/// are printed at second resolution.
+fn let_a_second_pass() {
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+}
+
+#[test]
+fn marking_an_older_message_after_a_newer_one_does_not_reorder_the_listing() {
+    let home = TempFolder::new("inbox-list-marked-late");
+    let ids: Vec<String> = ["m1", "m2", "m3"]
+        .iter()
+        .map(|subject| store_message(&home, "alice", &["bob"], subject))
+        .collect();
+
+    // Change times run m3, m1, m2: neither the creation order nor its reverse, so an ordering
+    // by change time cannot match by chance.
+    mark(&home, "read", "bob", &[&ids[2]]);
+    let_a_second_pass();
+    mark(&home, "read", "bob", &[&ids[0]]);
+    let_a_second_pass();
+    mark(&home, "read", "bob", &[&ids[1]]);
+
+    assert!(stored_change_time(&home, &ids[2], "bob") < stored_change_time(&home, &ids[0], "bob"));
+    assert!(stored_change_time(&home, &ids[0], "bob") < stored_change_time(&home, &ids[1], "bob"));
+    assert_eq!(subjects(&home, &["--as", "bob"]), ["m1", "m2", "m3"]);
+}
+
 #[test]
 fn a_message_its_sender_addressed_to_themselves_is_in_their_inbox_unread_and_markable() {
     let home = TempFolder::new("inbox-list-to-self");
@@ -236,11 +263,10 @@ fn an_unknown_state_is_refused_while_parsing_arguments() {
 
     let error = refused_inbox_list(&home, &["--as", "bob", "--state", "deleted"]);
 
-    assert!(
-        error.starts_with(
-            "error: invalid value 'deleted' for '--state <STATE>': deleted is not a Delivery state"
-        ),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        "error: invalid value 'deleted' for '--state <STATE>': deleted is not a Delivery state\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -264,16 +290,62 @@ fn the_filters_of_list_apply_to_the_inbox() {
 }
 
 #[test]
+fn state_combined_with_from_keeps_only_that_senders_deliveries_in_the_state() {
+    let (home, _) = home_with_mixed_states("inbox-list-state-from");
+    store_message(&home, "erin", &["bob"], "five");
+    let six = store_message(&home, "erin", &["bob"], "six");
+    mark(&home, "read", "bob", &[&six]);
+
+    assert_eq!(
+        subjects(&home, &["--as", "bob", "--from", "erin", "--state", "read"]),
+        ["six"]
+    );
+    assert_eq!(
+        subjects(
+            &home,
+            &["--as", "bob", "--from", "alice", "--state", "unread"]
+        ),
+        ["four"]
+    );
+}
+
+#[test]
+fn state_combined_with_before_keeps_only_the_older_deliveries_in_the_state() {
+    let (home, ids) = home_with_mixed_states("inbox-list-state-before");
+
+    assert_eq!(
+        subjects(
+            &home,
+            &["--as", "bob", "--state", "read", "--before", &ids[3][..8]]
+        ),
+        ["one"]
+    );
+    assert_eq!(
+        subjects(
+            &home,
+            &[
+                "--as",
+                "bob",
+                "--state",
+                "archived",
+                "--before",
+                &ids[3][..8]
+            ]
+        ),
+        ["three"]
+    );
+}
+
+#[test]
 fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
     let (home, _) = home_with_mixed_states("inbox-list-refusals");
 
     let zero = refused_inbox_list(&home, &["--as", "bob", "--limit", "0"]);
 
-    assert!(
-        zero.starts_with(
-            "error: invalid value '0' for '--limit <N>': the limit must be at least 1"
-        ),
-        "stderr was {zero}"
+    assert_eq!(
+        zero,
+        "error: invalid value '0' for '--limit <N>': the limit must be at least 1\n\n\
+         For more information, try '--help'.\n"
     );
     for flag in [
         "--after",
@@ -301,12 +373,11 @@ fn a_limit_that_is_not_a_number_is_refused_with_the_reason() {
 
     let not_a_number = refused_inbox_list(&home, &["--as", "bob", "--limit", "many"]);
 
-    assert!(
-        not_a_number.starts_with(
-            "error: invalid value 'many' for '--limit <N>': the limit is not a number: invalid \
-             digit found in string\n"
-        ),
-        "stderr was {not_a_number}"
+    assert_eq!(
+        not_a_number,
+        "error: invalid value 'many' for '--limit <N>': the limit is not a number: invalid digit \
+         found in string\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -412,9 +483,11 @@ fn inbox_list_has_no_to_flag() {
 
     let error = refused_inbox_list(&home, &["--as", "bob", "--to", "carol"]);
 
-    assert!(
-        error.starts_with("error: unexpected argument '--to' found"),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        "error: unexpected argument '--to' found\n\n\
+         Usage: snailbox inbox list --as <NAME>\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -425,15 +498,16 @@ fn a_missing_or_blank_as_is_refused() {
     let missing = refused_inbox_list(&home, &[]);
     let blank = refused_inbox_list(&home, &["--as", "  "]);
 
-    assert!(
-        missing.starts_with(
-            "error: the following required arguments were not provided:\n  --as <NAME>\n"
-        ),
-        "stderr was {missing}"
+    assert_eq!(
+        missing,
+        "error: the following required arguments were not provided:\n  --as <NAME>\n\n\
+         Usage: snailbox inbox list --as <NAME>\n\n\
+         For more information, try '--help'.\n"
     );
-    assert!(
-        blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
-        "stderr was {blank}"
+    assert_eq!(
+        blank,
+        "error: invalid value '  ' for '--as <NAME>': the name is blank; give a name\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
