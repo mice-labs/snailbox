@@ -12,21 +12,17 @@ pub enum Format {
     Json,
 }
 
-/// The `--json` flag as the form it asks for.
-impl From<bool> for Format {
-    fn from(json: bool) -> Self {
+impl Format {
+    /// The form the `--json` flag asks for.
+    pub fn from_json_flag(json: bool) -> Self {
         if json {
             Self::Json
         } else {
             Self::Text
         }
     }
-}
 
-impl Format {
-    /// `value` as this form prints it, for `print!("{}", ...)`: the value's `Display` for
-    /// `Text`, which ends its own lines; its `Serialize` as one line of JSON, ended by a line
-    /// feed, for `Json`.
+    /// `value` as this form prints it, for `print!("{}", ...)`.
     pub fn render<'a, T>(self, value: &'a T) -> Rendered<'a, T> {
         Rendered {
             value,
@@ -41,14 +37,14 @@ pub struct Rendered<'a, T> {
     format: Format,
 }
 
+/// Writes the value's `Display` for `Text`, which ends its own lines; its `Serialize` as one
+/// line of JSON, ended by a line feed, for `Json`.
 impl<T: Display + Serialize> Display for Rendered<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.format {
             Format::Text => self.value.fmt(f),
             Format::Json => {
-                // `fmt::Error` carries no message, so a failure is not passed on as one: the
-                // printed models are string-keyed objects of strings, numbers, lists and
-                // nulls, which always serialize.
+                // `fmt::Error` carries no message, so a failure cannot be passed on as one.
                 let text = serde_json::to_string(self.value).expect(
                     "the printed models are string-keyed objects of strings, numbers, lists and nulls, which serialize",
                 );
@@ -92,7 +88,7 @@ mod tests {
 
     #[test]
     fn the_json_flag_names_the_json_form() {
-        assert_eq!(Format::from(true), Format::Json);
-        assert_eq!(Format::from(false), Format::Text);
+        assert_eq!(Format::from_json_flag(true), Format::Json);
+        assert_eq!(Format::from_json_flag(false), Format::Text);
     }
 }

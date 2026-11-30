@@ -96,6 +96,11 @@ struct ListingArgs {
 }
 
 impl ListingArgs {
+    /// The form `--json` asks for.
+    fn format(&self) -> Format {
+        Format::from_json_flag(self.json)
+    }
+
     /// The filter the flags name; `--json` is not part of it.
     fn into_filter(self) -> ListFilter {
         ListFilter {
@@ -328,14 +333,14 @@ fn run(command: Command) -> Result<(), CliError> {
             println!("{id}");
         }
         Command::List { to, selection } => {
-            let format = Format::from(selection.json);
+            let format = selection.format();
             let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter)?;
             print!("{}", format.render(&listing));
         }
         Command::Show { prefix, json } => {
-            let format = Format::from(json);
+            let format = Format::from_json_flag(json);
             let store = Store::open(&location::store_folder()?)?;
             print!("{}", format.render(&store.show(&prefix)?));
         }
@@ -345,7 +350,7 @@ fn run(command: Command) -> Result<(), CliError> {
                 state,
                 selection,
             } => {
-                let format = Format::from(selection.json);
+                let format = selection.format();
                 let filter = selection.into_filter();
                 let mut store = Store::open(&location::store_folder()?)?;
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
