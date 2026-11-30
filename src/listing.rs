@@ -42,7 +42,7 @@ impl std::fmt::Display for Limit {
 /// A text that is not a `Limit`.
 #[derive(Debug, thiserror::Error)]
 pub enum InvalidLimit {
-    #[error(transparent)]
+    #[error("the limit is not a number")]
     NotANumber(#[from] ParseIntError),
     #[error("the limit must be at least 1")]
     Zero,
@@ -202,6 +202,8 @@ mod tests {
     fn a_limit_that_is_not_a_number_is_refused() {
         let error = "many".parse::<Limit>().expect_err("many is not a number");
 
-        assert_eq!(error.to_string(), "invalid digit found in string");
+        assert_eq!(error.to_string(), "the limit is not a number");
+        let reason = std::error::Error::source(&error).expect("the number's refusal is the cause");
+        assert_eq!(reason.to_string(), "invalid digit found in string");
     }
 }

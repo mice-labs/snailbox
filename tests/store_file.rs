@@ -186,7 +186,8 @@ fn a_creation_time_without_an_offset_is_malformed() {
 
 /// What snailbox prints for a stored id or parent that starts `not-`, which is not a UUID.
 const MALFORMED_ID_ERROR: &str =
-    "snailbox: the Store holds a malformed value: invalid character: found `n` at 0";
+    "snailbox: the Store holds a malformed value: the text is not a Message id: \
+     invalid character: found `n` at 0";
 
 #[test]
 fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
