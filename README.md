@@ -35,9 +35,10 @@ input that is empty or only whitespace, so an upstream command that failed befor
 anything cannot store a blank Message (one that failed after printing some text still gives
 a body). Each is refused as an argument mistake, with the `snailbox create` usage line and
 exit status 2. A body file or standard input that cannot be read is a failure instead: its
-message follows `snailbox: `, with exit status 1. With no Body source the Message has no body. Subject and body have no length cap of
-snailbox's own; the operating system limits the total size of the command-line arguments,
-which caps `--subject` and `--body` but not `--body-file` or `--stdin`.
+message follows `snailbox: `, with exit status 1. With no Body source the Message has no
+body. Subject and body have no length cap of snailbox's own; the operating system limits
+the total size of the command-line arguments, which caps `--subject` and `--body` but not
+`--body-file` or `--stdin`.
 
 Each Message has one Delivery for each of its Receivers, holding that Receiver's Delivery
 state: `unread`, `read` or `archived` (handled, which counts as read). `create` makes every

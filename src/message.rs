@@ -166,7 +166,7 @@ impl fmt::Display for Subject {
 
 impl Serialize for Subject {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
+        serializer.collect_str(self)
     }
 }
 
@@ -178,14 +178,6 @@ impl std::str::FromStr for Subject {
             return Err(InvalidValue::BlankSubject);
         }
         Ok(Self(text.to_owned()))
-    }
-}
-
-impl TryFrom<String> for Subject {
-    type Error = InvalidValue;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
     }
 }
 
