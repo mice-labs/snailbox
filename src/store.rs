@@ -451,8 +451,9 @@ impl Stored for DateTime<Utc> {
     type Shape = StoredTime;
 }
 
-/// Reads a column as the `Shape` of the type asked for, then converts it.
+/// Reads of a row's columns through the `Stored` shapes.
 trait RowExt {
+    /// Reads `column` as the `Shape` of the type asked for, then converts it.
     fn stored<T: Stored>(&self, column: &str) -> rusqlite::Result<T>
     where
         T::Shape: FromSql;
@@ -475,11 +476,11 @@ where
     R::Shape: DeserializeOwned,
 {
     fn from_row(row: &Row<'_>) -> Result<Self> {
-        let Json(stored): Json<Vec<R::Shape>> = row.get("per_receiver")?;
+        let Json(shapes): Json<Vec<R::Shape>> = row.get("per_receiver")?;
         Ok(Self {
             id: row.get("id")?,
             sender: row.get("sender")?,
-            per_receiver: stored.into_iter().map(Into::into).collect(),
+            per_receiver: shapes.into_iter().map(Into::into).collect(),
             subject: row.get("subject")?,
             body: row.get("body")?,
             parent: row.get("parent")?,

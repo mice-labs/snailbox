@@ -85,12 +85,12 @@ pub enum Cursor {
 }
 
 impl Cursor {
-    /// The cursor to the Messages stored before `kept`, the first Message returned.
+    /// A `Before` cursor holding a clone of the id `kept` lends.
     pub fn before(kept: &impl AsRef<MessageId>) -> Self {
         Self::Before(kept.as_ref().clone())
     }
 
-    /// The cursor to the Messages stored after `kept`, the last Message returned.
+    /// An `After` cursor holding a clone of the id `kept` lends.
     pub fn after(kept: &impl AsRef<MessageId>) -> Self {
         Self::After(kept.as_ref().clone())
     }
