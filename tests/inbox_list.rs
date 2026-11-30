@@ -1,7 +1,7 @@
 //! `inbox list --as <name>` lists the Messages with a Delivery for that name, oldest stored
-//! first and the name's own Messages to itself among them, each with its Delivery state and
-//! the time that state last changed; `--state` narrows the Deliveries before the limit
-//! applies. Each test runs the built binary against a temporary `SNAILBOX_HOME`.
+//! first, including a Message its Sender addressed to themselves, each with its Delivery
+//! state and the time that state last changed; `--state` narrows the Deliveries before the
+//! limit applies. Each test runs the built binary against a temporary `SNAILBOX_HOME`.
 
 mod common;
 
