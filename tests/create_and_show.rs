@@ -110,6 +110,37 @@ fn show_json_prints_every_field_with_the_creation_time_in_utc() {
 }
 
 #[test]
+fn show_json_gives_each_receiver_an_unread_delivery_changed_when_the_message_was_created() {
+    let home = TempFolder::new("show-json-deliveries");
+    let (id, _, _) = created_message(&home);
+
+    let output = show_in_utc_plus_nine(&home, &[&id, "--json"]);
+
+    assert!(output.status.success(), "show failed: {}", stderr(&output));
+    let shown: Value = serde_json::from_str(&stdout(&output)).expect("show --json prints JSON");
+    let created_at = shown["created_at"]
+        .as_str()
+        .expect("created_at is a string");
+    assert_eq!(
+        shown["deliveries"],
+        serde_json::json!([
+            {"to": "bob", "state": "unread", "state_changed_at": created_at},
+            {"to": "carol", "state": "unread", "state_changed_at": created_at},
+        ])
+    );
+    for delivery in shown["deliveries"]
+        .as_array()
+        .expect("deliveries is an array")
+    {
+        let changed_at = delivery["state_changed_at"]
+            .as_str()
+            .expect("state_changed_at is a string");
+        assert!(changed_at.ends_with('Z'), "not UTC: {changed_at}");
+        DateTime::parse_from_rfc3339(changed_at).expect("state_changed_at is RFC 3339");
+    }
+}
+
+#[test]
 fn show_text_prints_every_field_with_the_creation_time_in_local_time() {
     let home = TempFolder::new("show-text");
     let (id, _, _) = created_message(&home);
@@ -130,7 +161,8 @@ fn show_text_prints_every_field_with_the_creation_time_in_local_time() {
         format!(
             "Id:       {id}\n\
              From:     alice\n\
-             To:       bob, carol\n\
+             To:       bob (unread since {local})\n\
+             \x20         carol (unread since {local})\n\
              Subject:  lunch?\n\
              Created:  {local}\n\
              \n\
@@ -212,13 +244,66 @@ fn two_messages_with_several_receivers_each_keep_their_own() {
     assert_eq!(second, serde_json::json!(["dave", "erin", "frank"]));
 }
 
+/// Fails the test unless `create --to` with each of `receivers` is refused by clap with exit
+/// status 2, nothing on standard output, the error naming `repeated`, the `create` usage line
+/// and the `--help` hint, and nothing stored.
+fn assert_create_refuses_repeated_receiver(home: &TempFolder, receivers: &[&str], repeated: &str) {
+    let to_args = receivers.iter().flat_map(|name| ["--to", name]);
+    let args: Vec<&str> = ["create", "--from", "alice"]
+        .into_iter()
+        .chain(to_args)
+        .chain(["--subject", "hello"])
+        .collect();
+
+    let error = common::refused_arguments(home, &args);
+
+    assert_eq!(
+        error,
+        format!(
+            "error: --to names {repeated} more than once; give each Receiver once\n\
+             \n\
+             Usage: snailbox create [OPTIONS] --from <FROM> --to <TO> --subject <SUBJECT>\n\
+             \n\
+             For more information, try '--help'.\n"
+        )
+    );
+    assert_eq!(common::listed_ids(home, &[]), Vec::<String>::new());
+}
+
 #[test]
-fn a_receiver_named_twice_is_stored_twice_in_the_order_given() {
-    let home = TempFolder::new("show-duplicate-receivers");
+fn create_refuses_a_receiver_named_twice_and_stores_nothing() {
+    let home = TempFolder::new("create-duplicate-receivers");
 
-    let to = shown_receivers(&home, &["bob", "carol", "bob"]);
+    assert_create_refuses_repeated_receiver(&home, &["bob", "carol", "bob"], "bob");
+}
 
-    assert_eq!(to, serde_json::json!(["bob", "carol", "bob"]));
+#[test]
+fn create_with_two_repeated_receivers_names_the_first_given_twice() {
+    let home = TempFolder::new("create-two-duplicate-receivers");
+
+    assert_create_refuses_repeated_receiver(&home, &["bob", "carol", "carol", "bob"], "carol");
+}
+
+#[test]
+fn show_writes_nothing_to_the_store() {
+    let home = TempFolder::new("show-writes-nothing");
+    let (id, _, _) = created_message(&home);
+    let database = home.path().join(common::DATABASE_FILE_NAME);
+    let before = std::fs::read(&database).expect("the database file reads");
+
+    let text = snailbox(home.path(), &["show", &id]);
+    let json = snailbox(home.path(), &["show", &id, "--json"]);
+
+    assert!(text.status.success(), "show failed: {}", stderr(&text));
+    assert!(
+        json.status.success(),
+        "show --json failed: {}",
+        stderr(&json)
+    );
+    assert!(
+        std::fs::read(&database).expect("the database file reads") == before,
+        "show changed the database file"
+    );
 }
 
 #[test]

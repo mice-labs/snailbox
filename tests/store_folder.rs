@@ -1,8 +1,8 @@
-//! Which folder holds the Store, and that `create`, `show` and `list` each create it on first
-//! use for its owner only. A Message created under one setting is shown again with `SNAILBOX_HOME`
-//! pointing at the folder that setting should have chosen, and with none of the location
-//! variables set the command fails saying it cannot find the Store folder. Other tests read
-//! modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
+//! Which folder holds the Store, and that `create`, `show`, `list` and `inbox` each create it on
+//! first use for its owner only. A Message created under one setting is shown again with
+//! `SNAILBOX_HOME` pointing at the folder that setting should have chosen, and with none of the
+//! location variables set the command fails saying it cannot find the Store folder. Other tests
+//! read modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
 //! and in a folder that already exists with mode 755 the database file snailbox creates is
 //! 600 while the folder keeps 755.
 
@@ -196,6 +196,29 @@ fn list_makes_the_folder_for_its_owner_only() {
     assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
     let mode = std::fs::metadata(&folder)
         .expect("list made the Store folder")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700, "mode was {:o}", mode & 0o777);
+}
+
+#[test]
+fn inbox_makes_the_folder_for_its_owner_only() {
+    let scratch = TempFolder::new("folder-inbox-mode");
+    let folder = scratch.path().join("new");
+    let unknown = "00000000-0000-4000-8000-000000000000";
+
+    let output = snailbox(&folder, &["inbox", "read", "--as", "bob", unknown]);
+
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert!(
+        stderr(&output).starts_with(&format!(
+            "snailbox: no Message has an id starting with {unknown};"
+        )),
+        "inbox did not reach the new Store: stderr was {}",
+        stderr(&output)
+    );
+    let mode = std::fs::metadata(&folder)
+        .expect("inbox made the Store folder")
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o700, "mode was {:o}", mode & 0o777);

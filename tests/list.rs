@@ -173,17 +173,13 @@ fn to_matches_a_message_also_addressed_to_others() {
 }
 
 #[test]
-fn to_matches_a_later_or_repeated_receiver_and_lists_the_message_once() {
+fn to_matches_a_later_receiver() {
     let home = TempFolder::new("list-to-later");
     let three = store_message(&home, "alice", &["bob", "carol", "dave"], "three");
-    let repeated = store_message(&home, "alice", &["erin", "dave", "erin"], "repeated");
+    let second = store_message(&home, "alice", &["erin", "dave"], "second");
     store_message(&home, "alice", &["bob"], "only bob");
 
-    assert_eq!(
-        listed_ids(&home, &["--to", "dave"]),
-        [three, repeated.clone()]
-    );
-    assert_eq!(listed_ids(&home, &["--to", "erin"]), [repeated]);
+    assert_eq!(listed_ids(&home, &["--to", "dave"]), [three, second]);
 }
 
 #[test]
@@ -275,7 +271,7 @@ fn list_refuses_a_blank_to_or_from_as_create_does() {
         let output = snailbox(home.path(), list_args);
         let created = snailbox(home.path(), create_args);
 
-        assert!(!output.status.success(), "{list_args:?} succeeded");
+        assert_eq!(output.status.code(), Some(2), "{list_args:?}");
         assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
         assert!(
             !stderr(&created).is_empty(),

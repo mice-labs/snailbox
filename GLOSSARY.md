@@ -10,7 +10,7 @@ services and sends replies back out.
 
 **Store**:
 The one place Messages are kept for one user on one machine, shared by every agent and
-person sending or receiving there.
+person sending or receiving there. It holds every Receiver's Inbox.
 _Avoid_: inbox (for the whole Store), mailbox, queue, database
 
 **Message**:
@@ -48,12 +48,12 @@ _Avoid_: mailbox, folder
 **Sequence number**:
 The integer this Store gives each Message when it stores it. It is per Store and never reused,
 and it is never a date or time. `list` always returns Messages in sequence-number order,
-oldest first, and the order never depends on their creation times.
+oldest first, and `inbox list` does too; the order never depends on their creation times.
 _Avoid_: arrival order, creation order, chronological order, sort order
 
 **Cursor**:
-A Message id, or a unique prefix of one, that `list --after` or `--before` takes as a position
-in sequence-number order. It is never a date or time.
+A Message id, or a unique prefix of one, that `list` or `inbox list` takes with `--after` or
+`--before` as a position in sequence-number order. It is never a date or time.
 _Avoid_: offset, timestamp, page token
 
 **Body source**:
@@ -62,8 +62,8 @@ standard input. A Message has at most one, and none means a Message with no body
 _Avoid_: body input
 
 **Limit**:
-The most Messages `list` returns, set by `--limit`. It is 50 when not given and at least 1;
-0 is refused, so there is no unlimited listing.
+The most Messages `list` or `inbox list` returns, set by `--limit`. It is 50 when not given and
+at least 1; 0 is refused, so there is no unlimited listing.
 _Avoid_: page size, count
 
 **Reply**:

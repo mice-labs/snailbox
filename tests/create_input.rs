@@ -1,7 +1,8 @@
 //! `create` rejects a Message missing its Sender, Receiver or subject, or giving one of them a
 //! blank name or subject, takes its body from `--body`, `--body-file` or `--stdin` (at most
-//! one), and refuses an empty `--body` and an empty or blank body file or standard input. Each
-//! test runs the built binary against its own temporary `SNAILBOX_HOME`.
+//! one), and refuses an empty `--body` and an empty or blank body file or standard input as
+//! argument mistakes, while a body file it cannot read fails with exit status 1. Each test runs
+//! the built binary against its own temporary `SNAILBOX_HOME`.
 
 mod common;
 
@@ -30,6 +31,11 @@ fn assert_says_what_to_do_next(output: &Output) {
     let error = stderr(output);
     assert!(error.contains("Usage:"), "stderr lacks Usage: {error}");
     assert!(error.contains("--help"), "stderr lacks --help: {error}");
+}
+
+/// Asserts that `output` exits with status 2, as clap does for an argument mistake.
+fn assert_exits_as_an_argument_mistake(output: &Output) {
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(output));
 }
 
 /// Runs `snailbox create` with `args` and `input` on standard input.
@@ -79,6 +85,7 @@ fn create_without_from_fails_and_says_what_to_do_next() {
 
     assert_rejected(&output, "--from");
     assert_says_what_to_do_next(&output);
+    assert_exits_as_an_argument_mistake(&output);
 }
 
 #[test]
@@ -103,6 +110,7 @@ fn create_without_to_fails_and_says_what_to_do_next() {
 
     assert_rejected(&output, "--to");
     assert_says_what_to_do_next(&output);
+    assert_exits_as_an_argument_mistake(&output);
 }
 
 #[test]
@@ -113,6 +121,7 @@ fn create_without_subject_fails_and_says_what_to_do_next() {
 
     assert_rejected(&output, "--subject");
     assert_says_what_to_do_next(&output);
+    assert_exits_as_an_argument_mistake(&output);
 }
 
 #[test]
@@ -134,6 +143,7 @@ fn create_rejects_a_blank_sender_or_receiver() {
         assert_rejected(&output, flag);
         assert_rejected(&output, "the name is blank; give a name");
         assert_rejected(&output, "--help");
+        assert_exits_as_an_argument_mistake(&output);
     }
 }
 
@@ -149,6 +159,7 @@ fn create_rejects_a_blank_subject_and_stores_nothing() {
         assert_rejected(&output, "the subject is blank; give a subject");
         assert_rejected(&output, "--subject");
         assert_rejected(&output, "--help");
+        assert_exits_as_an_argument_mistake(&output);
     }
     let listing = common::snailbox(home.path(), &["list"]);
     assert!(stdout(&listing).is_empty(), "stored: {}", stdout(&listing));
@@ -249,6 +260,8 @@ fn create_rejects_an_empty_body_file() {
     );
 
     assert_rejected(&output, "is empty or blank");
+    assert_exits_as_an_argument_mistake(&output);
+    assert_says_what_to_do_next(&output);
 }
 
 #[test]
@@ -265,6 +278,29 @@ fn create_rejects_a_body_file_of_only_whitespace() {
     );
 
     assert_rejected(&output, "is empty or blank");
+    assert_exits_as_an_argument_mistake(&output);
+    assert_says_what_to_do_next(&output);
+}
+
+#[test]
+fn create_fails_on_a_body_file_it_cannot_read_without_the_usage_line() {
+    let home = TempFolder::new("missing-file");
+    let scratch = TempFolder::new("missing-file-source");
+    let file = scratch.path().join("absent.txt");
+    let file = file.to_str().expect("the path is UTF-8");
+
+    let output = run_create(home.path(), &with(&["--body-file", file]), b"");
+
+    assert_rejected(
+        &output,
+        &format!("snailbox: cannot read the body file {file}"),
+    );
+    assert_eq!(output.status.code(), Some(1), "stderr: {}", stderr(&output));
+    assert!(
+        !stderr(&output).contains("Usage:"),
+        "stderr: {}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -274,6 +310,8 @@ fn create_rejects_empty_standard_input() {
     let output = run_create(home.path(), &with(&["--stdin"]), b"");
 
     assert_rejected(&output, "standard input is empty or blank");
+    assert_exits_as_an_argument_mistake(&output);
+    assert_says_what_to_do_next(&output);
 }
 
 #[test]
@@ -283,6 +321,8 @@ fn create_rejects_standard_input_of_only_whitespace() {
     let output = run_create(home.path(), &with(&["--stdin"]), b"\n \t\n");
 
     assert_rejected(&output, "standard input is empty or blank");
+    assert_exits_as_an_argument_mistake(&output);
+    assert_says_what_to_do_next(&output);
 }
 
 #[test]

@@ -86,6 +86,18 @@ pub fn store_message(home: &TempFolder, from: &str, to: &[&str], subject: &str) 
     create(home.path(), &args)
 }
 
+/// Runs `inbox <verb> --as <name> <ids>`, failing the test unless it succeeded silently.
+pub fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
+    let output = snailbox(home.path(), &[&["inbox", verb, "--as", name], ids].concat());
+    assert!(
+        output.status.success(),
+        "{verb} failed: {}",
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
+}
+
 /// Stores Messages until two ids share their first character, and returns that character with
 /// both ids, the earlier stored first. Ids are random, so this takes a handful of Messages, not
 /// a fixed number.
@@ -149,17 +161,62 @@ pub fn listed_ids(home: &TempFolder, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// What `list` printed on standard error with `args`, failing the test unless it exited
+/// What the binary printed on standard error with `args`, failing the test unless it exited
 /// non-zero with nothing on standard output.
-pub fn failed_list(home: &TempFolder, args: &[&str]) -> String {
-    let output = snailbox(home.path(), &[&["list"], args].concat());
+pub fn failed(home: &TempFolder, args: &[&str]) -> String {
+    let output = snailbox(home.path(), args);
     assert!(
         !output.status.success(),
-        "list succeeded: {}",
+        "{} succeeded: {}",
+        args.join(" "),
         stdout(&output)
     );
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     stderr(&output)
+}
+
+/// What the binary printed on standard error with `args`, failing the test unless clap refused
+/// the arguments: exit status 2, nothing on standard output, and an `error:` line first and the
+/// `--help` hint last on standard error.
+pub fn refused_arguments(home: &TempFolder, args: &[&str]) -> String {
+    let output = snailbox(home.path(), args);
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{} exited {}: {}",
+        args.join(" "),
+        output.status,
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    let error = stderr(&output);
+    assert!(
+        error.starts_with("error: ")
+            && error.ends_with("\n\nFor more information, try '--help'.\n"),
+        "stderr was {error}"
+    );
+    error
+}
+
+/// What `list` printed on standard error with `args`, as `failed` checks it.
+pub fn failed_list(home: &TempFolder, args: &[&str]) -> String {
+    failed(home, &[&["list"], args].concat())
+}
+
+/// The Delivery for the Receiver `to` of the Message `id`, as `show --json` prints it, failing
+/// the test unless `show` succeeded and printed one.
+pub fn shown_delivery(home: &TempFolder, id: &str, to: &str) -> serde_json::Value {
+    let output = snailbox(home.path(), &["show", id, "--json"]);
+    assert!(output.status.success(), "show failed: {}", stderr(&output));
+    let mut shown: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("show --json prints JSON");
+    match shown["deliveries"].take() {
+        serde_json::Value::Array(deliveries) => deliveries
+            .into_iter()
+            .find(|delivery| delivery["to"] == to)
+            .unwrap_or_else(|| panic!("no Delivery for {to}")),
+        other => panic!("deliveries is not an array: {other}"),
+    }
 }
 
 /// Runs `create` through `command`, whose environment the caller has set, and returns the id

@@ -1,16 +1,20 @@
 //! The Store's database file as these tests write it by hand: a database file holding the
-//! Store's tables without their indexes, and without COLLATE NOCASE on messages.id, still
-//! opens and lists, and gains the indexes on that open, and still shows a Message's body and
-//! parent; and a stored creation time that is not an RFC 3339 time, one with no offset
-//! included, fails `show` and `list` with an error saying so; and a stored id that is not a
-//! Message id fails `show`, `create --reply-to` and `list --after` with rusqlite's conversion
-//! error, as a stored parent that is not one fails `show`; and a blank stored Receiver name
-//! fails `show` and `list` with an error saying the Store holds malformed Receivers. These
-//! tests write the database file directly, since the command line cannot produce an index-less
-//! Store, a malformed time, a malformed id or a blank Receiver name; everything they check is
-//! the built binary's output, apart from the index names, which only the file shows. Every id
-//! they store or look up is in one letter case, so the missing collation changes none of their
-//! results.
+//! Store's tables without their indexes still opens and lists, and gains the indexes on that
+//! open, and still shows a Message's body and parent; and a stored creation time that is not an
+//! RFC 3339 time, one with no offset included, fails `show` and `list` with exit status 1 and an
+//! error saying so; and a stored id that is not a Message id fails `show`, `create --reply-to`
+//! and `list --after`, as a stored parent that is not one fails `show`, each with exit status 1
+//! and an error saying the Store holds a malformed value and why; and a blank stored Receiver
+//! name fails `show`, `list` and `inbox list`, and a stored Delivery state or state change time
+//! that is malformed fails `show` and `inbox list`, each with exit status 1 and an error saying
+//! the Store holds a malformed value, quoting the stored text and why; a BLOB in a text column
+//! fails `show` the same way, naming the column and the storage class found; and a messages
+//! table missing a column the read needs fails `show` with exit status 1 and an error saying the
+//! Store cannot be read, followed by SQLite's reason.
+//! These tests write the database file directly, since the command line cannot produce an
+//! index-less Store, a malformed time, id or Delivery state, a blank Receiver name, a BLOB in a
+//! text column or a table missing a column; everything they check is the built binary's output,
+//! apart from the index names, which only the file shows.
 
 mod common;
 
@@ -20,24 +24,25 @@ use common::{create, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME};
 use rusqlite::Connection;
 
 // The Store's tables with none of the indexes on messages.parent, messages.sender and
-// receivers.name, a Store the command line cannot produce, so the tests write it by hand.
-// Unlike the Store's own schema, it leaves messages.id without COLLATE NOCASE, which no test
-// here depends on.
+// deliveries.name, a Store the command line cannot produce, so the tests write it by hand.
 const SCHEMA_WITHOUT_INDEXES: &str = "
     CREATE TABLE messages (
         seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-        id         TEXT NOT NULL UNIQUE,
+        id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
         sender     TEXT NOT NULL,
         subject    TEXT NOT NULL,
         body       TEXT,
         created_at TEXT NOT NULL,
         parent     TEXT REFERENCES messages (id)
     );
-    CREATE TABLE receivers (
-        seq      INTEGER NOT NULL REFERENCES messages (seq),
-        position INTEGER NOT NULL,
-        name     TEXT NOT NULL,
-        PRIMARY KEY (seq, position)
+    CREATE TABLE deliveries (
+        seq              INTEGER NOT NULL REFERENCES messages (seq),
+        position         INTEGER NOT NULL,
+        name             TEXT NOT NULL,
+        state            TEXT NOT NULL,
+        state_changed_at TEXT NOT NULL,
+        PRIMARY KEY (seq, position),
+        UNIQUE (seq, name)
     );
 ";
 
@@ -48,8 +53,12 @@ fn database(home: &Path) -> PathBuf {
     home.join(DATABASE_FILE_NAME)
 }
 
+/// The time each Delivery `write_store_without_indexes` stores last changed state.
+const STATE_CHANGED_AT: &str = "2026-11-26T01:02:03Z";
+
 /// Writes a Store with the index-less schema holding a Message and a Reply to it, each with
-/// `created_at` as its stored creation time.
+/// `created_at` as its stored creation time and one Unread Delivery changed at
+/// `STATE_CHANGED_AT`.
 fn write_store_without_indexes(home: &Path, created_at: &str) {
     let connection = Connection::open(database(home)).expect("the test can create the Store");
     connection
@@ -60,8 +69,9 @@ fn write_store_without_indexes(home: &Path, created_at: &str) {
             "INSERT INTO messages (id, sender, subject, body, created_at, parent) VALUES
                  ('{ROOT_ID}', 'alice', 'root', NULL, '{created_at}', NULL),
                  ('{REPLY_ID}', 'bob', 'reply', 'ok', '{created_at}', '{ROOT_ID}');
-             INSERT INTO receivers (seq, position, name) VALUES
-                 (1, 0, 'bob'), (2, 0, 'alice');"
+             INSERT INTO deliveries (seq, position, name, state, state_changed_at) VALUES
+                 (1, 0, 'bob', 'unread', '{STATE_CHANGED_AT}'),
+                 (2, 0, 'alice', 'unread', '{STATE_CHANGED_AT}');"
         ))
         .expect("the rows insert");
 }
@@ -84,9 +94,9 @@ fn index_names(home: &Path) -> Vec<String> {
 }
 
 const EXPECTED_INDEXES: [&str; 3] = [
+    "deliveries_by_name",
     "messages_by_parent",
     "messages_by_sender",
-    "receivers_by_name",
 ];
 
 #[test]
@@ -146,23 +156,20 @@ fn a_new_store_has_the_indexes() {
     assert_eq!(index_names(home.path()), EXPECTED_INDEXES);
 }
 
-/// Asserts that `show` and `list` each fail on a Store whose creation times are `stored`,
+/// Asserts that `show` and `list` each exit 1 on a Store whose creation times are `stored`,
 /// with an error quoting it.
 fn assert_show_and_list_reject_time(name: &str, stored: &str) {
     let home = TempFolder::new(name);
     write_store_without_indexes(home.path(), stored);
 
     for args in [&["show", ROOT_ID][..], &["list"][..]] {
-        let output = snailbox(home.path(), args);
-
-        assert!(!output.status.success(), "{args:?} succeeded");
-        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        assert!(
-            stderr(&output).starts_with(&format!(
-                "snailbox: the Store holds a malformed time {stored}: "
-            )),
-            "{args:?} stderr was {}",
-            stderr(&output)
+        assert_eq!(
+            store_error(home.path(), args),
+            format!(
+                "snailbox: the Store holds a malformed value: {stored} is not an RFC 3339 time: \
+                 premature end of input"
+            ),
+            "{args:?}"
         );
     }
 }
@@ -176,6 +183,10 @@ fn a_malformed_creation_time_fails_show_and_list_saying_so() {
 fn a_creation_time_without_an_offset_is_malformed() {
     assert_show_and_list_reject_time("file-naive-time", "2026-11-26 01:02:03");
 }
+
+/// What snailbox prints for a stored id or parent that starts `not-`, which is not a UUID.
+const MALFORMED_ID_ERROR: &str =
+    "snailbox: the Store holds a malformed value: invalid character: found `n` at 0";
 
 #[test]
 fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
@@ -208,38 +219,184 @@ fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
         &reply[..],
         &["list", "--after", "not"][..],
     ] {
-        let output = snailbox(home.path(), args);
+        assert_eq!(
+            store_error(home.path(), args),
+            MALFORMED_ID_ERROR,
+            "{args:?}"
+        );
+    }
+}
 
-        assert!(!output.status.success(), "{args:?} succeeded");
-        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        assert!(
-            stderr(&output).starts_with("snailbox: Conversion error from type Text at index: "),
-            "{args:?} stderr was {}",
-            stderr(&output)
+/// What snailbox printed on standard error with `args` in `home`, trailing newline trimmed,
+/// failing the test unless it exited 1 with nothing on standard output.
+fn store_error(home: &Path, args: &[&str]) -> String {
+    let output = snailbox(home, args);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{args:?} exited {}",
+        output.status
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    stderr(&output).trim_end().to_owned()
+}
+
+/// A Store written by `write_store_without_indexes` whose root Message's Delivery has `column`
+/// set to `stored`.
+fn store_with_root_delivery(name: &str, column: &str, stored: &str) -> TempFolder {
+    let home = TempFolder::new(name);
+    write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
+    Connection::open(database(home.path()))
+        .expect("the Store opens")
+        .execute(
+            &format!("UPDATE deliveries SET {column} = ?1 WHERE seq = 1"),
+            [stored],
+        )
+        .expect("the Delivery updates");
+    home
+}
+
+#[test]
+fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
+    let home = store_with_root_delivery("file-malformed-receivers", "name", "");
+
+    for (args, deliveries, error_column) in [
+        (
+            &["show", ROOT_ID][..],
+            &format!(r#"[{{"name":"","state":"unread","state_changed_at":"{STATE_CHANGED_AT}"}}]"#)
+                [..],
+            11,
+        ),
+        (&["list"][..], r#"[""]"#, 4),
+    ] {
+        assert_eq!(
+            store_error(home.path(), args),
+            format!(
+                "snailbox: the Store holds a malformed value: {deliveries}: \
+                 the name is blank; give a name at line 1 column {error_column}"
+            ),
+            "{args:?}"
         );
     }
 }
 
 #[test]
-fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
-    let home = TempFolder::new("file-malformed-receivers");
+fn a_blank_stored_receiver_name_fails_inbox_list_saying_so() {
+    let home = TempFolder::new("file-malformed-inbox-receivers");
     write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
     Connection::open(database(home.path()))
         .expect("the Store opens")
-        .execute_batch("UPDATE receivers SET name = '' WHERE seq = 1;")
-        .expect("the receiver name updates");
+        .execute(
+            "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+             VALUES (1, 1, '', 'unread', ?1)",
+            [STATE_CHANGED_AT],
+        )
+        .expect("the blank-named Delivery inserts");
 
-    for args in [&["show", ROOT_ID][..], &["list"][..]] {
-        let output = snailbox(home.path(), args);
+    assert_eq!(
+        store_error(home.path(), &["inbox", "list", "--as", "bob"]),
+        "snailbox: the Store holds a malformed value: [\"bob\",\"\"]: \
+         the name is blank; give a name at line 1 column 10"
+    );
+}
 
-        assert!(!output.status.success(), "{args:?} succeeded");
-        assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-        assert!(
-            stderr(&output).starts_with("snailbox: the Store holds malformed Receivers [\"\"]: "),
-            "{args:?} stderr was {}",
-            stderr(&output)
-        );
-    }
+#[test]
+fn a_stored_delivery_state_that_is_not_one_fails_show_saying_so() {
+    let home = store_with_root_delivery("file-malformed-state", "state", "seen");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        format!(
+            "snailbox: the Store holds a malformed value: \
+             [{{\"name\":\"bob\",\"state\":\"seen\",\"state_changed_at\":\"{STATE_CHANGED_AT}\"}}]: \
+             seen is not a Delivery state at line 1 column 29"
+        )
+    );
+}
+
+#[test]
+fn a_stored_delivery_state_that_is_not_one_fails_inbox_list_saying_so() {
+    let home = store_with_root_delivery("file-malformed-inbox-state", "state", "seen");
+
+    assert_eq!(
+        store_error(home.path(), &["inbox", "list", "--as", "bob"]),
+        "snailbox: the Store holds a malformed value: seen is not a Delivery state"
+    );
+}
+
+#[test]
+fn a_malformed_state_change_time_fails_show_saying_so() {
+    let home =
+        store_with_root_delivery("file-malformed-state-time", "state_changed_at", "yesterday");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        "snailbox: the Store holds a malformed value: \
+         [{\"name\":\"bob\",\"state\":\"unread\",\"state_changed_at\":\"yesterday\"}]: \
+         yesterday is not an RFC 3339 time: premature end of input at line 1 column 63"
+    );
+}
+
+#[test]
+fn a_malformed_state_change_time_fails_inbox_list_saying_so() {
+    let home = store_with_root_delivery(
+        "file-malformed-inbox-state-time",
+        "state_changed_at",
+        "yesterday",
+    );
+
+    assert_eq!(
+        store_error(home.path(), &["inbox", "list", "--as", "bob"]),
+        "snailbox: the Store holds a malformed value: yesterday is not an RFC 3339 time: \
+         premature end of input"
+    );
+}
+
+#[test]
+fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
+    let home = TempFolder::new("file-missing-column");
+    Connection::open(database(home.path()))
+        .expect("the test can create the Store")
+        .execute_batch(
+            "CREATE TABLE messages (
+                 seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+                 id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                 sender     TEXT NOT NULL,
+                 subject    TEXT NOT NULL,
+                 created_at TEXT NOT NULL,
+                 parent     TEXT REFERENCES messages (id)
+             );",
+        )
+        .expect("the schema without a body column applies");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        "snailbox: cannot read the Store: no such column: messages.body in SELECT messages.id, \
+         messages.sender, messages.subject, messages.body, messages.created_at, \
+         messages.parent, (SELECT json_group_array(json_object('name', name, 'state', state, \
+         'state_changed_at', state_changed_at) ORDER BY position) FROM deliveries WHERE \
+         deliveries.seq = messages.seq) AS per_receiver FROM messages WHERE id >= ?1 AND id < \
+         ?1 || char(1114111) ORDER BY seq at offset 55: Error code 1: SQL error or missing \
+         database"
+    );
+}
+
+#[test]
+fn a_blob_in_a_text_column_fails_show_saying_so() {
+    let home = TempFolder::new("file-blob-subject");
+    write_store_without_indexes(home.path(), "2026-11-26T01:02:03Z");
+    Connection::open(database(home.path()))
+        .expect("the Store opens")
+        .execute(
+            "UPDATE messages SET subject = X'00' WHERE id = ?1",
+            [ROOT_ID],
+        )
+        .expect("the subject updates");
+
+    assert_eq!(
+        store_error(home.path(), &["show", ROOT_ID]),
+        "snailbox: the Store holds a malformed value: the subject column holds a Blob"
+    );
 }
 
 #[test]
@@ -258,13 +415,8 @@ fn a_malformed_stored_parent_fails_show() {
         ))
         .expect("the row inserts");
 
-    let output = snailbox(home.path(), &["show", REPLY_ID]);
-
-    assert!(!output.status.success(), "show succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert!(
-        stderr(&output).starts_with("snailbox: Conversion error from type Text at index: "),
-        "stderr was {}",
-        stderr(&output)
+    assert_eq!(
+        store_error(home.path(), &["show", REPLY_ID]),
+        MALFORMED_ID_ERROR
     );
 }

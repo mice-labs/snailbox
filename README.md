@@ -5,8 +5,8 @@ Snails in one place
 
 ```sh
 id=$(snailbox create --from alice --to bob --to carol --subject 'lunch?' --body 'Noon?')
-snailbox show "$id"          # readable text, creation time in local time
-snailbox show "$id" --json   # JSON, creation time in RFC 3339 UTC
+snailbox show "$id"          # readable text, each Receiver's Delivery state, times in local time
+snailbox show "$id" --json   # JSON, each Receiver's Delivery state, times in RFC 3339 UTC
 snailbox create --from bob --to alice --subject 're: lunch?' --reply-to "${id:0:8}"
 snailbox list                # one line per Message (at most 50), oldest stored first
 snailbox list --to bob --from alice --json
@@ -16,9 +16,12 @@ snailbox list --thread "${id:0:8}"             # the Thread a Message belongs to
 
 `create` needs `--from` (there is no default Sender and no fallback to the operating-system
 user or Git identity), at least one `--to` and `--subject`; without them, or with a blank
-`--from`, `--to` or `--subject`, it exits non-zero with an error on standard error; `list`
-refuses a blank `--from` or `--to` the same way, while a name that matches nothing lists
-nothing and exits 0.
+`--from`, `--to` or `--subject`, it refuses the arguments as clap refuses any argument
+mistake: an `error:` line, the usage line and the `--help` hint on standard error, and exit
+status 2. `list` refuses a blank `--from` or `--to` the same way, while a name that matches
+nothing lists nothing and exits 0. A Message names each Receiver once: `create` given the same
+`--to` name twice refuses it the same way, with an `error:` line naming the repeated name and
+the `snailbox create` usage line, and stores nothing.
 The body comes from at most one of `--body <text>`, `--body-file <path>` or `--stdin` (its
 Body source), so long text needs no shell quoting:
 
@@ -30,9 +33,57 @@ Giving two body sources is an error, and so is an empty `--body ''` (leave the b
 for none), which clap refuses while parsing the arguments, and a `--body-file` or `--stdin`
 input that is empty or only whitespace, so an upstream command that failed before printing
 anything cannot store a blank Message (one that failed after printing some text still gives
-a body). With no Body source the Message has no body. Subject and body have no length cap of
-snailbox's own; the operating system limits the total size of the command-line arguments,
-which caps `--subject` and `--body` but not `--body-file` or `--stdin`.
+a body). Each is refused as an argument mistake, with the `snailbox create` usage line and
+exit status 2. A body file or standard input that cannot be read is a failure instead: its
+message follows `snailbox: `, with exit status 1. With no Body source the Message has no
+body. Subject and body have no length cap of snailbox's own; the operating system limits
+the total size of the command-line arguments, which caps `--subject` and `--body` but not
+`--body-file` or `--stdin`.
+
+Each Message has one Delivery for each of its Receivers, holding that Receiver's Delivery
+state: `unread`, `read` or `archived` (handled, which counts as read). `create` makes every
+Delivery `unread`, with the Message's creation time as the time its state last changed.
+`show` prints each Receiver with its Delivery state and that time, and never changes either:
+in text, one line per Receiver, the first after `To:` and each later one indented under it,
+such as `bob (unread since 2026-11-28 09:00:00 +09:00)`, in local time; in JSON, `to` keeps the
+Receivers' names and `deliveries` holds one object per Receiver, in the order given, with
+`to`, `state` and `state_changed_at` (RFC 3339 UTC). `list` prints no Delivery state.
+
+A Receiver lists their Inbox with `snailbox inbox list --as <name>`, which prints the Messages
+with a Delivery for that name, oldest stored first, as `list` does and with the flags `list` has
+except `--to`, since `--as` names the Receiver. Each text line ends with two more
+tab-separated fields, the Delivery state and the time it last changed in local time; each
+`--json` element gains `state` and `state_changed_at` (RFC 3339 UTC), inside the same object as
+`list --json`. A repeatable `--state unread|read|archived` keeps the Deliveries in any of the
+states named (every state when none is given), and clap refuses an unknown value while the
+arguments are parsed, with exit status 2. `--state` narrows the matches before `--limit`
+applies, so the left-out notice and its cursor count only Deliveries in those states. clap
+refuses a missing or blank `--as` the same way, with exit status 2; a name with no Deliveries
+lists nothing and exits 0.
+
+```sh
+snailbox inbox list --as bob --state unread           # what bob has not read
+snailbox inbox list --as bob --state read --state unread --json
+```
+
+A Receiver marks their Deliveries with `snailbox inbox read`, `inbox archive` and `inbox unread`,
+each taking one or more Message ids or unique prefixes and a required `--as <name>`:
+
+```sh
+snailbox inbox read --as bob "${id:0:8}"
+snailbox inbox archive --as bob "${id:0:8}" "$other"
+```
+
+`--as` is a declared name that snailbox does not verify, as it does not verify a Sender (ADR
+0002); clap refuses a missing or blank `--as`, or no id at all, with exit status 2 and marks
+nothing. Any Delivery state moves to any other, so
+`read` on an Archived Delivery un-archives it. Marking is all or nothing: every id is resolved,
+and every Message checked for a Delivery to the `--as` name, before anything is written, so a
+prefix that matches no Message or several (the errors of `show`), or a Message with no Delivery
+for that name (an error naming both), exits non-zero and marks nothing. Marking is idempotent:
+a Delivery already in the state asked for is left as it is, with its change time, and the
+command exits 0. A Receiver's marking never touches another Receiver's Delivery. Success prints
+nothing and exits 0.
 
 `create` prints only the new Message's full id, a random UUID version 4. `--reply-to` stores
 the Message as a Reply to the named Message, and `show` prints a Reply's parent id (a
@@ -46,7 +97,7 @@ date or time matches no Message, and the no-match error adds that the argument o
 a Message id, not a date or time, and to run `snailbox list` to find one. The exception is
 an all-digit value such as `20261126`, which is also a valid id prefix: it is read as one,
 and matches a Message only when that Message's id happens to start with it. There is no
-daemon: `create`, `show` and `list` each open the Store directly.
+daemon: `create`, `show`, `list` and `inbox` each open the Store directly.
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's
@@ -92,8 +143,9 @@ the thread filters.
 
 The Store is kept in a SQLite database file in the folder `SNAILBOX_HOME` names when it is
 set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/`. An
-empty variable counts as unset. `create`, `show` and `list` each create a missing folder,
-readable and writable by its owner only; a folder that already exists keeps its permissions.
+empty variable counts as unset. `create`, `show`, `list` and `inbox` each create a missing
+folder, readable and writable by its owner only; a folder that already exists keeps its
+permissions.
 The database file `store.sqlite3`, when snailbox creates it, is readable and writable by its
 owner only whatever the folder's permissions, so other users cannot read the Messages even in
 a folder they can list; a database file that already exists keeps its permissions.
