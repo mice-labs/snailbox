@@ -143,8 +143,8 @@ impl<E: ListEntry> Display for Listing<E> {
 
 /// What `list --json` and `inbox list --json` print, whether or not the limit cut anything:
 /// `left_out` (the count, 0 for none), `messages` (each entry's `Serialize`) and `next` (the
-/// flag and id that read them, null for none). Fields are in alphabetical order, as the keys of
-/// the `serde_json::json!` object this replaced were sorted.
+/// flag and id that read them, null for none). Fields are declared in alphabetical order, the
+/// key order printed; tests/json_key_order.rs pins it.
 #[derive(Serialize)]
 struct ListingOutput<'a, E> {
     left_out: usize,

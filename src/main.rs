@@ -296,7 +296,7 @@ fn main() -> ExitCode {
 fn print<T: Display + Serialize>(value: &T, json: bool) {
     if json {
         let text = serde_json::to_string(value)
-            .expect("the printed models hold only strings, numbers and lists, which serialize");
+            .expect("the printed models are string-keyed objects of strings, numbers, lists and nulls, which serialize");
         println!("{text}");
     } else {
         print!("{value}");

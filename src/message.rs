@@ -2,9 +2,9 @@
 //! `InboxEntry` that pairs a Message with one Receiver's Delivery), and the forms they print in,
 //! each written by the type's `Display` (text) and `Serialize` (JSON): `show`'s text and JSON,
 //! `list`'s one-line text and the JSON object `list --json` holds per Message, and the line and
-//! JSON object `inbox list` prints per entry. Its values (`Name`,
-//! `Subject`, `Body`, `IdPrefix`, `MessageId`, `DeliveryState`, `Receivers`) each refuse a text
-//! or list they cannot hold with an `InvalidValue`.
+//! JSON object `inbox list` prints per entry. Its values (`Name`, `Subject`, `Body`, `IdPrefix`,
+//! `MessageId`, `DeliveryState`, `Receivers`) each refuse a text or list they cannot hold with
+//! an `InvalidValue`.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -339,10 +339,10 @@ fn rfc3339_utc(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-// The output structs below declare their fields in alphabetical order because the JSON printed
-// before they existed was built with `serde_json::json!`, whose objects are sorted by key
-// (serde_json without its `preserve_order` feature); a struct writes its fields as declared, and
-// the printed bytes are kept.
+// The output structs below declare their fields in alphabetical order, which is the key order
+// printed, since a struct writes its fields as declared; tests/json_key_order.rs pins it. The
+// fields they share are written out in each rather than flattened from a common struct, because
+// `#[serde(flatten)]` writes the flattened fields in one block and would break the order.
 
 /// What `show --json` prints for one Receiver's Delivery. Times are RFC 3339 in UTC.
 #[derive(Serialize)]
@@ -500,7 +500,8 @@ impl ListEntry for InboxEntry {
 
 impl fmt::Display for InboxEntry {
     /// The line `list` prints for the Message, then the Delivery state and the time it last
-    /// changed, in the machine's local time zone, as two more tab-separated fields.
+    /// changed, as two more tab-separated fields. Times are in the machine's local time zone,
+    /// which chrono reads from `TZ` or else the system setting.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
