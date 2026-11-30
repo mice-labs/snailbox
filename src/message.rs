@@ -373,7 +373,7 @@ struct DeliveryOutput<'a> {
 struct ShownMessageOutput<'a> {
     body: Option<&'a str>,
     created_at: String,
-    deliveries: Vec<DeliveryOutput<'a>>,
+    deliveries: &'a [Delivery],
     from: &'a Name,
     id: &'a MessageId,
     parent: Option<&'a MessageId>,
@@ -420,16 +420,12 @@ impl<'a> From<&'a ShownMessage> for ShownMessageOutput<'a> {
         Self {
             body: message.body.as_deref(),
             created_at: rfc3339_utc(message.created_at),
-            deliveries: message
-                .per_receiver
-                .iter()
-                .map(DeliveryOutput::from)
-                .collect(),
+            deliveries: &message.per_receiver,
             from: &message.sender,
             id: &message.id,
             parent: message.parent.as_ref(),
             subject: &message.subject,
-            to: message.per_receiver.iter().map(|d| &d.receiver).collect(),
+            to: message.per_receiver.iter().map(|delivery| &delivery.receiver).collect(),
         }
     }
 }
