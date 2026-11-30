@@ -231,7 +231,7 @@ impl Store {
     fn resolve(&self, prefix: &IdPrefix, argument: IdArgument) -> Result<ShownMessage> {
         let mut statement = self.connection.prepare(RESOLVE_SQL)?;
         let matches = statement
-            .query_and_then([prefix.as_str()], message_from_row::<StoredDelivery, _>)?
+            .query_and_then([prefix.as_str()], ShownMessage::from_row)?
             .collect::<Result<Vec<_>>>()?;
         one_of(prefix, argument, matches, |message| message.id)
     }
@@ -286,18 +286,16 @@ impl Store {
                 states: &[],
             },
             filter,
-            message_from_row::<Name, _>,
         )
     }
 
     /// Runs the listing query in `sql` (`[oldest, newest]`, by the end the limit keeps), narrowed
-    /// to `scope`, and reads each row as an entry by `read_entry`.
-    fn list_entries<E: ListEntry>(
+    /// to `scope`, and reads each row as an `E`.
+    fn list_entries<E: ListEntry + FromRow>(
         &self,
         sql: [&str; 2],
         scope: &ReceiverScope,
         filter: &ListFilter,
-        read_entry: fn(&Row<'_>) -> Result<E>,
     ) -> Result<Listing<E>> {
         let after = self.full_id_of(&filter.after, IdArgument::After)?;
         let before = self.full_id_of(&filter.before, IdArgument::Before)?;
@@ -324,7 +322,7 @@ impl Store {
         let mut entries = Vec::new();
         while let Some(row) = rows.next()? {
             matched = row.get("matched")?;
-            entries.push(read_entry(row)?);
+            entries.push(E::from_row(row)?);
         }
         let count = matched - entries.len();
         // A limit is at least 1, so a listing that left Messages out kept at least one.
@@ -365,17 +363,6 @@ impl Inbox<'_> {
                 states,
             },
             filter,
-            |row| {
-                let StoredTime(state_changed_at) = row.get("delivery_changed_at")?;
-                Ok(InboxEntry {
-                    message: message_from_row::<Name, _>(row)?,
-                    delivery: Delivery {
-                        receiver: row.get("delivery_receiver")?,
-                        state: row.get("delivery_state")?,
-                        state_changed_at,
-                    },
-                })
-            },
         )
     }
 
@@ -443,24 +430,56 @@ fn one_of<T>(
     }
 }
 
+/// A type one row of a query reads as.
+trait FromRow: Sized {
+    fn from_row(row: &Row<'_>) -> Result<Self>;
+}
+
+/// A per-Receiver type of a Message, with the `Shape` the query aggregates it as into a JSON
+/// array.
+trait Stored: Sized {
+    type Shape: DeserializeOwned + Into<Self>;
+}
+
+impl Stored for Name {
+    type Shape = Name;
+}
+
+impl Stored for Delivery {
+    type Shape = StoredDelivery;
+}
+
 /// The Message a row of `select_message!` holds, one `R` per Receiver, each converted from the
-/// `S` the query aggregates into a JSON array.
-fn message_from_row<S, R>(row: &Row<'_>) -> Result<Message<R>>
-where
-    S: DeserializeOwned,
-    R: From<S>,
-{
-    let Json(stored): Json<Vec<S>> = row.get("per_receiver")?;
-    let StoredTime(created_at) = row.get("created_at")?;
-    Ok(Message {
-        id: row.get("id")?,
-        sender: row.get("sender")?,
-        per_receiver: stored.into_iter().map(R::from).collect(),
-        subject: row.get("subject")?,
-        body: row.get("body")?,
-        parent: row.get("parent")?,
-        created_at,
-    })
+/// `R::Shape` the query aggregates into a JSON array.
+impl<R: Stored> FromRow for Message<R> {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        let Json(stored): Json<Vec<R::Shape>> = row.get("per_receiver")?;
+        let StoredTime(created_at) = row.get("created_at")?;
+        Ok(Self {
+            id: row.get("id")?,
+            sender: row.get("sender")?,
+            per_receiver: stored.into_iter().map(Into::into).collect(),
+            subject: row.get("subject")?,
+            body: row.get("body")?,
+            parent: row.get("parent")?,
+            created_at,
+        })
+    }
+}
+
+/// A row of the Inbox listing: the Message and this Receiver's Delivery of it.
+impl FromRow for InboxEntry {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        let StoredTime(state_changed_at) = row.get("delivery_changed_at")?;
+        Ok(Self {
+            message: Message::from_row(row)?,
+            delivery: Delivery {
+                receiver: row.get("delivery_receiver")?,
+                state: row.get("delivery_state")?,
+                state_changed_at,
+            },
+        })
+    }
 }
 
 /// A column holding JSON that a query aggregates, read as `T`; JSON that does not read as `T`
