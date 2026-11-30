@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
-use common::{command_in, create, stderr, stdout, TempFolder};
+use common::{assert_refusal, command_in, create, stderr, stdout, TempFolder};
 use serde_json::Value;
 
 /// Asserts that `output` is a failure with nothing on standard output and `expected` in the
@@ -23,19 +23,6 @@ fn assert_rejected(output: &Output, expected: &str) {
         "stderr lacks {expected:?}: {}",
         stderr(output)
     );
-}
-
-/// Asserts that the error text tells the caller where to look next: the usage line and the
-/// `--help` pointer.
-fn assert_says_what_to_do_next(output: &Output) {
-    let error = stderr(output);
-    assert!(error.contains("Usage:"), "stderr lacks Usage: {error}");
-    assert!(error.contains("--help"), "stderr lacks --help: {error}");
-}
-
-/// Asserts that `output` exits with status 2, as clap does for an argument mistake.
-fn assert_exits_as_an_argument_mistake(output: &Output) {
-    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(output));
 }
 
 /// Runs `snailbox create` with `args` and `input` on standard input.
@@ -84,8 +71,7 @@ fn create_without_from_fails_and_says_what_to_do_next() {
     let output = run_create(home.path(), &without("--from"), b"");
 
     assert_rejected(&output, "--from");
-    assert_says_what_to_do_next(&output);
-    assert_exits_as_an_argument_mistake(&output);
+    assert_refusal(&output);
 }
 
 #[test]
@@ -109,8 +95,7 @@ fn create_without_to_fails_and_says_what_to_do_next() {
     let output = run_create(home.path(), &without("--to"), b"");
 
     assert_rejected(&output, "--to");
-    assert_says_what_to_do_next(&output);
-    assert_exits_as_an_argument_mistake(&output);
+    assert_refusal(&output);
 }
 
 #[test]
@@ -120,8 +105,7 @@ fn create_without_subject_fails_and_says_what_to_do_next() {
     let output = run_create(home.path(), &without("--subject"), b"");
 
     assert_rejected(&output, "--subject");
-    assert_says_what_to_do_next(&output);
-    assert_exits_as_an_argument_mistake(&output);
+    assert_refusal(&output);
 }
 
 #[test]
@@ -142,8 +126,7 @@ fn create_rejects_a_blank_sender_or_receiver() {
 
         assert_rejected(&output, flag);
         assert_rejected(&output, "the name is blank; give a name");
-        assert_rejected(&output, "--help");
-        assert_exits_as_an_argument_mistake(&output);
+        assert_refusal(&output);
     }
 }
 
@@ -158,8 +141,7 @@ fn create_rejects_a_blank_subject_and_stores_nothing() {
 
         assert_rejected(&output, "the subject is blank; give a subject");
         assert_rejected(&output, "--subject");
-        assert_rejected(&output, "--help");
-        assert_exits_as_an_argument_mistake(&output);
+        assert_refusal(&output);
     }
     let listing = common::snailbox(home.path(), &["list"]);
     assert!(stdout(&listing).is_empty(), "stored: {}", stdout(&listing));
@@ -260,8 +242,7 @@ fn create_rejects_an_empty_body_file() {
     );
 
     assert_rejected(&output, "is empty or blank");
-    assert_exits_as_an_argument_mistake(&output);
-    assert_says_what_to_do_next(&output);
+    assert_refusal(&output);
 }
 
 #[test]
@@ -278,8 +259,7 @@ fn create_rejects_a_body_file_of_only_whitespace() {
     );
 
     assert_rejected(&output, "is empty or blank");
-    assert_exits_as_an_argument_mistake(&output);
-    assert_says_what_to_do_next(&output);
+    assert_refusal(&output);
 }
 
 #[test]
@@ -310,8 +290,7 @@ fn create_rejects_empty_standard_input() {
     let output = run_create(home.path(), &with(&["--stdin"]), b"");
 
     assert_rejected(&output, "standard input is empty or blank");
-    assert_exits_as_an_argument_mistake(&output);
-    assert_says_what_to_do_next(&output);
+    assert_refusal(&output);
 }
 
 #[test]
@@ -321,8 +300,7 @@ fn create_rejects_standard_input_of_only_whitespace() {
     let output = run_create(home.path(), &with(&["--stdin"]), b"\n \t\n");
 
     assert_rejected(&output, "standard input is empty or blank");
-    assert_exits_as_an_argument_mistake(&output);
-    assert_says_what_to_do_next(&output);
+    assert_refusal(&output);
 }
 
 #[test]
