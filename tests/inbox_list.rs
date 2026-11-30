@@ -263,11 +263,10 @@ fn an_unknown_state_is_refused_while_parsing_arguments() {
 
     let error = refused_inbox_list(&home, &["--as", "bob", "--state", "deleted"]);
 
-    assert!(
-        error.starts_with(
-            "error: invalid value 'deleted' for '--state <STATE>': deleted is not a Delivery state"
-        ),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        "error: invalid value 'deleted' for '--state <STATE>': deleted is not a Delivery state\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -343,11 +342,10 @@ fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
 
     let zero = refused_inbox_list(&home, &["--as", "bob", "--limit", "0"]);
 
-    assert!(
-        zero.starts_with(
-            "error: invalid value '0' for '--limit <N>': the limit must be at least 1"
-        ),
-        "stderr was {zero}"
+    assert_eq!(
+        zero,
+        "error: invalid value '0' for '--limit <N>': the limit must be at least 1\n\n\
+         For more information, try '--help'.\n"
     );
     for flag in [
         "--after",
@@ -375,12 +373,11 @@ fn a_limit_that_is_not_a_number_is_refused_with_the_reason() {
 
     let not_a_number = refused_inbox_list(&home, &["--as", "bob", "--limit", "many"]);
 
-    assert!(
-        not_a_number.starts_with(
-            "error: invalid value 'many' for '--limit <N>': the limit is not a number: invalid \
-             digit found in string\n"
-        ),
-        "stderr was {not_a_number}"
+    assert_eq!(
+        not_a_number,
+        "error: invalid value 'many' for '--limit <N>': the limit is not a number: invalid digit \
+         found in string\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -486,9 +483,11 @@ fn inbox_list_has_no_to_flag() {
 
     let error = refused_inbox_list(&home, &["--as", "bob", "--to", "carol"]);
 
-    assert!(
-        error.starts_with("error: unexpected argument '--to' found"),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        "error: unexpected argument '--to' found\n\n\
+         Usage: snailbox inbox list --as <NAME>\n\n\
+         For more information, try '--help'.\n"
     );
 }
 
@@ -499,15 +498,16 @@ fn a_missing_or_blank_as_is_refused() {
     let missing = refused_inbox_list(&home, &[]);
     let blank = refused_inbox_list(&home, &["--as", "  "]);
 
-    assert!(
-        missing.starts_with(
-            "error: the following required arguments were not provided:\n  --as <NAME>\n"
-        ),
-        "stderr was {missing}"
+    assert_eq!(
+        missing,
+        "error: the following required arguments were not provided:\n  --as <NAME>\n\n\
+         Usage: snailbox inbox list --as <NAME>\n\n\
+         For more information, try '--help'.\n"
     );
-    assert!(
-        blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
-        "stderr was {blank}"
+    assert_eq!(
+        blank,
+        "error: invalid value '  ' for '--as <NAME>': the name is blank; give a name\n\n\
+         For more information, try '--help'.\n"
     );
 }
 

@@ -121,13 +121,13 @@ fn a_prefix_that_matches_several_messages_marks_nothing_and_lists_them() {
 
     let error = failed_mark(&home, "read", &["--as", "bob", &other, &first_character]);
 
-    assert!(
-        error.starts_with(&format!(
-            "snailbox: the id prefix {first_character} matches several Messages:\n"
-        )) && error.contains(&earlier)
-            && error.contains(&later)
-            && error.ends_with("\ngive more characters of the id to pick one\n"),
-        "stderr was {error}"
+    assert_eq!(
+        error,
+        format!(
+            "snailbox: the id prefix {first_character} matches several Messages:\n\
+             {earlier}\n{later}\n\
+             give more characters of the id to pick one\n"
+        )
     );
     assert_eq!(state(&home, &other, "bob"), "unread");
     assert_eq!(state(&home, &earlier, "bob"), "unread");
@@ -208,15 +208,20 @@ fn a_missing_or_blank_as_is_refused_and_marks_nothing() {
         let missing = refused_arguments(&home, &["inbox", verb, &id]);
         let blank = refused_arguments(&home, &["inbox", verb, "--as", "  ", &id]);
 
-        assert!(
-            missing.starts_with(
-                "error: the following required arguments were not provided:\n  --as <NAME>\n"
+        assert_eq!(
+            missing,
+            format!(
+                "error: the following required arguments were not provided:\n  --as <NAME>\n\n\
+                 Usage: snailbox inbox {verb} --as <NAME> <ID>...\n\n\
+                 For more information, try '--help'.\n"
             ),
-            "stderr of {verb} was {missing}"
+            "stderr of {verb}"
         );
-        assert!(
-            blank.starts_with("error: invalid value '  ' for '--as <NAME>': the name is blank"),
-            "stderr of {verb} was {blank}"
+        assert_eq!(
+            blank,
+            "error: invalid value '  ' for '--as <NAME>': the name is blank; give a name\n\n\
+             For more information, try '--help'.\n",
+            "stderr of {verb}"
         );
     }
     assert_eq!(state(&home, &id, "bob"), "unread");
