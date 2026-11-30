@@ -307,6 +307,12 @@ impl fmt::Display for Delivery {
     }
 }
 
+impl Serialize for Delivery {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DeliveryOutput::from(self).serialize(serializer)
+    }
+}
+
 /// A Message with the Delivery of it that `inbox list` found for one Receiver.
 pub struct InboxEntry {
     pub message: ListedMessage,
@@ -342,6 +348,8 @@ fn local_time(time: DateTime<Utc>) -> impl fmt::Display {
     time.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S %:z")
 }
 
+/// `time` as RFC 3339 in UTC, at whole seconds: snailbox stores whole seconds, so nothing is
+/// dropped from a time it wrote, but a hand-edited Store time with a fraction prints without it.
 fn rfc3339_utc(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
@@ -397,6 +405,62 @@ struct InboxEntryOutput<'a> {
     to: &'a [Name],
 }
 
+impl<'a> From<&'a Delivery> for DeliveryOutput<'a> {
+    fn from(delivery: &'a Delivery) -> Self {
+        Self {
+            state: delivery.state,
+            state_changed_at: rfc3339_utc(delivery.state_changed_at),
+            to: &delivery.receiver,
+        }
+    }
+}
+
+impl<'a> From<&'a ShownMessage> for ShownMessageOutput<'a> {
+    fn from(message: &'a ShownMessage) -> Self {
+        Self {
+            body: message.body.as_deref(),
+            created_at: rfc3339_utc(message.created_at),
+            deliveries: message
+                .per_receiver
+                .iter()
+                .map(DeliveryOutput::from)
+                .collect(),
+            from: &message.sender,
+            id: &message.id,
+            parent: message.parent.as_ref(),
+            subject: &message.subject,
+            to: message.per_receiver.iter().map(|d| &d.receiver).collect(),
+        }
+    }
+}
+
+impl<'a> From<&'a ListedMessage> for ListedMessageOutput<'a> {
+    fn from(message: &'a ListedMessage) -> Self {
+        Self {
+            created_at: rfc3339_utc(message.created_at),
+            from: &message.sender,
+            id: &message.id,
+            subject: &message.subject,
+            to: &message.per_receiver,
+        }
+    }
+}
+
+impl<'a> From<&'a InboxEntry> for InboxEntryOutput<'a> {
+    fn from(entry: &'a InboxEntry) -> Self {
+        let message = &entry.message;
+        Self {
+            created_at: rfc3339_utc(message.created_at),
+            from: &message.sender,
+            id: &message.id,
+            state: entry.delivery.state,
+            state_changed_at: rfc3339_utc(entry.delivery.state_changed_at),
+            subject: &message.subject,
+            to: &message.per_receiver,
+        }
+    }
+}
+
 impl fmt::Display for ShownMessage {
     /// Header lines (with a `Parent:` line after `Subject:` for a Reply), then a blank line and
     /// the body when there is one, each line ending in a line feed. `To:` holds one line per
@@ -427,25 +491,7 @@ impl fmt::Display for ShownMessage {
 
 impl Serialize for ShownMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ShownMessageOutput {
-            body: self.body.as_deref(),
-            created_at: rfc3339_utc(self.created_at),
-            deliveries: self
-                .per_receiver
-                .iter()
-                .map(|delivery| DeliveryOutput {
-                    state: delivery.state,
-                    state_changed_at: rfc3339_utc(delivery.state_changed_at),
-                    to: &delivery.receiver,
-                })
-                .collect(),
-            from: &self.sender,
-            id: &self.id,
-            parent: self.parent.as_ref(),
-            subject: &self.subject,
-            to: self.per_receiver.iter().map(|d| &d.receiver).collect(),
-        }
-        .serialize(serializer)
+        ShownMessageOutput::from(self).serialize(serializer)
     }
 }
 
@@ -481,14 +527,7 @@ impl fmt::Display for ListedMessage {
 
 impl Serialize for ListedMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ListedMessageOutput {
-            created_at: rfc3339_utc(self.created_at),
-            from: &self.sender,
-            id: &self.id,
-            subject: &self.subject,
-            to: &self.per_receiver,
-        }
-        .serialize(serializer)
+        ListedMessageOutput::from(self).serialize(serializer)
     }
 }
 
@@ -515,17 +554,7 @@ impl fmt::Display for InboxEntry {
 
 impl Serialize for InboxEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let message = &self.message;
-        InboxEntryOutput {
-            created_at: rfc3339_utc(message.created_at),
-            from: &message.sender,
-            id: &message.id,
-            state: self.delivery.state,
-            state_changed_at: rfc3339_utc(self.delivery.state_changed_at),
-            subject: &message.subject,
-            to: &message.per_receiver,
-        }
-        .serialize(serializer)
+        InboxEntryOutput::from(self).serialize(serializer)
     }
 }
 
