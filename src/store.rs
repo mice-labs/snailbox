@@ -435,7 +435,7 @@ trait FromRow: Sized {
     fn from_row(row: &Row<'_>) -> Result<Self>;
 }
 
-/// A type the Store keeps as `Shape`, which converts into it.
+/// A type a query reads as `Shape`, which converts into it.
 trait Stored: Sized {
     type Shape: Into<Self>;
 }
