@@ -1,7 +1,7 @@
 //! `inbox list --as <name>` lists the Messages with a Delivery for that name, oldest stored
-//! first, each with its Delivery state and the time that state last changed; `--state` narrows
-//! the Deliveries before the limit applies. Each test runs the built binary against a temporary
-//! `SNAILBOX_HOME`.
+//! first and the name's own Messages to itself among them, each with its Delivery state and
+//! the time that state last changed; `--state` narrows the Deliveries before the limit
+//! applies. Each test runs the built binary against a temporary `SNAILBOX_HOME`.
 
 mod common;
 
@@ -80,6 +80,24 @@ fn it_lists_only_the_messages_with_a_delivery_for_the_name_oldest_first() {
 
     assert_eq!(subjects(&home, &["--as", "bob"]), ["one", "three", "four"]);
     assert_eq!(subjects(&home, &["--as", "carol"]), ["two", "three"]);
+}
+
+#[test]
+fn a_message_its_sender_addressed_to_themselves_is_in_their_inbox_unread_and_markable() {
+    let home = TempFolder::new("inbox-list-to-self");
+    let id = store_message(&home, "alice", &["alice"], "note to self");
+
+    let before = listed(&home, &["--as", "alice"]);
+    assert_eq!(subjects_of(&before), ["note to self"]);
+    assert_eq!(before["messages"][0]["id"], id.as_str());
+    assert_eq!(before["messages"][0]["state"], "unread");
+
+    mark(&home, "read", "alice", &[&id]);
+
+    assert_eq!(
+        subjects(&home, &["--as", "alice", "--state", "read"]),
+        ["note to self"]
+    );
 }
 
 #[test]
