@@ -435,23 +435,23 @@ trait FromRow: Sized {
     fn from_row(row: &Row<'_>) -> Result<Self>;
 }
 
-/// A per-Receiver type of a Message, with the `Shape` the query aggregates it as into a JSON
-/// array.
-trait Stored: Sized {
+/// What a Message holds once per Receiver. The query aggregates these into a JSON array of
+/// `Shape`, which converts into `Self`.
+trait PerReceiver: Sized {
     type Shape: DeserializeOwned + Into<Self>;
 }
 
-impl Stored for Name {
+impl PerReceiver for Name {
     type Shape = Name;
 }
 
-impl Stored for Delivery {
+impl PerReceiver for Delivery {
     type Shape = StoredDelivery;
 }
 
 /// The Message a row of `select_message!` holds, one `R` per Receiver, each converted from the
 /// `R::Shape` the query aggregates into a JSON array.
-impl<R: Stored> FromRow for Message<R> {
+impl<R: PerReceiver> FromRow for Message<R> {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         let Json(stored): Json<Vec<R::Shape>> = row.get("per_receiver")?;
         let StoredTime(created_at) = row.get("created_at")?;
