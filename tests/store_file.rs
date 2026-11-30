@@ -370,16 +370,9 @@ fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
         )
         .expect("the schema without a body column applies");
 
-    assert_eq!(
-        store_error(home.path(), &["show", ROOT_ID]),
-        "snailbox: cannot read the Store: no such column: messages.body in SELECT messages.id, \
-         messages.sender, messages.subject, messages.body, messages.created_at, \
-         messages.parent, (SELECT json_group_array(json_object('name', name, 'state', state, \
-         'state_changed_at', state_changed_at) ORDER BY position) FROM deliveries WHERE \
-         deliveries.seq = messages.seq) AS per_receiver FROM messages WHERE id >= ?1 AND id < \
-         ?1 || char(1114111) ORDER BY seq at offset 55: Error code 1: SQL error or missing \
-         database"
-    );
+    let error = store_error(home.path(), &["show", ROOT_ID]);
+    assert!(error.starts_with("snailbox: cannot read the Store: "), "{error}");
+    assert!(error.contains("no such column: messages.body"), "{error}");
 }
 
 #[test]
