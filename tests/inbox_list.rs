@@ -264,6 +264,43 @@ fn the_filters_of_list_apply_to_the_inbox() {
 }
 
 #[test]
+fn state_combined_with_from_keeps_only_that_senders_deliveries_in_the_state() {
+    let (home, _) = home_with_mixed_states("inbox-list-state-from");
+    store_message(&home, "erin", &["bob"], "five");
+    let six = store_message(&home, "erin", &["bob"], "six");
+    mark(&home, "read", "bob", &[&six]);
+
+    assert_eq!(
+        subjects(&home, &["--as", "bob", "--from", "erin", "--state", "read"]),
+        ["six"]
+    );
+    assert_eq!(
+        subjects(&home, &["--as", "bob", "--from", "alice", "--state", "unread"]),
+        ["four"]
+    );
+}
+
+#[test]
+fn state_combined_with_before_keeps_only_the_older_deliveries_in_the_state() {
+    let (home, ids) = home_with_mixed_states("inbox-list-state-before");
+
+    assert_eq!(
+        subjects(
+            &home,
+            &["--as", "bob", "--state", "read", "--before", &ids[3][..8]]
+        ),
+        ["one"]
+    );
+    assert_eq!(
+        subjects(
+            &home,
+            &["--as", "bob", "--state", "archived", "--before", &ids[3][..8]]
+        ),
+        ["three"]
+    );
+}
+
+#[test]
 fn a_zero_limit_and_an_unknown_cursor_are_refused_as_list_refuses_them() {
     let (home, _) = home_with_mixed_states("inbox-list-refusals");
 
