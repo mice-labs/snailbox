@@ -57,8 +57,8 @@ impl fmt::Display for MessageId {
     }
 }
 
-// The standard library gives no type an `AsRef` of itself, so code generic over "has a Message
-// id" needs this to take a bare id.
+// The standard library has no blanket `impl<T> AsRef<T> for T`, so code generic over "has a
+// Message id" needs this impl to take a bare id.
 impl AsRef<MessageId> for MessageId {
     fn as_ref(&self) -> &MessageId {
         self
