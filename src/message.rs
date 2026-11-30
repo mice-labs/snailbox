@@ -57,6 +57,14 @@ impl fmt::Display for MessageId {
     }
 }
 
+// The standard library gives no type an `AsRef` of itself, so code generic over "has a Message
+// id" needs this to take a bare id.
+impl AsRef<MessageId> for MessageId {
+    fn as_ref(&self) -> &MessageId {
+        self
+    }
+}
+
 impl std::str::FromStr for MessageId {
     type Err = InvalidValue;
 
@@ -329,6 +337,13 @@ pub struct Message<R> {
     pub body: Option<String>,
     pub parent: Option<MessageId>,
     pub created_at: DateTime<Utc>,
+}
+
+/// A Message lends out its own id, never its parent's.
+impl<R> AsRef<MessageId> for Message<R> {
+    fn as_ref(&self) -> &MessageId {
+        &self.id
+    }
 }
 
 /// A Message with only its Receivers' names, as `list` and `inbox list` read it.

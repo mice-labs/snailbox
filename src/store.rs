@@ -233,7 +233,7 @@ impl Store {
         let matches = statement
             .query_and_then([prefix.as_str()], ShownMessage::from_row)?
             .collect::<Result<Vec<_>>>()?;
-        one_of(prefix, argument, matches, |message| message.id)
+        one_of(prefix, argument, matches)
     }
 
     /// `resolve` for the id alone, read by `RESOLVE_ID_SQL`, which loads no Message body or
@@ -243,7 +243,7 @@ impl Store {
         let ids = statement
             .query_map([prefix.as_str()], |row| row.get("id"))?
             .collect::<rusqlite::Result<Vec<MessageId>>>()?;
-        one_of(prefix, argument, ids, std::convert::identity)
+        one_of(prefix, argument, ids)
     }
 
     /// The full id of the Message `prefix` names, or none when there is no `prefix`; fails as
@@ -409,13 +409,12 @@ impl Inbox<'_> {
 }
 
 /// The one of `matches` that the id prefix `prefix`, which `argument` gave, names: fails when
-/// none does, or when several do, listing their ids as `id_of` gives them. Both resolvers decide
-/// 0, 1 or several here.
-fn one_of<T>(
+/// none does, or when several do, listing the ids they lend. Both resolvers decide 0, 1 or
+/// several here.
+fn one_of<T: AsRef<MessageId>>(
     prefix: &IdPrefix,
     argument: IdArgument,
     mut matches: Vec<T>,
-    id_of: impl Fn(T) -> MessageId,
 ) -> Result<T> {
     match matches.len() {
         0 => Err(StoreError::NoMessage {
@@ -425,7 +424,7 @@ fn one_of<T>(
         1 => Ok(matches.remove(0)),
         _ => Err(StoreError::SeveralMessages {
             prefix: prefix.clone(),
-            ids: matches.into_iter().map(id_of).collect(),
+            ids: matches.iter().map(|found| found.as_ref().clone()).collect(),
         }),
     }
 }
