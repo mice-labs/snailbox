@@ -371,7 +371,10 @@ fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
         .expect("the schema without a body column applies");
 
     let error = store_error(home.path(), &["show", ROOT_ID]);
-    assert!(error.starts_with("snailbox: cannot read the Store: "), "{error}");
+    assert!(
+        error.starts_with("snailbox: cannot read the Store: "),
+        "{error}"
+    );
     assert!(error.contains("no such column: messages.body"), "{error}");
 }
 
