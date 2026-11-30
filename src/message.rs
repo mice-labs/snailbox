@@ -292,6 +292,21 @@ pub struct Delivery {
     pub state_changed_at: DateTime<Utc>,
 }
 
+impl fmt::Display for Delivery {
+    /// The Receiver, then the Delivery state and the time that state was set, as `show` lists
+    /// it. The time is in the machine's local time zone, which chrono reads from `TZ` or else
+    /// the system setting.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} ({} since {})",
+            self.receiver,
+            self.state,
+            local_time(self.state_changed_at)
+        )
+    }
+}
+
 /// A Message with the Delivery of it that `inbox list` found for one Receiver.
 pub struct InboxEntry {
     pub message: ListedMessage,
@@ -385,20 +400,13 @@ struct InboxEntryOutput<'a> {
 impl fmt::Display for ShownMessage {
     /// Header lines (with a `Parent:` line after `Subject:` for a Reply), then a blank line and
     /// the body when there is one, each line ending in a line feed. `To:` holds one line per
-    /// Receiver with its Delivery state and the time that state was set. Times are in the
-    /// machine's local time zone, which chrono reads from `TZ` or else the system setting.
+    /// Delivery, as its `Display` writes it. Times are in the machine's local time zone, which
+    /// chrono reads from `TZ` or else the system setting.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let to = self
             .per_receiver
             .iter()
-            .map(|delivery| {
-                format!(
-                    "{} ({} since {})",
-                    delivery.receiver,
-                    delivery.state,
-                    local_time(delivery.state_changed_at)
-                )
-            })
+            .map(Delivery::to_string)
             .collect::<Vec<_>>()
             .join("\n          ");
         write!(
