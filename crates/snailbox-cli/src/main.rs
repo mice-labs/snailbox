@@ -187,6 +187,18 @@ struct MarkArgs {
     prefixes: Vec<IdPrefix>,
 }
 
+impl MarkArgs {
+    /// The checked command that marks these Deliveries with `state`, which `inbox read`,
+    /// `inbox archive` and `inbox unread` each fix; clap has already checked every argument, so nothing can fail.
+    fn into_checked(self, state: DeliveryState) -> CheckedCommand {
+        CheckedCommand::Mark {
+            receiver: self.receiver,
+            state,
+            prefixes: self.prefixes,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum InboxCommand {
     /// List a Receiver's Inbox in sequence-number order, oldest first
@@ -339,8 +351,8 @@ fn open_sqlite_store() -> Result<SqliteStore, CliError> {
     Ok(SqliteStore::open(&store_location::store_folder()?)?)
 }
 
-/// A command whose arguments have all been checked, with its body read and its filter built:
-/// what is left to do needs only the Store.
+/// A command whose arguments have all been checked, with its body read, its filter built and,
+/// for `create`, its Idempotency key picked: what is left to do needs only the Store.
 enum CheckedCommand {
     Create {
         key: IdempotencyKey,
@@ -368,16 +380,6 @@ enum CheckedCommand {
     },
 }
 
-impl MarkArgs {
-    fn into_checked(self, state: DeliveryState) -> CheckedCommand {
-        CheckedCommand::Mark {
-            receiver: self.receiver,
-            state,
-            prefixes: self.prefixes,
-        }
-    }
-}
-
 /// Runs `command` in three steps: `validate` checks it, then the SQLite Store is opened, then
 /// `execute` runs the checked command on it. A usage error or an unreadable body stops `run`
 /// before the Store is opened, so it creates no Store folder or file.
@@ -388,7 +390,8 @@ fn run(command: Command) -> Result<(), CliError> {
 }
 
 /// Checks `command` without the Store: its Receivers checked, its body read (from a file or
-/// standard input where it names one) and its filter built.
+/// standard input where it names one), its filter built and, for `create`, its Idempotency key
+/// picked (the `--key` given, else a new random one).
 fn validate(command: Command) -> Result<CheckedCommand, CliError> {
     Ok(match command {
         Command::Create {

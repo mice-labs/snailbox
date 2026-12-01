@@ -5,7 +5,7 @@
 //! read modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
 //! and in a folder that already exists with mode 755 the database file snailbox creates is
 //! 600 while the folder keeps 755. A `create` refused as a usage error, a repeated `--to`, exits
-//! with status 2 and leaves no Store folder behind.
+//! with status 2 naming the repeated Receiver and leaves no Store folder behind.
 
 mod common;
 
@@ -13,7 +13,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use common::{
-    bare_command, create, create_with, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME,
+    assert_refusal, bare_command, create, create_with, snailbox, stderr, stdout, TempFolder,
+    DATABASE_FILE_NAME,
 };
 
 const NEW_MESSAGE: [&str; 6] = ["--from", "alice", "--to", "bob", "--subject", "hello"];
@@ -200,11 +201,10 @@ fn a_repeated_receiver_exits_2_and_creates_no_store_folder() {
         ],
     );
 
-    assert_eq!(
-        output.status.code(),
-        Some(2),
-        "stderr was {}",
-        stderr(&output)
+    let error = assert_refusal(&output);
+    assert!(
+        error.starts_with("error: --to names bob more than once;"),
+        "stderr was {error}"
     );
     assert!(
         !folder.exists(),

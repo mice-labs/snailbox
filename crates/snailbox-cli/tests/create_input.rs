@@ -1,7 +1,8 @@
 //! `create` rejects a Message missing its Sender, Receiver or subject, or giving one of them a
 //! blank name or subject, takes its body from `--body`, `--body-file` or `--stdin` (at most
 //! one), and refuses an empty `--body` and an empty or blank body file or standard input as
-//! argument mistakes, while a body file it cannot read fails with exit status 1. Each test runs
+//! argument mistakes, while a body file it cannot read fails with exit status 1 and makes no Store database
+//! file. Each test runs
 //! the built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
-use common::{assert_refusal, command_in, create, stderr, stdout, TempFolder};
+use common::{assert_refusal, command_in, create, stderr, stdout, TempFolder, DATABASE_FILE_NAME};
 use serde_json::Value;
 
 /// Asserts that `output` is a failure with nothing on standard output and `expected` in the
@@ -318,7 +319,7 @@ fn create_rejects_an_empty_body_and_stores_nothing() {
 }
 
 #[test]
-fn create_rejects_a_missing_body_file_and_says_which() {
+fn create_rejects_a_missing_body_file_says_which_and_opens_no_store() {
     let home = TempFolder::new("missing-file");
 
     let output = run_create(
@@ -328,6 +329,10 @@ fn create_rejects_a_missing_body_file_and_says_which() {
     );
 
     assert_rejected(&output, "/nonexistent/snailbox-body.txt");
+    assert!(
+        !home.path().join(DATABASE_FILE_NAME).exists(),
+        "a create with an unreadable body made the Store's database file"
+    );
 }
 
 #[test]
