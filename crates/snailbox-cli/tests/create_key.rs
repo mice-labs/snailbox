@@ -1,12 +1,16 @@
 //! `create --key` takes an Idempotency key: run again with the same key and content it prints
 //! the stored Message's id and stores nothing more; with other content it is refused with exit
 //! status 1 and stores nothing; a blank key is refused as an argument mistake; and the key
-//! appears in no output of `show`, `list` or `inbox list`, text or JSON. Each test runs the built
-//! binary against its own temporary `SNAILBOX_STORE`.
+//! appears in no output of `show`, `list` or `inbox list`, text or JSON, nor does the content
+//! fingerprint the Store keeps to decide a repeat. Each test runs the built binary against its
+//! own temporary `SNAILBOX_STORE`.
 
 mod common;
 
-use common::{create, failed, listed_ids, snailbox, stderr, stdout, TempFolder};
+use common::{
+    create, failed, listed_ids, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME,
+};
+use rusqlite::Connection;
 
 const KEY: &str = "retry-key-7f3a";
 
@@ -75,37 +79,67 @@ fn create_refuses_a_blank_key_and_stores_nothing() {
     assert_eq!(listed_ids(&home, &[]), Vec::<String>::new());
 }
 
-#[test]
-fn the_key_appears_in_no_output_of_show_list_or_inbox_list() {
-    let home = TempFolder::new("key-hidden");
-    let id = create(home.path(), &LUNCH);
+/// The standard output of each read of the Message `id`, `show`, `list` and `inbox list`, in
+/// text and in JSON, failing the test unless each succeeds and prints the Message.
+fn every_read_of(home: &TempFolder, id: &str) -> Vec<(String, String)> {
     let reads: [&[&str]; 6] = [
-        &["show", &id],
-        &["show", &id, "--json"],
+        &["show", id],
+        &["show", id, "--json"],
         &["list"],
         &["list", "--json"],
         &["inbox", "list", "--as", "bob"],
         &["inbox", "list", "--as", "bob", "--json"],
     ];
+    reads
+        .iter()
+        .map(|args| {
+            let output = snailbox(home.path(), args);
+            assert!(
+                output.status.success(),
+                "{args:?} failed: {}",
+                stderr(&output)
+            );
+            let printed = stdout(&output);
+            assert!(
+                printed.contains(&id[..8]),
+                "{args:?} did not print the Message: {printed}"
+            );
+            (format!("{args:?}"), printed)
+        })
+        .collect()
+}
 
-    for args in reads {
-        let output = snailbox(home.path(), args);
+#[test]
+fn the_key_appears_in_no_output_of_show_list_or_inbox_list() {
+    let home = TempFolder::new("key-hidden");
+    let id = create(home.path(), &LUNCH);
 
-        assert!(
-            output.status.success(),
-            "{args:?} failed: {}",
-            stderr(&output)
-        );
-        assert!(
-            stdout(&output).contains(&id[..8]),
-            "{args:?} did not print the Message: {}",
-            stdout(&output)
-        );
-        assert!(
-            !stdout(&output).contains(KEY),
-            "{args:?} printed the key: {}",
-            stdout(&output)
-        );
+    for (read, printed) in every_read_of(&home, &id) {
+        assert!(!printed.contains(KEY), "{read} printed the key: {printed}");
     }
     assert!(failed(&home, &["show", KEY]).contains("no Message has an id starting with"));
+}
+
+// The fingerprint is read from the database file, the only place it shows, to look for it in
+// either letter case of hex.
+#[test]
+fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
+    let home = TempFolder::new("fingerprint-hidden");
+    let id = create(home.path(), &LUNCH);
+    let fingerprint: String = Connection::open(home.path().join(DATABASE_FILE_NAME))
+        .expect("the database file opens")
+        .query_row(
+            "SELECT lower(hex(fingerprint)) AS hex FROM messages",
+            [],
+            |row| row.get("hex"),
+        )
+        .expect("the fingerprint reads");
+
+    for (read, printed) in every_read_of(&home, &id) {
+        let printed = printed.to_lowercase();
+        assert!(
+            !printed.contains("fingerprint") && !printed.contains(&fingerprint),
+            "{read} printed the fingerprint: {printed}"
+        );
+    }
 }

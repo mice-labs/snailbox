@@ -30,6 +30,7 @@ const SCHEMA_WITHOUT_INDEXES: &str = "
         seq             INTEGER PRIMARY KEY AUTOINCREMENT,
         id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
         idempotency_key TEXT NOT NULL UNIQUE,
+        fingerprint     BLOB NOT NULL,
         sender          TEXT NOT NULL,
         subject         TEXT NOT NULL,
         body            TEXT,
@@ -68,9 +69,11 @@ fn write_store_without_indexes(home: &Path, created_at: &str) {
     connection
         .execute_batch(&format!(
             "INSERT INTO messages
-                 (id, idempotency_key, sender, subject, body, created_at, parent) VALUES
-                 ('{ROOT_ID}', 'k1', 'alice', 'root', NULL, '{created_at}', NULL),
-                 ('{REPLY_ID}', 'k2', 'bob', 'reply', 'ok', '{created_at}', '{ROOT_ID}');
+                 (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
+             VALUES
+                 ('{ROOT_ID}', 'k1', zeroblob(32), 'alice', 'root', NULL, '{created_at}', NULL),
+                 ('{REPLY_ID}', 'k2', zeroblob(32), 'bob', 'reply', 'ok', '{created_at}',
+                  '{ROOT_ID}');
              INSERT INTO deliveries (seq, position, name, state, state_changed_at) VALUES
                  (1, 0, 'bob', 'unread', '{STATE_CHANGED_AT}'),
                  (2, 0, 'alice', 'unread', '{STATE_CHANGED_AT}');"
@@ -202,8 +205,10 @@ fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
     connection
         .execute_batch(
             "INSERT INTO messages
-                 (id, idempotency_key, sender, subject, body, created_at, parent) VALUES
-                 ('not-an-id', 'k1', 'alice', 'root', NULL, '2026-11-26T01:02:03Z', NULL);",
+                 (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
+             VALUES
+                 ('not-an-id', 'k1', zeroblob(32), 'alice', 'root', NULL, '2026-11-26T01:02:03Z',
+                  NULL);",
         )
         .expect("the row inserts");
 
@@ -410,9 +415,11 @@ fn a_malformed_stored_parent_fails_show() {
     connection
         .execute_batch(&format!(
             "INSERT INTO messages
-                 (id, idempotency_key, sender, subject, body, created_at, parent) VALUES
-                 ('not-a-parent', 'k1', 'alice', 'root', NULL, '2026-11-26T01:02:03Z', NULL),
-                 ('{REPLY_ID}', 'k2', 'bob', 'reply', NULL, '2026-11-26T01:02:03Z',
+                 (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
+             VALUES
+                 ('not-a-parent', 'k1', zeroblob(32), 'alice', 'root', NULL,
+                  '2026-11-26T01:02:03Z', NULL),
+                 ('{REPLY_ID}', 'k2', zeroblob(32), 'bob', 'reply', NULL, '2026-11-26T01:02:03Z',
                   'not-a-parent');"
         ))
         .expect("the row inserts");

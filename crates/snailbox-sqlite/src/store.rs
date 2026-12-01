@@ -3,6 +3,7 @@
 //! columns is the private submodule `columns`.
 
 mod columns;
+mod fingerprint;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,6 +23,7 @@ use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
 
 use crate::location::{self, LocationError};
 use columns::{from_text_column, Text};
+use fingerprint::Fingerprint;
 
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 
@@ -53,15 +55,18 @@ const WRITER_WAIT: Duration = Duration::from_secs(30);
 // each Receiver once, so (seq, name) is unique. `state` is a Delivery state's text and
 // `state_changed_at` RFC 3339 text in UTC, like `created_at`. `idempotency_key` is the
 // Idempotency key the Message was created with, compared exactly (BINARY); UNIQUE keeps at most
-// one Message per key, and its index serves `create`'s lookup by key.
-// A database file made before the column existed keeps its table without it, since CREATE TABLE
-// IF NOT EXISTS changes no table, and `create` then fails; snailbox is unreleased, so no
-// migration adds it.
+// one Message per key, decides `create`'s insert alone, and its index serves the lookup by key
+// when the insert did nothing. `fingerprint` is the 32-byte SHA-256 of the Message's content
+// (store/fingerprint.rs), which that lookup compares to tell a repeat from other content.
+// A database file made before either column existed keeps its table without it, since CREATE
+// TABLE IF NOT EXISTS changes no table, and `create` then fails; snailbox is unreleased, so no
+// migration adds them.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS messages (
         seq             INTEGER PRIMARY KEY AUTOINCREMENT,
         id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
         idempotency_key TEXT NOT NULL UNIQUE,
+        fingerprint     BLOB NOT NULL,
         sender          TEXT NOT NULL,
         subject         TEXT NOT NULL,
         body            TEXT,
@@ -183,7 +188,7 @@ impl SqliteStore {
 
     /// Writes the Message `new` under `id` and `key`, and its Deliveries, in one transaction,
     /// unless a Message is already kept under `key`: then it writes nothing and says whether that
-    /// Message has the same content.
+    /// Message has the same content, by its fingerprint.
     fn insert_message(
         &mut self,
         key: &IdempotencyKey,
@@ -192,40 +197,35 @@ impl SqliteStore {
         new: &NewMessage,
         created_at: &DateTime<Utc>,
     ) -> rusqlite::Result<InsertOutcome> {
+        let fingerprint = Fingerprint::of(new, parent);
         let transaction = self.begin_write()?;
-        let kept: Option<(MessageId, bool)> = transaction
+        let inserted: Option<i64> = transaction
             .query_row(
-                FIND_BY_KEY_SQL,
+                INSERT_MESSAGE_SQL,
                 params![
+                    Text(id),
                     Text(key),
+                    fingerprint,
                     Text(&new.sender),
-                    Json(&new.receivers),
                     Text(&new.subject),
                     new.body,
+                    StoredTime(*created_at),
                     parent.map(Text)
                 ],
-                |row| Ok((row.text("id")?, row.get("same_content")?)),
+                |row| row.get("seq"),
             )
             .optional()?;
-        match kept {
-            Some((id, true)) => return Ok(InsertOutcome::AlreadyStored(id)),
-            Some((_, false)) => return Ok(InsertOutcome::KeyUsedForOtherContent),
-            None => {}
-        }
-        transaction.execute(
-            "INSERT INTO messages (id, idempotency_key, sender, subject, body, created_at, parent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                Text(id),
-                Text(key),
-                Text(&new.sender),
-                Text(&new.subject),
-                new.body,
-                StoredTime(*created_at),
-                parent.map(Text)
-            ],
-        )?;
-        let seq = transaction.last_insert_rowid();
+        let Some(seq) = inserted else {
+            let (kept, same_content): (MessageId, bool) =
+                transaction.query_row(FIND_BY_KEY_SQL, params![Text(key), fingerprint], |row| {
+                    Ok((row.text("id")?, row.get("same_content")?))
+                })?;
+            return Ok(if same_content {
+                InsertOutcome::AlreadyStored(kept)
+            } else {
+                InsertOutcome::KeyUsedForOtherContent
+            });
+        };
         transaction.execute(
             INSERT_DELIVERIES_SQL,
             params![
@@ -747,24 +747,21 @@ macro_rules! receiver_deliveries {
     };
 }
 
-// ?1 is an Idempotency key and ?2 to ?6 a new Message's content: Sender, Receivers as a JSON
-// array in the order given, subject, body and full parent id. The query returns the id of the
-// Message kept under the key, with whether its content is that content, or no row when no
-// Message is kept under it. The Receivers match when the Message has as many Deliveries as
-// the array has names and each name sits at its index's position; they are compared name by
-// name, not as JSON text, since SQLite's JSON escapes some characters differently from
-// serde_json's.
-const FIND_BY_KEY_SQL: &str = "SELECT id,
-            sender = ?2 AND subject = ?4 AND body IS ?5 AND parent IS ?6
-            AND (SELECT count(*) FROM deliveries WHERE deliveries.seq = messages.seq)
-                = json_array_length(?3)
-            AND NOT EXISTS (
-                SELECT 1 FROM json_each(?3) AS given
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM deliveries
-                    WHERE deliveries.seq = messages.seq
-                      AND deliveries.position = given.key AND deliveries.name = given.value))
-            AS same_content
+// The insert comes first and the unique key alone decides whether it writes: a lookup before it
+// would ask a question the constraint already answers. ON CONFLICT names only idempotency_key,
+// so any other constraint still fails the insert. The query returns the new Message's seq, or
+// no row when a Message is already kept under the key.
+const INSERT_MESSAGE_SQL: &str = "INSERT INTO messages
+         (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+     ON CONFLICT (idempotency_key) DO NOTHING
+     RETURNING seq";
+
+// ?1 is an Idempotency key the insert found taken and ?2 the new content's fingerprint. The
+// query returns the id of the Message kept under the key, with whether its content is that
+// content. The fingerprint covers Sender, Receivers in order, subject, body and parent, so the
+// comparison is one column, with no field or Delivery read.
+const FIND_BY_KEY_SQL: &str = "SELECT id, fingerprint = ?2 AS same_content
      FROM messages WHERE idempotency_key = ?1";
 
 // ?1 is the Message's seq, ?2 its Receivers as a JSON array, ?3 the Delivery state and ?4 the
@@ -903,8 +900,10 @@ mod rule_tests {
                 .connection
                 .execute(
                     "INSERT INTO messages
-                         (id, idempotency_key, sender, subject, body, created_at, parent)
-                     VALUES (?1, 'k', 'alice', ?2, NULL, '2026-11-27T00:00:00Z', NULL)",
+                         (id, idempotency_key, fingerprint, sender, subject, body, created_at,
+                          parent)
+                     VALUES (?1, 'k', zeroblob(32), 'alice', ?2, NULL, '2026-11-27T00:00:00Z',
+                             NULL)",
                     [stored_id, blank],
                 )
                 .expect("the Message is stored");
@@ -950,7 +949,8 @@ mod rule_tests {
 // comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
 // SqliteStore::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
 // without it too. They test at the database because the CLI never writes such a row. The
-// remaining tests pin how a time and a `Json` parameter bind.
+// remaining tests pin how a time and a `Json` parameter bind, and that a repeated `create` is
+// decided by the stored fingerprint alone.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -970,8 +970,9 @@ mod tests {
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
 
         let result = store.connection.execute(
-            "INSERT INTO messages (id, idempotency_key, sender, subject, body, created_at, parent)
-             VALUES ('33333333-3333-4333-8333-333333333333', 'k', 'alice', 'hi', NULL,
+            "INSERT INTO messages
+                 (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
+             VALUES ('33333333-3333-4333-8333-333333333333', 'k', zeroblob(32), 'alice', 'hi', NULL,
                      '2026-11-27T00:00:00Z', 'no-such-id')",
             [],
         );
@@ -988,8 +989,8 @@ mod tests {
             .connection
             .execute(
                 "INSERT INTO messages
-                     (id, idempotency_key, sender, subject, body, created_at, parent)
-                 VALUES (?1, 'k', 'alice', 'hi', NULL, '2026-11-27T00:00:00Z', NULL)",
+                     (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
+                 VALUES (?1, 'k', zeroblob(32), 'alice', 'hi', NULL, '2026-11-27T00:00:00Z', NULL)",
                 [STORED_ID],
             )
             .expect("the Message is stored");
@@ -1063,14 +1064,9 @@ mod tests {
         assert_foreign_key_refused(result);
     }
 
-    #[test]
-    fn a_time_is_written_as_whole_second_rfc3339_utc() {
-        let folder = TempFolder::new("time-bind");
-        let mut store = SqliteStore::open(folder.path()).expect("the Store opens");
-        let at = DateTime::parse_from_rfc3339("2026-11-27T01:02:03.987654+09:00")
-            .expect("the time parses")
-            .with_timezone(&Utc);
-        let new = NewMessage {
+    /// A Message from alice to bob with no body.
+    fn to_bob() -> NewMessage {
+        NewMessage {
             sender: Name::try_from("alice".to_owned()).expect("a valid name"),
             receivers: vec![Name::try_from("bob".to_owned()).expect("a valid name")]
                 .try_into()
@@ -1078,14 +1074,23 @@ mod tests {
             subject: "hi".parse().expect("the subject is not blank"),
             body: None,
             reply_to: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_time_is_written_as_whole_second_rfc3339_utc() {
+        let folder = TempFolder::new("time-bind");
+        let mut store = SqliteStore::open(folder.path()).expect("the Store opens");
+        let at = DateTime::parse_from_rfc3339("2026-11-27T01:02:03.987654+09:00")
+            .expect("the time parses")
+            .with_timezone(&Utc);
 
         store
             .insert_message(
                 &IdempotencyKey::random(),
                 &MessageId::random(),
                 None,
-                &new,
+                &to_bob(),
                 &at,
             )
             .expect("the Message is stored");
@@ -1097,6 +1102,31 @@ mod tests {
             })
             .expect("the time reads as text");
         assert_eq!(created_at, "2026-11-26T16:02:03Z");
+    }
+
+    // The stored content is left as it was and only the fingerprint changed, so the refusal can
+    // come from nothing but the fingerprint comparison.
+    #[test]
+    fn a_repeat_whose_stored_fingerprint_differs_is_refused_though_its_fields_match() {
+        let folder = TempFolder::new("fingerprint-decides");
+        let mut store = SqliteStore::open(folder.path()).expect("the Store opens");
+        let key: IdempotencyKey = "k-1".parse().expect("the key is not blank");
+        store
+            .create(&key, &to_bob())
+            .expect("the Message is stored");
+        store
+            .connection
+            .execute("UPDATE messages SET fingerprint = zeroblob(32)", [])
+            .expect("the fingerprint is overwritten");
+
+        let error = store
+            .create(&key, &to_bob())
+            .expect_err("the repeat is refused");
+
+        assert!(
+            matches!(error, StoreError::KeyUsedForOtherContent { .. }),
+            "the repeat was refused for another reason: {error}"
+        );
     }
 
     #[test]
