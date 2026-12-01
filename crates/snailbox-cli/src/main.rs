@@ -324,7 +324,7 @@ impl From<InvalidValue> for CliError {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command, open_sqlite_store) {
+    match run(Cli::parse().command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Usage(error)) => error.exit(),
         Err(CliError::Failure(error)) => {
@@ -342,23 +342,58 @@ fn open_sqlite_store() -> Result<Box<dyn Store>, CliError> {
     )?))
 }
 
-fn mark(
-    args: MarkArgs,
-    state: DeliveryState,
-    open_store: impl FnOnce() -> Result<Box<dyn Store>, CliError>,
-) -> Result<(), CliError> {
-    let MarkArgs { receiver, prefixes } = args;
-    let mut store = open_store()?;
-    Ok(store.inbox_mut(&receiver).mark(state, &prefixes)?)
+/// A command whose arguments have all been checked, with its body read and its filter built:
+/// what is left to do needs only the Store.
+enum CheckedCommand {
+    Create {
+        key: IdempotencyKey,
+        message: NewMessage,
+    },
+    List {
+        to: Option<Name>,
+        filter: ListFilter,
+        format: Format,
+    },
+    Show {
+        prefix: IdPrefix,
+        format: Format,
+    },
+    InboxList {
+        receiver: Name,
+        states: Vec<DeliveryState>,
+        filter: ListFilter,
+        format: Format,
+    },
+    Mark {
+        receiver: Name,
+        state: DeliveryState,
+        prefixes: Vec<IdPrefix>,
+    },
 }
 
-/// Runs `command` on the Store `open_store` opens, which a command opens only once its arguments
-/// have been checked and its body read.
-fn run(
-    command: Command,
-    open_store: impl FnOnce() -> Result<Box<dyn Store>, CliError>,
-) -> Result<(), CliError> {
-    match command {
+impl MarkArgs {
+    fn into_checked(self, state: DeliveryState) -> CheckedCommand {
+        CheckedCommand::Mark {
+            receiver: self.receiver,
+            state,
+            prefixes: self.prefixes,
+        }
+    }
+}
+
+/// Runs `command` in three steps: `validate` checks it, then the SQLite Store is opened, then
+/// `execute` runs the checked command on it. A usage error or an unreadable body stops `run`
+/// before the Store is opened, so it creates no Store folder or file.
+fn run(command: Command) -> Result<(), CliError> {
+    let checked = validate(command)?;
+    let mut store = open_sqlite_store()?;
+    execute(checked, &mut *store)
+}
+
+/// Checks `command` without the Store: its Receivers checked, its body read (from a file or
+/// standard input where it names one) and its filter built.
+fn validate(command: Command) -> Result<CheckedCommand, CliError> {
+    Ok(match command {
         Command::Create {
             from,
             to,
@@ -371,49 +406,70 @@ fn run(
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
-            let mut store = open_store()?;
-            let id = store.create(
-                &key.unwrap_or_else(IdempotencyKey::random),
-                &NewMessage {
+            CheckedCommand::Create {
+                key: key.unwrap_or_else(IdempotencyKey::random),
+                message: NewMessage {
                     sender: from,
                     receivers,
                     subject,
                     body,
                     reply_to,
                 },
-            )?;
-            println!("{id}");
+            }
         }
         Command::List {
             to,
             selection,
             format,
-        } => {
-            let filter = selection.into_filter();
-            let store = open_store()?;
-            let listing = store.list(to.as_ref(), &filter)?;
-            print!("{}", format.render(&listing));
-        }
-        Command::Show { prefix, format } => {
-            let store = open_store()?;
-            print!("{}", format.render(&store.show(&prefix)?));
-        }
+        } => CheckedCommand::List {
+            to,
+            filter: selection.into_filter(),
+            format,
+        },
+        Command::Show { prefix, format } => CheckedCommand::Show { prefix, format },
         Command::Inbox { command } => match command {
             InboxCommand::List {
                 receiver,
                 state,
                 selection,
                 format,
-            } => {
-                let filter = selection.into_filter();
-                let store = open_store()?;
-                let listing = store.inbox(&receiver).list(&state, &filter)?;
-                print!("{}", format.render(&listing));
-            }
-            InboxCommand::Read(args) => mark(args, DeliveryState::Read, open_store)?,
-            InboxCommand::Archive(args) => mark(args, DeliveryState::Archived, open_store)?,
-            InboxCommand::Unread(args) => mark(args, DeliveryState::Unread, open_store)?,
+            } => CheckedCommand::InboxList {
+                receiver,
+                states: state,
+                filter: selection.into_filter(),
+                format,
+            },
+            InboxCommand::Read(args) => args.into_checked(DeliveryState::Read),
+            InboxCommand::Archive(args) => args.into_checked(DeliveryState::Archived),
+            InboxCommand::Unread(args) => args.into_checked(DeliveryState::Unread),
         },
+    })
+}
+
+/// Runs a checked `command` on the opened `store` and prints what it returns.
+fn execute(command: CheckedCommand, store: &mut dyn Store) -> Result<(), CliError> {
+    match command {
+        CheckedCommand::Create { key, message } => println!("{}", store.create(&key, &message)?),
+        CheckedCommand::List { to, filter, format } => {
+            print!("{}", format.render(&store.list(to.as_ref(), &filter)?));
+        }
+        CheckedCommand::Show { prefix, format } => {
+            print!("{}", format.render(&store.show(&prefix)?));
+        }
+        CheckedCommand::InboxList {
+            receiver,
+            states,
+            filter,
+            format,
+        } => {
+            let listing = store.inbox(&receiver).list(&states, &filter)?;
+            print!("{}", format.render(&listing));
+        }
+        CheckedCommand::Mark {
+            receiver,
+            state,
+            prefixes,
+        } => store.inbox_mut(&receiver).mark(state, &prefixes)?,
     }
     Ok(())
 }

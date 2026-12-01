@@ -1,19 +1,22 @@
-// These tests pin what `run` decides on top of a Store: the hint a no-Message failure gets for
-// each argument that names a Message, and which failures are usage errors (exit status 2) and
-// which are printed after `snailbox: ` (exit status 1). They run `run` on a hand-written fake
-// Store, so they open no SQLite database; what a real Store returns is the Store behaviour
-// tests' concern.
+// These tests pin what the command logic decides on top of a Store: the hint a no-Message
+// failure gets for each argument that names a Message, and which failures are usage errors (exit
+// status 2) and which are printed after `snailbox: ` (exit status 1). They run `validate`, then
+// `execute` on a hand-written fake Store, so they open no SQLite database; what a real Store
+// returns is the Store behaviour tests' concern.
 
 use clap::Parser;
 
 use super::*;
 use crate::fake_store::FakeStore;
 
-fn run_on(store: FakeStore, args: &[&str]) -> Result<(), CliError> {
-    let command = Cli::try_parse_from(std::iter::once("snailbox").chain(args.iter().copied()))
+fn parse(args: &[&str]) -> Command {
+    Cli::try_parse_from(std::iter::once("snailbox").chain(args.iter().copied()))
         .expect("the arguments parse")
-        .command;
-    run(command, || Ok(Box::new(store)))
+        .command
+}
+
+fn run_on(mut store: FakeStore, args: &[&str]) -> Result<(), CliError> {
+    execute(validate(parse(args))?, &mut store)
 }
 
 fn failure_text(result: Result<(), CliError>) -> String {
@@ -110,8 +113,9 @@ fn a_store_that_cannot_be_reached_is_printed_as_its_cause_alone() {
 
 #[test]
 fn a_repeated_receiver_is_a_usage_error_with_exit_status_2_before_the_store_opens() {
-    let command = Cli::try_parse_from([
-        "snailbox",
+    // `run` opens the Store only with a checked command in hand, so a command `validate` refuses
+    // never reaches the Store.
+    let result = validate(parse(&[
         "create",
         "--from",
         "alice",
@@ -121,13 +125,7 @@ fn a_repeated_receiver_is_a_usage_error_with_exit_status_2_before_the_store_open
         "bob",
         "--subject",
         "hi",
-    ])
-    .expect("the arguments parse")
-    .command;
-
-    let result = run(command, || -> Result<Box<dyn Store>, CliError> {
-        panic!("the Store is opened before the arguments are checked")
-    });
+    ]));
 
     let Err(CliError::Usage(error)) = result else {
         panic!("a repeated Receiver is a usage error");
