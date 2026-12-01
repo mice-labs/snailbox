@@ -1,6 +1,6 @@
 # snailbox
 
-A local message store through which agents and people send each other messages asynchronously.
+A message store through which agents and people send each other messages asynchronously.
 Connectors are a separate tool built on top of it that brings messages in from outside
 services and sends replies back out.
 
@@ -9,9 +9,15 @@ services and sends replies back out.
 ### Store
 
 **Store**:
-The one place Messages are kept for one user on one machine, shared by every agent and
-person sending or receiving there. It holds every Receiver's Inbox.
+The one place Messages are kept for one user, shared by every agent and person sending or
+receiving there, on whichever machine they run. It holds every Receiver's Inbox.
 _Avoid_: inbox (for the whole Store), mailbox, queue, database
+
+**Store location**:
+Where a command finds the Store: a folder on the machine it runs on, or the address of a
+server that keeps the Store. Either way it is the same Store; there is no local or remote
+kind of Store.
+_Avoid_: local Store, remote Store, backend
 
 **Message**:
 A unit of content in the Store, with a subject and an optional body, addressed from one
@@ -60,6 +66,13 @@ _Avoid_: offset, timestamp, page token
 Where a Message's body is taken from when it is created: the text given directly, a file, or
 standard input. A Message has at most one, and none means a Message with no body.
 _Avoid_: body input
+
+**Idempotency key**:
+A value given when a Message is created so that the creation can be repeated safely: the
+Store keeps at most one Message for a key, and creating again with the same key gives back
+the Message already stored. It is not the Message's id, names no Message in any other
+command, and is never shown with the Message.
+_Avoid_: nonce, request id, token, Message id (for the key)
 
 **Limit**:
 The most Messages `list` or `inbox list` returns, set by `--limit`. It is 50 when not given and

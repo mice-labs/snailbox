@@ -6,8 +6,10 @@ status: accepted
 
 snailbox stores Messages and lets them be created, listed, shown, their Deliveries listed and
 marked Read, Archived or Unread, and nothing more, so that it stays small enough to run with no
-daemon, no network access and no configuration. Identity, authentication and Connectors are
-separate tools built on top of it, using the same commands an agent or a person uses.
+daemon and no configuration. With a folder as its Store location it needs no network access;
+with a server's address it opens one connection, to that server (ADR 0003). Identity,
+authentication, Connectors and the server that keeps a Store for other machines are separate
+tools built on top of it, using the same commands an agent or a person uses.
 
 ## Consequences
 
@@ -18,7 +20,9 @@ separate tools built on top of it, using the same commands an agent or a person 
 - **The Receiver who lists or marks Deliveries is declared the same way.** `inbox list`,
   `read`, `archive` and `unread` take `--as <name>`, which snailbox does not verify, like a
   Sender: anyone who can run the command can list or mark any Receiver's Deliveries.
-- **snailbox holds no credentials and opens no connections.** Bringing Messages in from
-  outside services, and sending Replies back out, belongs to the Connectors tool.
+- **snailbox holds no credentials and connects to nothing but its Store.** The only
+  connection a command opens is to the server its Store location names, and only when that
+  location is an address (ADR 0003). Bringing Messages in from outside services, and sending
+  Replies back out, belongs to the Connectors tool.
 - A feature request that needs snailbox to know who someone is, or to talk to another
   service, is a request for one of those other tools.
