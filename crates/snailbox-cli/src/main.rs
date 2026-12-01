@@ -244,32 +244,30 @@ enum CliError {
 /// id, and where to find one. A date or time of any format reaches that error unless its
 /// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
 /// prefix, and ids are random UUIDs, ADR 0001). A Store that could not be reached, read or written
-/// is printed as its cause alone, which already says what of the Store failed.
+/// is printed as its cause alone, which already says what of the Store failed. Every other Store
+/// failure is printed as itself.
 impl From<StoreError> for CliError {
     fn from(error: StoreError) -> Self {
-        let error = match error {
-            StoreError::Unavailable { cause } => {
-                return Self::Failure(anyhow::Error::from_boxed(cause))
+        match error {
+            StoreError::Unavailable { cause } => Self::Failure(anyhow::Error::from_boxed(cause)),
+            ref no_message @ StoreError::NoMessage { argument, .. } => {
+                let named = match argument {
+                    IdArgument::After => AFTER_FLAG,
+                    IdArgument::Before => BEFORE_FLAG,
+                    IdArgument::Upthread => "--upthread",
+                    IdArgument::Downthread => "--downthread",
+                    IdArgument::Thread => "--thread",
+                    IdArgument::Show => "show's ID argument",
+                    IdArgument::Mark => "an ID argument of inbox read, archive and unread",
+                    IdArgument::ReplyTo => "--reply-to",
+                };
+                Self::Failure(anyhow::anyhow!(
+                    "{no_message}; {named} takes a Message id (or a unique prefix of one), not \
+                     a date or time; run `snailbox list` to find one"
+                ))
             }
-            other => other,
-        };
-        let StoreError::NoMessage { argument, .. } = &error else {
-            return Self::Failure(error.into());
-        };
-        let named = match argument {
-            IdArgument::After => AFTER_FLAG,
-            IdArgument::Before => BEFORE_FLAG,
-            IdArgument::Upthread => "--upthread",
-            IdArgument::Downthread => "--downthread",
-            IdArgument::Thread => "--thread",
-            IdArgument::Show => "show's ID argument",
-            IdArgument::Mark => "an ID argument of inbox read, archive and unread",
-            IdArgument::ReplyTo => "--reply-to",
-        };
-        Self::Failure(anyhow::anyhow!(
-            "{error}; {named} takes a Message id (or a unique prefix of one), not a date or \
-             time; run `snailbox list` to find one"
-        ))
+            other => Self::Failure(other.into()),
+        }
     }
 }
 
