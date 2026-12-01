@@ -838,35 +838,15 @@ mod test_folder {
     }
 }
 
-#[cfg(test)]
-mod test_filter {
-    use snailbox::listing::Limit;
-    use snailbox::store::ListFilter;
-
-    /// A filter that names no Message and keeps `limit`.
-    pub fn unfiltered(limit: Limit) -> ListFilter {
-        ListFilter {
-            from: None,
-            after: None,
-            before: None,
-            upthread: None,
-            downthread: None,
-            thread: None,
-            limit,
-        }
-    }
-}
-
-// These tests pin the rules the Store module decides: a listing returns the most recent Messages
-// up to the limit it is given (Limit's default of 50 is decided in snailbox::listing), and show and
-// list refuse a stored blank subject, reporting the Store could not be read with the malformed
-// value as the cause. They go through the Store trait, never the command line; the blank
-// subject is written at the database because the CLI never stores one.
+// These tests pin the rule the Store module decides that the shared Store behaviour suite cannot
+// reach: show and list refuse a stored blank subject, reporting the Store could not be read with
+// the malformed value as the cause. They go through the Store trait, never the command line; the
+// blank subject is written at the database because the CLI never stores one.
 #[cfg(test)]
 mod rule_tests {
     use snailbox::listing::Limit;
+    use snailbox::store_behaviour::unfiltered;
 
-    use super::test_filter::unfiltered;
     use super::test_folder::TempFolder;
     use super::*;
 

@@ -26,7 +26,7 @@ fn failure_text(result: Result<(), CliError>) -> String {
 
 #[test]
 fn each_argument_that_names_a_message_says_where_a_message_id_is_taken() {
-    let cases: [(&[&str], &str); 9] = [
+    let cases: [(&[&str], &str); 11] = [
         (&["show", "z"], "show's ID argument"),
         (&["list", "--after", "z"], "--after"),
         (&["list", "--before", "z"], "--before"),
@@ -35,6 +35,14 @@ fn each_argument_that_names_a_message_says_where_a_message_id_is_taken() {
         (&["list", "--thread", "z"], "--thread"),
         (
             &["inbox", "read", "--as", "bob", "z"],
+            "an ID argument of inbox read, archive and unread",
+        ),
+        (
+            &["inbox", "archive", "--as", "bob", "z"],
+            "an ID argument of inbox read, archive and unread",
+        ),
+        (
+            &["inbox", "unread", "--as", "bob", "z"],
             "an ID argument of inbox read, archive and unread",
         ),
         (
@@ -72,7 +80,7 @@ fn each_argument_that_names_a_message_says_where_a_message_id_is_taken() {
 }
 
 #[test]
-fn a_command_that_finds_what_it_asks_for_succeeds() {
+fn create_list_and_inbox_list_on_an_empty_store_succeed() {
     let created = run_on(
         FakeStore::empty(),
         &[
@@ -88,9 +96,9 @@ fn a_command_that_finds_what_it_asks_for_succeeds() {
     let listed = run_on(FakeStore::empty(), &["list"]);
     let inbox = run_on(FakeStore::empty(), &["inbox", "list", "--as", "bob"]);
 
-    assert!(created.is_ok());
-    assert!(listed.is_ok());
-    assert!(inbox.is_ok());
+    assert!(created.is_ok(), "create failed");
+    assert!(listed.is_ok(), "list failed");
+    assert!(inbox.is_ok(), "inbox list failed");
 }
 
 #[test]

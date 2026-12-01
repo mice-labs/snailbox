@@ -1,5 +1,6 @@
-//! What every Store does, written once against the `Store` trait so that each implementation
-//! runs the same tests. An implementation's test module calls `store_behaviour_tests!` with an
+//! What every real Store does, written once against the `Store` trait so that each implementation
+//! runs the same tests. These are not run against a fake Store, which holds no Messages and would
+//! fail them; command logic is tested on the fake in the CLI crate. An implementation's test module calls `store_behaviour_tests!` with an
 //! expression that gives a fresh, empty Store (see the macro), and the macro defines one `#[test]`
 //! per behaviour here. Behaviours that belong to one implementation's storage, such as its schema
 //! or its time text, stay with that implementation.
@@ -22,6 +23,8 @@ macro_rules! store_behaviour_tests {
             a_reply_to_no_message_is_refused,
             showing_an_id_no_message_starts_with_is_refused,
             showing_a_prefix_several_messages_start_with_is_refused,
+            list_refuses_a_filter_prefix_several_messages_start_with,
+            inbox_mark_refuses_a_prefix_several_messages_start_with_and_marks_none,
             list_returns_messages_oldest_first,
             list_narrows_by_receiver_and_sender,
             list_keeps_the_newest_up_to_its_limit,
@@ -79,7 +82,8 @@ fn send(
         .expect("the Message is stored")
 }
 
-fn unfiltered(limit: Limit) -> ListFilter {
+/// A filter that names no Message and keeps `limit`.
+pub fn unfiltered(limit: Limit) -> ListFilter {
     ListFilter {
         from: None,
         after: None,
@@ -98,7 +102,7 @@ fn ids<E: AsRef<MessageId>>(entries: &[E]) -> Vec<String> {
         .collect()
 }
 
-fn texts(ids: &[&MessageId]) -> Vec<String> {
+fn id_texts(ids: &[&MessageId]) -> Vec<String> {
     ids.iter().map(|id| id.to_string()).collect()
 }
 
@@ -193,8 +197,10 @@ pub fn showing_an_id_no_message_starts_with_is_refused(store: &mut dyn Store) {
     assert_no_message(error, |a| matches!(a, IdArgument::Show), "show");
 }
 
-pub fn showing_a_prefix_several_messages_start_with_is_refused(store: &mut dyn Store) {
-    // An id starts with one of 16 hex digits, so among 17 Messages two share the first.
+/// Stores 17 Messages to alice's receiver bob and returns a first hex digit that several of their
+/// ids start with, as a prefix, with the ids that do. An id starts with one of 16 hex digits, so
+/// among 17 Messages two share the first.
+fn a_prefix_several_messages_start_with(store: &mut dyn Store) -> (IdPrefix, Vec<String>) {
     let stored: Vec<MessageId> = (0..17)
         .map(|_| send(store, "alice", &["bob"], None))
         .collect();
@@ -209,25 +215,72 @@ pub fn showing_a_prefix_several_messages_start_with_is_refused(store: &mut dyn S
                 > 1
         })
         .expect("17 ids share a first digit");
-
-    let error = store
-        .show(&prefix(&shared))
-        .err()
-        .expect("the prefix is shared");
-
-    let StoreError::SeveralMessages { ids, .. } = error else {
-        panic!("refused for another reason: {error}");
-    };
-    let expected: Vec<String> = stored
+    let mut expected: Vec<String> = stored
         .iter()
         .map(MessageId::to_string)
         .filter(|id| id.starts_with(&shared))
         .collect();
+    expected.sort();
+    (prefix(&shared), expected)
+}
+
+fn assert_several_messages(error: StoreError, expected: &[String]) {
+    let StoreError::SeveralMessages { ids, .. } = error else {
+        panic!("refused for another reason: {error}");
+    };
     let mut listed: Vec<String> = ids.iter().map(MessageId::to_string).collect();
     listed.sort();
-    let mut expected = expected;
-    expected.sort();
     assert_eq!(listed, expected);
+}
+
+pub fn showing_a_prefix_several_messages_start_with_is_refused(store: &mut dyn Store) {
+    let (shared, expected) = a_prefix_several_messages_start_with(store);
+
+    let error = store.show(&shared).err().expect("the prefix is shared");
+
+    assert_several_messages(error, &expected);
+}
+
+pub fn list_refuses_a_filter_prefix_several_messages_start_with(store: &mut dyn Store) {
+    let (shared, expected) = a_prefix_several_messages_start_with(store);
+    let setters: [fn(&mut ListFilter, IdPrefix); 5] = [
+        |f, p| f.after = Some(p),
+        |f, p| f.before = Some(p),
+        |f, p| f.upthread = Some(p),
+        |f, p| f.downthread = Some(p),
+        |f, p| f.thread = Some(p),
+    ];
+
+    for set in setters {
+        let mut filter = unfiltered(Limit::default());
+        set(&mut filter, shared.clone());
+
+        let error = store
+            .list(None, &filter)
+            .err()
+            .expect("the prefix is shared");
+
+        assert_several_messages(error, &expected);
+    }
+}
+
+pub fn inbox_mark_refuses_a_prefix_several_messages_start_with_and_marks_none(
+    store: &mut dyn Store,
+) {
+    let (shared, expected) = a_prefix_several_messages_start_with(store);
+    let bob = name("bob");
+
+    let error = store
+        .inbox_mut(&bob)
+        .mark(DeliveryState::Read, &[shared])
+        .expect_err("the prefix is shared");
+
+    assert_several_messages(error, &expected);
+    let listing = (&*store as &dyn Store)
+        .inbox(&bob)
+        .list(&[DeliveryState::Unread], &unfiltered(limit("50")))
+        .expect("the Inbox lists");
+    assert_eq!(listing.entries.len(), 17);
 }
 
 pub fn list_returns_messages_oldest_first(store: &mut dyn Store) {
@@ -239,7 +292,7 @@ pub fn list_returns_messages_oldest_first(store: &mut dyn Store) {
         .list(None, &unfiltered(Limit::default()))
         .expect("the Store lists");
 
-    assert_eq!(ids(&listing.entries), texts(&[&first, &second, &third]));
+    assert_eq!(ids(&listing.entries), id_texts(&[&first, &second, &third]));
     assert!(listing.left_out.is_none());
 }
 
@@ -255,8 +308,8 @@ pub fn list_narrows_by_receiver_and_sender(store: &mut dyn Store) {
     from_filter.from = Some(name("alice"));
     let from = store.list(None, &from_filter).expect("the Store lists");
 
-    assert_eq!(ids(&to.entries), texts(&[&to_carol, &from_dave]));
-    assert_eq!(ids(&from.entries), texts(&[&to_bob, &to_carol]));
+    assert_eq!(ids(&to.entries), id_texts(&[&to_carol, &from_dave]));
+    assert_eq!(ids(&from.entries), id_texts(&[&to_bob, &to_carol]));
 }
 
 pub fn list_keeps_the_newest_up_to_its_limit(store: &mut dyn Store) {
@@ -270,7 +323,7 @@ pub fn list_keeps_the_newest_up_to_its_limit(store: &mut dyn Store) {
 
     assert_eq!(
         ids(&listing.entries),
-        texts(&[&sent[2], &sent[3], &sent[4]])
+        id_texts(&[&sent[2], &sent[3], &sent[4]])
     );
     assert_eq!(listing.left_out.expect("two were left out").count, 2);
 }
@@ -284,7 +337,7 @@ pub fn list_pages_forward_from_after(store: &mut dyn Store) {
 
     let listing = store.list(None, &filter).expect("the Store lists");
 
-    assert_eq!(ids(&listing.entries), texts(&[&sent[1], &sent[2]]));
+    assert_eq!(ids(&listing.entries), id_texts(&[&sent[1], &sent[2]]));
     assert_eq!(listing.left_out.expect("two were left out").count, 2);
 }
 
@@ -336,7 +389,7 @@ pub fn inbox_list_returns_the_receivers_deliveries_with_their_state(store: &mut 
         .list(&[], &unfiltered(Limit::default()))
         .expect("the Inbox lists");
 
-    assert_eq!(ids(&listing.entries), texts(&[&to_bob, &to_both]));
+    assert_eq!(ids(&listing.entries), id_texts(&[&to_bob, &to_both]));
     for entry in &listing.entries {
         assert_eq!(entry.delivery.receiver, bob);
         assert_eq!(entry.delivery.state.as_str(), "unread");
@@ -372,9 +425,9 @@ pub fn inbox_list_passes_over_states_not_asked_for(store: &mut dyn Store) {
     // rather than the newest of all three.
     let limited = list(&[DeliveryState::Unread], limit("1"));
 
-    assert_eq!(ids(&unread.entries), texts(&[&first]));
-    assert_eq!(ids(&read_or_archived.entries), texts(&[&second, &third]));
-    assert_eq!(ids(&limited.entries), texts(&[&first]));
+    assert_eq!(ids(&unread.entries), id_texts(&[&first]));
+    assert_eq!(ids(&read_or_archived.entries), id_texts(&[&second, &third]));
+    assert_eq!(ids(&limited.entries), id_texts(&[&first]));
     assert!(limited.left_out.is_none());
 }
 
@@ -404,7 +457,7 @@ pub fn inbox_mark_sets_the_state_of_each_delivery(store: &mut dyn Store) {
         .inbox(&bob)
         .list(&[DeliveryState::Archived], &unfiltered(Limit::default()))
         .expect("the Inbox lists");
-    assert_eq!(ids(&listing.entries), texts(&[&first, &second]));
+    assert_eq!(ids(&listing.entries), id_texts(&[&first, &second]));
 }
 
 pub fn inbox_mark_refuses_a_prefix_no_message_starts_with_and_marks_none(store: &mut dyn Store) {
