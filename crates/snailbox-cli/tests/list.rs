@@ -70,7 +70,7 @@ fn list_returns_messages_oldest_stored_first() {
     // the test, creation times never run backwards, so a list sorted by creation time would
     // also pass here; if the clock does step back, this test can fail for that reason alone.
     // That the order is the Store's own is pinned by ADR 0001 and the `ORDER BY seq` in
-    // `Store::list`.
+    // the SQLite Store's listing query.
     let subjects: Vec<String> = (0..12).map(|n| format!("message {}", 12 - n)).collect();
     for subject in &subjects {
         store_message(&home, "alice", &["bob"], subject);

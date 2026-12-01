@@ -158,8 +158,10 @@ locked". Every Message they store gets its own place in sequence-number order, s
 ## Development
 
 The repo is a Cargo workspace of three crates under `crates/`: `snailbox` (the Message and
-listing types), `snailbox-sqlite` (the Store kept in a SQLite database file, and its folder) and
-`snailbox-cli` (the command line and its tests). `cargo build` builds the `snailbox` binary from
+listing types, and the `Store` trait with its errors and Inbox handles), `snailbox-sqlite` (the
+Store kept in a SQLite database file, implementing that trait, and its folder) and
+`snailbox-cli` (the command line, which reaches the Store only through the trait, and its
+tests). `cargo build` builds the `snailbox` binary from
 `snailbox-cli`; `snailbox --help` lists its commands. `make check` runs the formatter check, the
 linter (warnings fail it) and the tests over every crate, then the Markdown checks. The
 pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is chained from `.beads/hooks/pre-commit`

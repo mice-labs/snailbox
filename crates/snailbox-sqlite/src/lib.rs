@@ -4,4 +4,4 @@
 pub mod location;
 mod store;
 
-pub use store::{IdArgument, ListFilter, Store, StoreError};
+pub use store::{SqliteStore, SqliteStoreError};

@@ -12,8 +12,9 @@ use snailbox::listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
 use snailbox::message::{
     Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject,
 };
+use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
 use snailbox_sqlite::location::{self, LocationError};
-use snailbox_sqlite::{IdArgument, ListFilter, Store, StoreError};
+use snailbox_sqlite::{SqliteStore, SqliteStoreError};
 
 use body_source::{BodySource, BodySourceError};
 use output::Format;
@@ -222,9 +223,16 @@ enum CliError {
 /// A Store failure, its no-match error given the hint that the argument or flag takes a Message
 /// id, and where to find one. A date or time of any format reaches that error unless its
 /// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
-/// prefix, and ids are random UUIDs, ADR 0001).
+/// prefix, and ids are random UUIDs, ADR 0001). A Store that could not be reached or read is
+/// printed as its cause alone, which already says what of the Store failed.
 impl From<StoreError> for CliError {
     fn from(error: StoreError) -> Self {
+        let error = match error {
+            StoreError::Unavailable { cause } => {
+                return Self::Failure(anyhow::Error::from_boxed(cause))
+            }
+            other => other,
+        };
         let StoreError::NoMessage { argument, .. } = &error else {
             return Self::Failure(error.into());
         };
@@ -248,6 +256,13 @@ impl From<StoreError> for CliError {
 /// The Store folder could not be found: printed after `snailbox: `, exit status 1.
 impl From<LocationError> for CliError {
     fn from(error: LocationError) -> Self {
+        Self::Failure(error.into())
+    }
+}
+
+/// The SQLite Store could not be opened: printed after `snailbox: `, exit status 1.
+impl From<SqliteStoreError> for CliError {
+    fn from(error: SqliteStoreError) -> Self {
         Self::Failure(error.into())
     }
 }
@@ -311,9 +326,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// The SQLite Store in the Store folder, held as a trait object so that every command reaches it
+/// through the Store trait alone.
+fn open_store() -> Result<Box<dyn Store>, CliError> {
+    Ok(Box::new(SqliteStore::open(&location::store_folder()?)?))
+}
+
 fn mark(args: MarkArgs, state: DeliveryState) -> Result<(), CliError> {
     let MarkArgs { receiver, prefixes } = args;
-    let mut store = Store::open(&location::store_folder()?)?;
+    let mut store = open_store()?;
     Ok(store.inbox_mut(&receiver).mark(state, &prefixes)?)
 }
 
@@ -330,7 +351,7 @@ fn run(command: Command) -> Result<(), CliError> {
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
-            let mut store = Store::open(&location::store_folder()?)?;
+            let mut store = open_store()?;
             let id = store.create(&NewMessage {
                 sender: from,
                 receivers,
@@ -346,12 +367,12 @@ fn run(command: Command) -> Result<(), CliError> {
             format,
         } => {
             let filter = selection.into_filter();
-            let store = Store::open(&location::store_folder()?)?;
+            let store = open_store()?;
             let listing = store.list(to.as_ref(), &filter)?;
             print!("{}", format.render(&listing));
         }
         Command::Show { prefix, format } => {
-            let store = Store::open(&location::store_folder()?)?;
+            let store = open_store()?;
             print!("{}", format.render(&store.show(&prefix)?));
         }
         Command::Inbox { command } => match command {
@@ -362,7 +383,7 @@ fn run(command: Command) -> Result<(), CliError> {
                 format,
             } => {
                 let filter = selection.into_filter();
-                let store = Store::open(&location::store_folder()?)?;
+                let store = open_store()?;
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
                 print!("{}", format.render(&listing));
             }

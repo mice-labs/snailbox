@@ -1,0 +1,167 @@
+//! The operations every Store offers, whatever keeps its Messages, and how they fail.
+
+use crate::listing::{Limit, Listing};
+use crate::message::{
+    DeliveryState, IdPrefix, InboxEntry, MessageId, Name, NewMessage, ShownMessage,
+};
+
+type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+/// A Store: what `create`, `show`, `list` and `inbox` do, kept wherever the implementation keeps
+/// it. Each operation that takes an id prefix resolves it itself (ADR 0001). The operations are
+/// synchronous, and the writes take the Store mutably (ADR 0003).
+pub trait Store {
+    /// Stores `new` with a fresh id and the current time, and returns the id.
+    fn create(&mut self, new: &NewMessage) -> Result<MessageId>;
+
+    /// The Message whose id is, or is the only one to start with, `prefix`; fails when no
+    /// Message does or several do. It reads each Receiver's Delivery and writes nothing.
+    fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage>;
+
+    /// The Messages matching `filter` that have `to` among their Receivers when `to` is given,
+    /// in the order this Store stored them, oldest first (ADR 0001); creation time plays no part
+    /// in the order. When the limit cuts the matches, the oldest are kept if `after` is given
+    /// and the newest otherwise, and the listing says what was left out and where to continue.
+    fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing>;
+
+    /// The Messages with a Delivery for `receiver` that match `filter`, each with that
+    /// Delivery's state and the time it last changed, ordered, limited and cut as `list` does.
+    /// A Delivery whose state is not among `states` is passed over before the limit applies; no
+    /// `states` passes over none.
+    fn inbox_list(
+        &self,
+        receiver: &Name,
+        states: &[DeliveryState],
+        filter: &ListFilter,
+    ) -> Result<Listing<InboxEntry>>;
+
+    /// Sets `receiver`'s Delivery of each Message `prefixes` name to `state`, all or none: every
+    /// prefix is resolved and every Message checked for a Delivery to `receiver` before
+    /// anything is written. A Delivery already in `state` keeps its change time.
+    fn inbox_mark(
+        &mut self,
+        receiver: &Name,
+        state: DeliveryState,
+        prefixes: &[IdPrefix],
+    ) -> Result<()>;
+}
+
+impl dyn Store + '_ {
+    /// `receiver`'s Inbox in this Store, to list; it borrows the Store shared and writes nothing.
+    pub fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a> {
+        Inbox {
+            store: self,
+            receiver,
+        }
+    }
+
+    /// `receiver`'s Inbox in this Store, to mark; it borrows the Store mutably because marking
+    /// writes.
+    pub fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a> {
+        InboxMut {
+            store: self,
+            receiver,
+        }
+    }
+}
+
+/// Of a Receiver: all of that Receiver's Deliveries in the Store.
+///
+/// `inbox` on a `dyn Store` hands out an Inbox for one Receiver, which only reads.
+pub struct Inbox<'a> {
+    store: &'a dyn Store,
+    receiver: &'a Name,
+}
+
+impl Inbox<'_> {
+    /// This Receiver's Deliveries, as `Store::inbox_list` lists them.
+    pub fn list(
+        &self,
+        states: &[DeliveryState],
+        filter: &ListFilter,
+    ) -> Result<Listing<InboxEntry>> {
+        self.store.inbox_list(self.receiver, states, filter)
+    }
+}
+
+/// A Receiver's Inbox held through a mutable borrow of the Store, for marking; it has no list.
+/// `inbox_mut` on a `dyn Store` hands it out.
+pub struct InboxMut<'a> {
+    store: &'a mut dyn Store,
+    receiver: &'a Name,
+}
+
+impl InboxMut<'_> {
+    /// Marks this Receiver's Deliveries, as `Store::inbox_mark` marks them.
+    pub fn mark(&mut self, state: DeliveryState, prefixes: &[IdPrefix]) -> Result<()> {
+        self.store.inbox_mark(self.receiver, state, prefixes)
+    }
+}
+
+/// How a Store operation failed, split by what a caller can act on. A variant's message leaves
+/// out its cause, which is its `source`, so a caller printing the whole chain prints each once.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// No Message has an id starting with `prefix`, which `argument` gave.
+    #[error("no Message has an id starting with {prefix}")]
+    NoMessage {
+        argument: IdArgument,
+        prefix: IdPrefix,
+    },
+    /// Several Messages have an id starting with `prefix`; `ids` holds them all.
+    #[error(
+        "the id prefix {prefix} matches several Messages:\n{}\n\
+         give more characters of the id to pick one",
+        ids.iter().map(MessageId::to_string).collect::<Vec<_>>().join("\n")
+    )]
+    SeveralMessages {
+        prefix: IdPrefix,
+        ids: Vec<MessageId>,
+    },
+    /// The Message `id` names has no Delivery for `receiver`.
+    #[error("Message {id} has no Delivery for {receiver}")]
+    NoDelivery { id: MessageId, receiver: Name },
+    /// The Store could not be reached or read, or refused a write; `cause` is the
+    /// implementation's own error, which says why.
+    #[error("cannot reach or read the Store")]
+    Unavailable {
+        #[source]
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+}
+
+/// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
+/// `show` prints, the Messages `inbox read`, `archive` and `unread` mark and the parent a new
+/// Message replies to.
+#[derive(Debug, Clone, Copy)]
+pub enum IdArgument {
+    After,
+    Before,
+    Upthread,
+    Downthread,
+    Thread,
+    Show,
+    Mark,
+    ReplyTo,
+}
+
+/// Which Messages `list` and `inbox list` return; a field left `None` does not narrow the result.
+pub struct ListFilter {
+    /// Matches a Message whose Sender is this name.
+    pub from: Option<Name>,
+    /// Matches only Messages this Store stored after the Message with this id or prefix.
+    pub after: Option<IdPrefix>,
+    /// Matches only Messages this Store stored before the Message with this id or prefix.
+    pub before: Option<IdPrefix>,
+    /// Matches only the Message with this id or prefix and the Messages it replies to, at any
+    /// depth.
+    pub upthread: Option<IdPrefix>,
+    /// Matches only the Message with this id or prefix and the Replies beneath it, at any
+    /// depth.
+    pub downthread: Option<IdPrefix>,
+    /// Matches only the Message with this id or prefix with everything upthread and downthread
+    /// of it.
+    pub thread: Option<IdPrefix>,
+    /// The most Messages to return.
+    pub limit: Limit,
+}
