@@ -61,6 +61,37 @@ fn list_help_says_messages_come_in_the_order_this_store_stored_them() {
 }
 
 #[test]
+fn list_help_names_no_field_only_inbox_list_prints() {
+    let home = TempFolder::new("list-json-help");
+    let output = snailbox(home.path(), &["list", "--help"]);
+
+    assert!(output.status.success(), "exit status was {}", output.status);
+    let help = stdout(&output)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(!help.contains("state"), "list --help was {help}");
+    assert!(!help.contains("inbox list"), "list --help was {help}");
+}
+
+#[test]
+fn inbox_list_help_names_the_state_fields_its_json_adds() {
+    let home = TempFolder::new("inbox-list-json-help");
+    let output = snailbox(home.path(), &["inbox", "list", "--help"]);
+
+    assert!(output.status.success(), "exit status was {}", output.status);
+    let help = stdout(&output)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        help.contains("state_changed_at"),
+        "inbox list --help was {help}"
+    );
+    assert!(help.contains("state and"), "inbox list --help was {help}");
+}
+
+#[test]
 fn create_help_describes_every_option() {
     let home = TempFolder::new("create-help");
     let output = snailbox(home.path(), &["create", "--help"]);

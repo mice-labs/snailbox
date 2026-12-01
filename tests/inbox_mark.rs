@@ -117,9 +117,8 @@ fn an_id_that_matches_no_message_marks_nothing_and_fails_as_show_does() {
 fn a_prefix_that_matches_several_messages_marks_nothing_and_lists_them() {
     let home = TempFolder::new("mark-several-match");
     let (first_character, earlier, later) = common::two_ids_sharing_a_first_character(&home);
-    let other = store_message(&home, "alice", &["bob"], "other");
 
-    let error = failed_mark(&home, "read", &["--as", "bob", &other, &first_character]);
+    let error = failed_mark(&home, "read", &["--as", "bob", &earlier, &first_character]);
 
     assert_eq!(
         error,
@@ -129,7 +128,7 @@ fn a_prefix_that_matches_several_messages_marks_nothing_and_lists_them() {
              give more characters of the id to pick one\n"
         )
     );
-    assert_eq!(state(&home, &other, "bob"), "unread");
+    assert_eq!(state(&home, &later, "bob"), "unread");
     assert_eq!(state(&home, &earlier, "bob"), "unread");
 }
 
