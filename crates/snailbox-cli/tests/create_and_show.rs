@@ -1,6 +1,6 @@
 //! `create` stores a Message and prints only its full id; `show <full id>` prints that Message
 //! as text or, with `--json`, as JSON. Each test runs the built binary against its own
-//! temporary `SNAILBOX_HOME`.
+//! temporary `SNAILBOX_STORE`.
 
 mod common;
 

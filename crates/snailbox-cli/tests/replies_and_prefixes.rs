@@ -1,7 +1,7 @@
 //! `create --reply-to` stores a Reply, `show` prints a Reply's parent, and `show` and
 //! `--reply-to` accept a unique id prefix. The errors of an id that matches no Message or
 //! several are pinned for `show`, `--reply-to` and the `list` id flags. Each test runs the
-//! built binary against its own temporary `SNAILBOX_HOME`.
+//! built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 

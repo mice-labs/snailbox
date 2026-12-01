@@ -1,5 +1,6 @@
 mod body_source;
 mod output;
+mod store_location;
 
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -13,11 +14,11 @@ use snailbox::message::{
     Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject,
 };
 use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
-use snailbox_sqlite::location::{self, LocationError};
 use snailbox_sqlite::{SqliteStore, SqliteStoreError};
 
 use body_source::{BodySource, BodySourceError};
 use output::Format;
+use store_location::StoreLocationError;
 
 // The package is snailbox-cli, so clap's default name, taken from the package, would print
 // snailbox-cli in usage lines and --version; the binary is snailbox.
@@ -253,9 +254,9 @@ impl From<StoreError> for CliError {
     }
 }
 
-/// The Store folder could not be found: printed after `snailbox: `, exit status 1.
-impl From<LocationError> for CliError {
-    fn from(error: LocationError) -> Self {
+/// The Store location could not be chosen: printed after `snailbox: `, exit status 1.
+impl From<StoreLocationError> for CliError {
+    fn from(error: StoreLocationError) -> Self {
         Self::Failure(error.into())
     }
 }
@@ -329,7 +330,9 @@ fn main() -> ExitCode {
 /// The SQLite Store in the Store folder, held as a trait object so that every command reaches it
 /// through the Store trait alone.
 fn open_sqlite_store() -> Result<Box<dyn Store>, CliError> {
-    Ok(Box::new(SqliteStore::open(&location::store_folder()?)?))
+    Ok(Box::new(SqliteStore::open(
+        &store_location::store_folder()?
+    )?))
 }
 
 fn mark(

@@ -141,11 +141,13 @@ out `left_out` is 0 and `next` is null, so the object has one shape either way. 
 limit combine with `--to` and `--from`, which narrow the matches before the limit applies, as do
 the thread filters.
 
-The Store is kept in a SQLite database file in the folder `SNAILBOX_HOME` names when it is
+The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names when it is
 set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/`. An
-empty variable counts as unset. `create`, `show`, `list` and `inbox` each create a missing
-folder, readable and writable by its owner only; a folder that already exists keeps its
-permissions.
+empty variable counts as unset. `SNAILBOX_STORE` takes a folder path only: a value starting
+with `http://` or `https://` is refused, as a server address is not yet supported, and
+`./https:/x` names a folder. `SNAILBOX_HOME`, the variable's former name, has no effect.
+`create`, `show`, `list` and `inbox` each create a missing folder, readable and writable by
+its owner only; a folder that already exists keeps its permissions.
 The database file `store.sqlite3`, when snailbox creates it, is readable and writable by its
 owner only whatever the folder's permissions, so other users cannot read the Messages even in
 a folder they can list; a database file that already exists keeps its permissions.

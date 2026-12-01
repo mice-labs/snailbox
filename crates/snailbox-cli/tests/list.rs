@@ -1,6 +1,6 @@
 //! `list` prints Messages in the order this Store stored them, oldest first, narrowed by
 //! `--to` and `--from`. Each test runs the built binary against its own temporary
-//! `SNAILBOX_HOME`.
+//! `SNAILBOX_STORE`.
 
 mod common;
 

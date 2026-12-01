@@ -1,7 +1,7 @@
 //! The order of the keys in the raw standard output of `show --json`, `list --json` and
 //! `inbox list --json`: each prints its keys in alphabetical order, with a nested object's keys
 //! following its parent's key. Each test runs the built binary against a temporary
-//! `SNAILBOX_HOME`.
+//! `SNAILBOX_STORE`.
 
 mod common;
 

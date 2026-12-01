@@ -1,4 +1,4 @@
-//! Helpers every command-line test shares: a throwaway folder to point `SNAILBOX_HOME` (or
+//! Helpers every command-line test shares: a throwaway folder to point `SNAILBOX_STORE` (or
 //! another location variable) at, and a way to run the built binary against it.
 
 // Each test file compiles its own copy of this module and uses only some of the helpers.
@@ -42,21 +42,21 @@ pub const DATABASE_FILE_NAME: &str = "store.sqlite3";
 pub fn bare_command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_snailbox"));
     command
-        .env_remove("SNAILBOX_HOME")
+        .env_remove("SNAILBOX_STORE")
         .env_remove("XDG_DATA_HOME");
     command
 }
 
-/// The binary with `SNAILBOX_HOME` set to `home`.
-pub fn command_in(home: &Path) -> Command {
+/// The binary with `SNAILBOX_STORE` set to `store`.
+pub fn command_in(store: &Path) -> Command {
     let mut command = bare_command();
-    command.env("SNAILBOX_HOME", home);
+    command.env("SNAILBOX_STORE", store);
     command
 }
 
-/// Runs the binary with `SNAILBOX_HOME` set to `home`.
-pub fn snailbox(home: &Path, args: &[&str]) -> Output {
-    command_in(home)
+/// Runs the binary with `SNAILBOX_STORE` set to `store`.
+pub fn snailbox(store: &Path, args: &[&str]) -> Output {
+    command_in(store)
         .args(args)
         .output()
         .expect("the snailbox binary runs")
@@ -70,25 +70,28 @@ pub fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).expect("stderr is UTF-8")
 }
 
-/// Runs `create` with `SNAILBOX_HOME` set to `home` and returns the id it printed, failing the
+/// Runs `create` with `SNAILBOX_STORE` set to `store` and returns the id it printed, failing the
 /// test if the command failed.
-pub fn create(home: &Path, args: &[&str]) -> String {
-    create_with(command_in(home), args)
+pub fn create(store: &Path, args: &[&str]) -> String {
+    create_with(command_in(store), args)
 }
 
 /// Stores a Message from `from` to `to` with `subject` and returns its id.
-pub fn store_message(home: &TempFolder, from: &str, to: &[&str], subject: &str) -> String {
+pub fn store_message(store: &TempFolder, from: &str, to: &[&str], subject: &str) -> String {
     let mut args = vec!["--from", from, "--subject", subject];
     for name in to {
         args.push("--to");
         args.push(name);
     }
-    create(home.path(), &args)
+    create(store.path(), &args)
 }
 
 /// Runs `inbox <verb> --as <name> <ids>`, failing the test unless it succeeded silently.
-pub fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
-    let output = snailbox(home.path(), &[&["inbox", verb, "--as", name], ids].concat());
+pub fn mark(store: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
+    let output = snailbox(
+        store.path(),
+        &[&["inbox", verb, "--as", name], ids].concat(),
+    );
     assert!(
         output.status.success(),
         "{verb} failed: {}",
@@ -101,10 +104,10 @@ pub fn mark(home: &TempFolder, verb: &str, name: &str, ids: &[&str]) {
 /// Stores Messages until two ids share their first character, and returns that character with
 /// both ids, the earlier stored first. Ids are random, so this takes a handful of Messages, not
 /// a fixed number.
-pub fn two_ids_sharing_a_first_character(home: &TempFolder) -> (String, String, String) {
+pub fn two_ids_sharing_a_first_character(store: &TempFolder) -> (String, String, String) {
     let mut seen: Vec<String> = Vec::new();
     loop {
-        let id = store_message(home, "alice", &["bob"], "m");
+        let id = store_message(store, "alice", &["bob"], "m");
         let first = id.chars().next().expect("an id is not empty");
         if let Some(earlier) = seen.iter().find(|other| other.starts_with(first)) {
             return (first.to_string(), earlier.clone(), id);
@@ -117,8 +120,8 @@ pub fn two_ids_sharing_a_first_character(home: &TempFolder) -> (String, String, 
 /// tab-separated and the subject is the last field; the one line without a tab that is allowed,
 /// the notice that the limit left Messages out, is skipped, and any other tab-less line fails
 /// the test.
-pub fn listed_subjects(home: &TempFolder, args: &[&str]) -> Vec<String> {
-    let output = snailbox(home.path(), &[&["list"], args].concat());
+pub fn listed_subjects(store: &TempFolder, args: &[&str]) -> Vec<String> {
+    let output = snailbox(store.path(), &[&["list"], args].concat());
     assert!(output.status.success(), "list failed: {}", stderr(&output));
     assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
     let text = stdout(&output);
@@ -141,8 +144,8 @@ pub fn listed_subjects(home: &TempFolder, args: &[&str]) -> Vec<String> {
 
 /// The Messages `list --json` printed with `args`, in the order printed, failing the test unless
 /// it succeeded with nothing on standard error.
-pub fn listed_messages(home: &TempFolder, args: &[&str]) -> Vec<serde_json::Value> {
-    let output = snailbox(home.path(), &[&["list", "--json"], args].concat());
+pub fn listed_messages(store: &TempFolder, args: &[&str]) -> Vec<serde_json::Value> {
+    let output = snailbox(store.path(), &[&["list", "--json"], args].concat());
     assert!(output.status.success(), "list failed: {}", stderr(&output));
     assert!(output.stderr.is_empty(), "stderr was {}", stderr(&output));
     let mut listed: serde_json::Value =
@@ -154,8 +157,8 @@ pub fn listed_messages(home: &TempFolder, args: &[&str]) -> Vec<serde_json::Valu
 }
 
 /// The full ids of the Messages `listed_messages` returns with `args`, in the order printed.
-pub fn listed_ids(home: &TempFolder, args: &[&str]) -> Vec<String> {
-    listed_messages(home, args)
+pub fn listed_ids(store: &TempFolder, args: &[&str]) -> Vec<String> {
+    listed_messages(store, args)
         .iter()
         .map(|message| message["id"].as_str().expect("an id").to_owned())
         .collect()
@@ -163,8 +166,8 @@ pub fn listed_ids(home: &TempFolder, args: &[&str]) -> Vec<String> {
 
 /// What the binary printed on standard error with `args`, failing the test unless it exited
 /// non-zero with nothing on standard output.
-pub fn failed(home: &TempFolder, args: &[&str]) -> String {
-    let output = snailbox(home.path(), args);
+pub fn failed(store: &TempFolder, args: &[&str]) -> String {
+    let output = snailbox(store.path(), args);
     assert!(
         !output.status.success(),
         "{} succeeded: {}",
@@ -178,8 +181,8 @@ pub fn failed(home: &TempFolder, args: &[&str]) -> String {
 /// What the binary printed on standard error with `args`, failing the test unless clap refused
 /// the arguments: exit status 2, nothing on standard output, and an `error:` line first and the
 /// `--help` hint last on standard error.
-pub fn refused_arguments(home: &TempFolder, args: &[&str]) -> String {
-    assert_refusal(&snailbox(home.path(), args))
+pub fn refused_arguments(store: &TempFolder, args: &[&str]) -> String {
+    assert_refusal(&snailbox(store.path(), args))
 }
 
 /// What the binary printed on standard error in `output`, failing the test unless `output` is
@@ -204,14 +207,14 @@ pub fn assert_refusal(output: &Output) -> String {
 }
 
 /// What `list` printed on standard error with `args`, as `failed` checks it.
-pub fn failed_list(home: &TempFolder, args: &[&str]) -> String {
-    failed(home, &[&["list"], args].concat())
+pub fn failed_list(store: &TempFolder, args: &[&str]) -> String {
+    failed(store, &[&["list"], args].concat())
 }
 
 /// The Delivery for the Receiver `to` of the Message `id`, as `show --json` prints it, failing
 /// the test unless `show` succeeded and printed one.
-pub fn shown_delivery(home: &TempFolder, id: &str, to: &str) -> serde_json::Value {
-    let output = snailbox(home.path(), &["show", id, "--json"]);
+pub fn shown_delivery(store: &TempFolder, id: &str, to: &str) -> serde_json::Value {
+    let output = snailbox(store.path(), &["show", id, "--json"]);
     assert!(output.status.success(), "show failed: {}", stderr(&output));
     let mut shown: serde_json::Value =
         serde_json::from_str(&stdout(&output)).expect("show --json prints JSON");

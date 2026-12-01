@@ -2,7 +2,7 @@
 //! blank name or subject, takes its body from `--body`, `--body-file` or `--stdin` (at most
 //! one), and refuses an empty `--body` and an empty or blank body file or standard input as
 //! argument mistakes, while a body file it cannot read fails with exit status 1. Each test runs
-//! the built binary against its own temporary `SNAILBOX_HOME`.
+//! the built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 
