@@ -334,12 +334,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// The SQLite Store in the Store folder, held as a trait object so that every command reaches it
-/// through the Store trait alone.
-fn open_sqlite_store() -> Result<Box<dyn Store>, CliError> {
-    Ok(Box::new(SqliteStore::open(
-        &store_location::store_folder()?
-    )?))
+/// The SQLite Store in the Store folder.
+fn open_sqlite_store() -> Result<SqliteStore, CliError> {
+    Ok(SqliteStore::open(&store_location::store_folder()?)?)
 }
 
 /// A command whose arguments have all been checked, with its body read and its filter built:
@@ -387,7 +384,7 @@ impl MarkArgs {
 fn run(command: Command) -> Result<(), CliError> {
     let checked = validate(command)?;
     let mut store = open_sqlite_store()?;
-    execute(checked, &mut *store)
+    execute(checked, &mut store)
 }
 
 /// Checks `command` without the Store: its Receivers checked, its body read (from a file or

@@ -1,8 +1,11 @@
 // These tests pin what the command logic decides on top of a Store: the hint a no-Message
 // failure gets for each argument that names a Message, and which failures are usage errors (exit
-// status 2) and which are printed after `snailbox: ` (exit status 1). They run `validate`, then
-// `execute` on a hand-written fake Store, so they open no SQLite database; what a real Store
-// returns is the Store behaviour tests' concern.
+// status 2) and which are printed after `snailbox: ` (exit status 1). The usage error here, a
+// repeated `--to`, comes from `validate` alone; the printed failures, a missing Message and an
+// unreachable Store, come from `execute`. They run `validate`, then `execute` on a hand-written
+// fake Store, so they open no SQLite database; what a real Store returns is the Store behaviour
+// tests' concern, and that `run` opens no Store for a usage error is pinned in
+// tests/store_folder.rs.
 
 use clap::Parser;
 
@@ -112,9 +115,7 @@ fn a_store_that_cannot_be_reached_is_printed_as_its_cause_alone() {
 }
 
 #[test]
-fn a_repeated_receiver_is_a_usage_error_with_exit_status_2_before_the_store_opens() {
-    // `run` opens the Store only with a checked command in hand, so a command `validate` refuses
-    // never reaches the Store.
+fn validate_refuses_a_repeated_receiver_as_a_usage_error_with_exit_status_2() {
     let result = validate(parse(&[
         "create",
         "--from",

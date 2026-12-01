@@ -4,7 +4,8 @@
 //! location variables set the command fails saying it cannot find the Store folder. Other tests
 //! read modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
 //! and in a folder that already exists with mode 755 the database file snailbox creates is
-//! 600 while the folder keeps 755.
+//! 600 while the folder keeps 755. A `create` refused as a usage error, a repeated `--to`, exits
+//! with status 2 and leaves no Store folder behind.
 
 mod common;
 
@@ -177,6 +178,39 @@ fn create_in_an_existing_755_folder_makes_the_database_for_its_owner_only() {
     assert_eq!(database, 0o600, "database mode was {database:o}");
     let folder_mode = mode_of(&folder);
     assert_eq!(folder_mode, 0o755, "folder mode was {folder_mode:o}");
+}
+
+#[test]
+fn a_repeated_receiver_exits_2_and_creates_no_store_folder() {
+    let scratch = TempFolder::new("folder-repeated-receiver");
+    let folder = scratch.path().join("new");
+
+    let output = snailbox(
+        &folder,
+        &[
+            "create",
+            "--from",
+            "alice",
+            "--to",
+            "bob",
+            "--to",
+            "bob",
+            "--subject",
+            "hello",
+        ],
+    );
+
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stderr was {}",
+        stderr(&output)
+    );
+    assert!(
+        !folder.exists(),
+        "a refused create made the Store folder {}",
+        folder.display()
+    );
 }
 
 #[test]
