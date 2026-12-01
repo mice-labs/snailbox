@@ -583,11 +583,11 @@ impl FromRow for InboxEntry {
     }
 }
 
-/// A `T` as JSON text, in both directions. Read from a column holding JSON that a query
-/// aggregates, JSON that does not read as `T` fails with an error quoting the stored text and
-/// saying why. Bound as a parameter, `T` is written as JSON text, and a `T` serde_json cannot
-/// write (a map whose keys are not strings, or a `Serialize` impl that errs) fails the bind with
-/// serde_json's reason.
+/// A `T` as JSON text, in both directions. When a column holding JSON that a query aggregates is
+/// read as a `Json<T>`, JSON that does not read as `T` fails with an error quoting the stored
+/// text and saying why. When a `Json<T>` is bound as a parameter, `T` is written as JSON text,
+/// and a `T` serde_json cannot write (a map whose keys are not strings, or a `Serialize` impl
+/// that errs) fails the bind with serde_json's reason.
 struct Json<T>(T);
 
 impl<T: Serialize> ToSql for Json<T> {
@@ -950,7 +950,7 @@ mod rule_tests {
 // comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
 // SqliteStore::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
 // without it too. They test at the database because the CLI never writes such a row. The
-// remaining tests pin how the Store binds a time and a JSON parameter.
+// remaining tests pin how a time and a `Json` parameter bind.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1128,6 +1128,7 @@ mod tests {
     fn a_value_that_does_not_serialize_fails_the_bind_instead_of_panicking() {
         let folder = TempFolder::new("json-bind");
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
+        // serde_json writes only string map keys, so a byte-vector key is refused.
         let unserializable = std::collections::BTreeMap::from([(vec![1_u8], 1_u8)]);
 
         let error = store
