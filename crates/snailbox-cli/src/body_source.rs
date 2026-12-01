@@ -8,7 +8,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 
-use crate::message::Body;
+use snailbox::message::Body;
 
 /// The advice every refusal of a blank body ends with.
 const BLANK_ADVICE: &str = "pass --body for a short body or leave the body out for none";

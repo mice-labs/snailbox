@@ -374,9 +374,10 @@ fn rfc3339_utc(time: DateTime<Utc>) -> String {
 }
 
 // The output structs below declare their fields in alphabetical order, which is the key order
-// printed, since a struct writes its fields as declared; tests/json_key_order.rs pins it. The
-// fields they share are written out in each rather than flattened from a common struct, because
-// `#[serde(flatten)]` writes the flattened fields in one block and would break the order.
+// printed, since a struct writes its fields as declared; snailbox-cli's tests/json_key_order.rs
+// pins it. The fields they share are written out in each rather than flattened from a common
+// struct, because `#[serde(flatten)]` writes the flattened fields in one block and would break
+// the order.
 
 /// What `show --json` prints for one Receiver's Delivery. Times are RFC 3339 in UTC.
 #[derive(Serialize)]

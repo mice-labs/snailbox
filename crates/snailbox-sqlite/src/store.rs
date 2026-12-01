@@ -1,6 +1,6 @@
 //! The Store, kept in a SQLite database file: the Messages it keeps, and the operations
-//! snailbox offers on them. How the message module's values sit in its columns is the private
-//! submodule `columns`.
+//! snailbox offers on them. How the values of the snailbox crate's message module sit in its
+//! columns is the private submodule `columns`.
 
 mod columns;
 
@@ -11,14 +11,14 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
-
-use crate::listing::{Cursor, LeftOut, Limit, ListEntry, Listing};
-use crate::location::{self, LocationError};
-use crate::message::{
+use snailbox::listing::{Cursor, LeftOut, Limit, ListEntry, Listing};
+use snailbox::message::{
     Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
     ShownMessage,
 };
-use columns::from_text_column;
+
+use crate::location::{self, LocationError};
+use columns::{from_text_column, Text};
 
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 
@@ -215,12 +215,12 @@ impl Store {
             "INSERT INTO messages (id, sender, subject, body, created_at, parent)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                id,
-                new.sender,
-                new.subject,
+                Text(id),
+                Text(&new.sender),
+                Text(&new.subject),
                 new.body,
                 StoredTime(*created_at),
-                parent
+                parent.map(Text)
             ],
         )?;
         let seq = transaction.last_insert_rowid();
@@ -232,7 +232,7 @@ impl Store {
             params![
                 seq,
                 receivers,
-                DeliveryState::Unread,
+                Text(DeliveryState::Unread),
                 StoredTime(*created_at)
             ],
         )?;
@@ -254,8 +254,8 @@ impl Store {
         let without_delivery: Option<MessageId> = transaction
             .query_row(
                 FIND_WITHOUT_DELIVERY_SQL,
-                params![ids_json, receiver],
-                |row| row.get("value"),
+                params![ids_json, Text(receiver)],
+                |row| row.text("value"),
             )
             .optional()?;
         if let Some(id) = without_delivery {
@@ -263,7 +263,12 @@ impl Store {
         }
         transaction.execute(
             MARK_DELIVERIES_SQL,
-            params![ids_json, receiver, state, StoredTime(*changed_at)],
+            params![
+                ids_json,
+                Text(receiver),
+                Text(state),
+                StoredTime(*changed_at)
+            ],
         )?;
         transaction.commit()?;
         Ok(MarkOutcome::Marked)
@@ -284,7 +289,7 @@ impl Store {
     fn resolve_id(&self, prefix: &IdPrefix, argument: IdArgument) -> Result<MessageId> {
         let mut statement = self.connection.prepare(RESOLVE_ID_SQL)?;
         let ids = statement
-            .query_map([prefix.as_str()], |row| row.get("id"))?
+            .query_map([prefix.as_str()], |row| row.text("id"))?
             .collect::<rusqlite::Result<Vec<MessageId>>>()?;
         one_of(prefix, argument, ids)
     }
@@ -359,13 +364,13 @@ impl Store {
             self.connection
                 .prepare(if paging_forward { oldest } else { newest })?;
         let mut rows = statement.query(params![
-            filter.from,
-            scope.receiver,
-            after,
-            before,
-            upthread,
-            downthread,
-            thread,
+            filter.from.as_ref().map(Text),
+            scope.receiver.map(Text),
+            after.as_ref().map(Text),
+            before.as_ref().map(Text),
+            upthread.as_ref().map(Text),
+            downthread.as_ref().map(Text),
+            thread.as_ref().map(Text),
             filter.limit.count(),
             scope.states_json(),
         ])?;
@@ -508,6 +513,11 @@ trait RowExt {
 
     /// Reads `column`, which holds JSON a query aggregates, as `T`.
     fn json<T: DeserializeOwned>(&self, column: &str) -> rusqlite::Result<T>;
+
+    /// Reads `column`, a text column, as `T` through `T`'s `FromStr`.
+    fn text<T>(&self, column: &str) -> rusqlite::Result<T>
+    where
+        Text<T>: FromSql;
 }
 
 impl RowExt for Row<'_> {
@@ -516,6 +526,13 @@ impl RowExt for Row<'_> {
         T::Shape: FromSql,
     {
         self.get::<_, T::Shape>(column).map(Into::into)
+    }
+
+    fn text<T>(&self, column: &str) -> rusqlite::Result<T>
+    where
+        Text<T>: FromSql,
+    {
+        self.get(column).map(|Text(value)| value)
     }
 
     fn json<T: DeserializeOwned>(&self, column: &str) -> rusqlite::Result<T> {
@@ -532,13 +549,14 @@ where
 {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         let shapes: Vec<R::Shape> = row.json("per_receiver")?;
+        let parent: Option<Text<MessageId>> = row.get("parent")?;
         Ok(Self {
-            id: row.get("id")?,
-            sender: row.get("sender")?,
+            id: row.text("id")?,
+            sender: row.text("sender")?,
             per_receiver: shapes.into_iter().map(Into::into).collect(),
-            subject: row.get("subject")?,
+            subject: row.text("subject")?,
             body: row.get("body")?,
-            parent: row.get("parent")?,
+            parent: parent.map(|Text(id)| id),
             created_at: row.stored("created_at")?,
         })
     }
@@ -550,8 +568,8 @@ impl FromRow for InboxEntry {
         Ok(Self {
             message: Message::from_row(row)?,
             delivery: Delivery {
-                receiver: row.get("delivery_receiver")?,
-                state: row.get("delivery_state")?,
+                receiver: row.text("delivery_receiver")?,
+                state: row.text("delivery_state")?,
                 state_changed_at: row.stored("delivery_changed_at")?,
             },
         })
@@ -891,7 +909,7 @@ mod test_filter {
 }
 
 // These tests pin the rules the Store module decides: a listing returns the most recent Messages
-// up to the limit it is given (Limit's default of 50 is decided in src/listing.rs), and show and
+// up to the limit it is given (Limit's default of 50 is decided in snailbox::listing), and show and
 // list refuse a stored blank subject. They go through the module's public types, never the
 // command line; the blank subject is written at the database because the CLI never stores one.
 #[cfg(test)]

@@ -1,9 +1,5 @@
 mod body_source;
-mod listing;
-mod location;
-mod message;
 mod output;
-mod store;
 
 use std::fmt::Display;
 use std::path::PathBuf;
@@ -12,16 +8,21 @@ use std::process::ExitCode;
 use clap::builder::{BoolValueParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
+use snailbox::listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
+use snailbox::message::{
+    Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject,
+};
+use snailbox_sqlite::location::{self, LocationError};
+use snailbox_sqlite::{IdArgument, ListFilter, Store, StoreError};
 
 use body_source::{BodySource, BodySourceError};
-use listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
-use location::LocationError;
-use message::{Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject};
 use output::Format;
-use store::{IdArgument, ListFilter, Store, StoreError};
 
+// The package is snailbox-cli, so clap's default name, taken from the package, would print
+// snailbox-cli in usage lines and --version; the binary is snailbox.
 #[derive(Parser)]
 #[command(
+    name = "snailbox",
     version,
     about = "A local Store of Messages between Senders and Receivers"
 )]

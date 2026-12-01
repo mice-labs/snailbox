@@ -1,12 +1,18 @@
-//! How the message module's values are read from and written to SQLite columns: rusqlite's
-//! `ToSql` and `FromSql` for `MessageId`, `Name`, `Subject` and `DeliveryState`, kept here so
-//! only the Store names rusqlite.
+//! How the values of the snailbox crate's message module (`MessageId`, `Name`, `Subject` and
+//! `DeliveryState`) are read from and written to SQLite text columns: through `Text`, which
+//! carries rusqlite's `ToSql` and `FromSql` for them, so only this crate names rusqlite. The
+//! orphan rule forbids implementing rusqlite's traits on the snailbox crate's types here, so the
+//! impls sit on this crate's own wrapper.
 
+use std::fmt::Display;
 use std::str::FromStr;
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 
-use crate::message::{DeliveryState, MessageId, Name, Subject};
+/// A value bound to or read from a text column as its text: written through its `Display`
+/// and read through its `FromStr`.
+#[derive(Debug)]
+pub(super) struct Text<T>(pub(super) T);
 
 /// A text column read as `T`, the error `T` gives for a text it refuses becoming the column's
 /// conversion error, which the Store reports as a malformed value.
@@ -21,56 +27,26 @@ where
         .map_err(|error: T::Err| FromSqlError::Other(Box::new(error)))
 }
 
-impl ToSql for MessageId {
+impl<T: Display> ToSql for Text<T> {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.to_string()))
+        Ok(ToSqlOutput::from(self.0.to_string()))
     }
 }
 
-impl FromSql for MessageId {
+impl<T> FromSql for Text<T>
+where
+    T: FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
-    }
-}
-
-impl ToSql for Name {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        self.as_str().to_sql()
-    }
-}
-
-impl FromSql for Name {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
-    }
-}
-
-impl ToSql for Subject {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        self.as_str().to_sql()
-    }
-}
-
-impl FromSql for Subject {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
-    }
-}
-
-impl ToSql for DeliveryState {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
-    }
-}
-
-impl FromSql for DeliveryState {
-    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        from_text_column(value)
+        from_text_column(value).map(Self)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use snailbox::message::{MessageId, Name};
+
     use super::*;
 
     #[test]
@@ -78,7 +54,7 @@ mod tests {
         let connection = rusqlite::Connection::open_in_memory().expect("opens");
 
         let error = connection
-            .query_row("SELECT ' '", [], |row| row.get::<_, Name>(0))
+            .query_row("SELECT ' '", [], |row| row.get::<_, Text<Name>>(0))
             .expect_err("a blank name is refused");
 
         assert!(
@@ -93,10 +69,12 @@ mod tests {
         let name: Name = "alice".parse().expect("the name is not blank");
         let connection = rusqlite::Connection::open_in_memory().expect("opens");
 
-        let (read_id, read_name): (MessageId, Name) = connection
-            .query_row("SELECT ?1, ?2", rusqlite::params![id, name], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
+        let (Text(read_id), Text(read_name)): (Text<MessageId>, Text<Name>) = connection
+            .query_row(
+                "SELECT ?1, ?2",
+                rusqlite::params![Text(&id), Text(&name)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .expect("reads back");
 
         assert_eq!(read_id.to_string(), id.to_string());

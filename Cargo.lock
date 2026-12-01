@@ -474,14 +474,38 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "snailbox"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "snailbox-cli"
+version = "0.1.0"
+dependencies = [
  "anyhow",
  "chrono",
  "clap",
  "rusqlite",
  "serde",
  "serde_json",
+ "snailbox",
+ "snailbox-sqlite",
  "thiserror",
- "uuid",
+]
+
+[[package]]
+name = "snailbox-sqlite"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "snailbox",
+ "thiserror",
 ]
 
 [[package]]
