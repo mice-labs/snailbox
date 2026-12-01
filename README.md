@@ -158,7 +158,9 @@ locked". Every Message they store gets its own place in sequence-number order, s
 ## Development
 
 `cargo build` builds the `snailbox` binary; `snailbox --help` lists its commands.
-`make check` runs the formatter check, the linter (warnings fail it), the tests and the
-Markdown checks. The GitHub workflow `.github/workflows/check.yml` runs the same command on
+`make check` runs the formatter check, the linter (warnings fail it), the tests and the Markdown
+checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
+chained from `.beads/hooks/pre-commit` outside the beads section, so it runs on every commit that
+stages a `.rs` file. The GitHub workflow `.github/workflows/check.yml` runs the same command on
 every pull request and every push to `main`. It uses the latest stable Rust toolchain while
 `RUSTUP_TOOLCHAIN` in that file is `stable`; set it to a version to pin the toolchain.

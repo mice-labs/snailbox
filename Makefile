@@ -1,9 +1,8 @@
 .PHONY: check
 
-# check runs the Rust formatter check, the linter (warnings fail it) and the
-# tests, then the tracked Markdown checks: ADR naming and status, relative
-# links, and whitespace errors against HEAD. Relative links are found only in
-# the inline `[text](path)` form.
+# check runs the Rust formatter check, the linter (warnings fail it) and the tests, then the
+# tracked Markdown checks: ADR naming and status, relative links, and whitespace errors against
+# HEAD. Relative links are found only in the inline `[text](path)` form.
 check:
 	cargo fmt --check
 	cargo clippy --all-targets -- -D warnings
