@@ -5,7 +5,7 @@
 //! the macro), and the macro defines one `#[test]` per behaviour here. Behaviours that belong to
 //! one implementation's storage, such as its schema or its time text, stay with that
 //! implementation. A Store crate takes this crate in its `[dev-dependencies]` only, so nothing
-//! here reaches a build that is not a test.
+//! here reaches a build that is not a test (snailbox-8qt.1.8).
 
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Limit;

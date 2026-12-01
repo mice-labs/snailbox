@@ -177,10 +177,11 @@ listing types, and the `Store` trait with its errors and Inbox handles), `snailb
 Store kept in a SQLite database file, implementing that trait, and its folder),
 `snailbox-cli` (the command line, which reaches the Store only through the trait, and its
 tests) and `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
-takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`). `cargo build` builds the `snailbox` binary from
-`snailbox-cli`; `snailbox --help` lists its commands. `make check` runs the formatter check, the
-linter (warnings fail it) and the tests over every crate, then the Markdown checks. The
-pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is chained from `.beads/hooks/pre-commit`
-outside the beads section, so it runs on every commit that stages a `.rs` file. The GitHub workflow `.github/workflows/check.yml` runs the same command on
+takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`). `cargo build`
+builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.
+`make check` runs the formatter check, the linter (warnings fail it) and the tests over every
+crate, then the Markdown checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
+chained from `.beads/hooks/pre-commit` outside the beads section, so it runs on every commit that
+stages a `.rs` file. The GitHub workflow `.github/workflows/check.yml` runs the same command on
 every pull request and every push to `main`. It uses the latest stable Rust toolchain while
 `RUSTUP_TOOLCHAIN` in that file is `stable`; set it to a version to pin the toolchain.

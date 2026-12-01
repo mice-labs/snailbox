@@ -3,7 +3,7 @@ name = "snailbox-store-tests"
 description = "The behaviour tests every snailbox Store passes, for a Store crate's dev-dependencies"
 version.workspace = true
 edition.workspace = true
-publish = false
+publish.workspace = true
 
 [dependencies]
 snailbox.workspace = true
