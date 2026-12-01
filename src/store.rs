@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
 
@@ -190,7 +190,7 @@ impl Store {
     pub fn create(&mut self, new: &NewMessage) -> Result<MessageId> {
         let parent = self.full_id_of(&new.reply_to, IdArgument::ReplyTo)?;
         let id = MessageId::random();
-        self.insert_message(&id, parent.as_ref(), new, &stored_now())
+        self.insert_message(&id, parent.as_ref(), new, &now())
             .map_err(StoreError::StoreMessage)?;
         Ok(id)
     }
@@ -208,13 +208,20 @@ impl Store {
         id: &MessageId,
         parent: Option<&MessageId>,
         new: &NewMessage,
-        created_at: &str,
+        created_at: &DateTime<Utc>,
     ) -> rusqlite::Result<()> {
         let transaction = self.begin_write()?;
         transaction.execute(
             "INSERT INTO messages (id, sender, subject, body, created_at, parent)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![id, new.sender, new.subject, new.body, created_at, parent],
+            params![
+                id,
+                new.sender,
+                new.subject,
+                new.body,
+                StoredTime(*created_at),
+                parent
+            ],
         )?;
         let seq = transaction.last_insert_rowid();
         // Receivers serialize as an array of strings, which serde_json writes to a String
@@ -222,7 +229,12 @@ impl Store {
         let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
         transaction.execute(
             INSERT_DELIVERIES_SQL,
-            params![seq, receivers, DeliveryState::Unread, created_at],
+            params![
+                seq,
+                receivers,
+                DeliveryState::Unread,
+                StoredTime(*created_at)
+            ],
         )?;
         transaction.commit()
     }
@@ -234,7 +246,7 @@ impl Store {
         receiver: &Name,
         ids: &[MessageId],
         state: DeliveryState,
-        changed_at: &str,
+        changed_at: &DateTime<Utc>,
     ) -> rusqlite::Result<MarkOutcome> {
         let transaction = self.begin_write()?;
         // As in `insert_message`: an array of strings serializes to a String without fail.
@@ -251,7 +263,7 @@ impl Store {
         }
         transaction.execute(
             MARK_DELIVERIES_SQL,
-            params![ids_json, receiver, state, changed_at],
+            params![ids_json, receiver, state, StoredTime(*changed_at)],
         )?;
         transaction.commit()?;
         Ok(MarkOutcome::Marked)
@@ -425,7 +437,7 @@ impl InboxMut<'_> {
             .collect::<Result<Vec<_>>>()?;
         let outcome = self
             .store
-            .write_marks(receiver, &ids, state, &stored_now())
+            .write_marks(receiver, &ids, state, &now())
             .map_err(StoreError::MarkDeliveries)?;
         match outcome {
             MarkOutcome::NoDelivery(id) => Err(StoreError::NoDelivery {
@@ -614,6 +626,14 @@ impl std::str::FromStr for StoredTime {
     }
 }
 
+impl ToSql for StoredTime {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(ToSqlOutput::from(
+            self.0.to_rfc3339_opts(SecondsFormat::Secs, true),
+        ))
+    }
+}
+
 impl TryFrom<String> for StoredTime {
     type Error = InvalidStoredTime;
 
@@ -628,10 +648,9 @@ impl FromSql for StoredTime {
     }
 }
 
-/// The current time as the Store writes a time: RFC 3339 text in UTC, to whole seconds, the form
-/// `StoredTime` reads back.
-fn stored_now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+/// The current time, which the Store stamps on each Message it creates and each Delivery it changes.
+fn now() -> DateTime<Utc> {
+    Utc::now()
 }
 
 /// Configures a freshly opened connection and gives its database the tables and indexes.
@@ -1110,6 +1129,36 @@ mod tests {
         let result = store.connection.execute(INSERT_DELIVERY_SQL, [999, 0]);
 
         assert_foreign_key_refused(result);
+    }
+
+    #[test]
+    fn a_time_is_written_as_whole_second_rfc3339_utc() {
+        let folder = TempFolder::new("time-bind");
+        let mut store = Store::open(folder.path()).expect("the Store opens");
+        let at = DateTime::parse_from_rfc3339("2026-11-27T01:02:03.987654+09:00")
+            .expect("the time parses")
+            .with_timezone(&Utc);
+        let new = NewMessage {
+            sender: Name::try_from("alice".to_owned()).expect("a valid name"),
+            receivers: vec![Name::try_from("bob".to_owned()).expect("a valid name")]
+                .try_into()
+                .expect("one Receiver is named once"),
+            subject: "hi".parse().expect("the subject is not blank"),
+            body: None,
+            reply_to: None,
+        };
+
+        store
+            .insert_message(&MessageId::random(), None, &new, &at)
+            .expect("the Message is stored");
+
+        let created_at: String = store
+            .connection
+            .query_row("SELECT created_at FROM messages", [], |row| {
+                row.get("created_at")
+            })
+            .expect("the time reads as text");
+        assert_eq!(created_at, "2026-11-26T16:02:03Z");
     }
 
     #[test]
