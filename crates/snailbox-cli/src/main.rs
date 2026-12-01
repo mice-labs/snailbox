@@ -444,7 +444,7 @@ fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
     })
 }
 
-/// Runs a `command` `prepare` readied on the opened `store` and prints what it returns.
+/// Runs a `command` that `prepare` readied on the opened `store` and prints what it returns.
 fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliError> {
     match command {
         PreparedCommand::Create { key, message } => println!("{}", store.create(&key, &message)?),
