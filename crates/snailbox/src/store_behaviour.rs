@@ -1,8 +1,8 @@
 //! What every real Store does, written once against the `Store` trait so that each implementation
 //! runs the same tests. These are not run against a fake Store, which holds no Messages and would
-//! fail them; command logic is tested on the fake in the CLI crate. An implementation's test module calls `store_behaviour_tests!` with an
-//! expression that gives a fresh, empty Store (see the macro), and the macro defines one `#[test]`
-//! per behaviour here. Behaviours that belong to one implementation's storage, such as its schema
+//! fail them; command logic is tested on the fake in the CLI crate. An implementation's test
+//! module calls `store_behaviour_tests!` with an expression that gives a fresh, empty Store (see
+//! the macro), and the macro defines one `#[test]` per behaviour here. Behaviours that belong to one implementation's storage, such as its schema
 //! or its time text, stay with that implementation.
 
 use crate::idempotency_key::IdempotencyKey;

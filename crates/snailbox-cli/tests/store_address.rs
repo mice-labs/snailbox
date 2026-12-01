@@ -25,40 +25,28 @@ fn refused_through(address: &str, args: &[&str]) -> String {
     stderr(&output)
 }
 
-fn refused(address: &str) -> String {
-    refused_through(address, &["list"])
-}
-
 #[test]
-fn a_server_address_is_refused_through_every_command_that_opens_the_store() {
+fn an_http_address_is_refused_through_every_command_that_opens_the_store() {
     let message = "snailbox: a server address is not yet supported: SNAILBOX_STORE is \
-                   http://example.com; give a folder path\n";
+                   http://example.com:50051; give a folder path\n";
     for args in [
         &["list"][..],
         &["show", "abc"],
         &["create", "--from", "alice", "--to", "bob", "--subject", "s"],
     ] {
         assert_eq!(
-            refused_through("http://example.com", args),
+            refused_through("http://example.com:50051", args),
             message,
             "{}",
             args.join(" ")
         );
     }
 }
-#[test]
-fn an_http_address_is_refused_as_not_yet_supported() {
-    assert_eq!(
-        refused("http://example.com:50051"),
-        "snailbox: a server address is not yet supported: SNAILBOX_STORE is \
-         http://example.com:50051; give a folder path\n"
-    );
-}
 
 #[test]
 fn an_https_address_is_refused_as_not_yet_supported() {
     assert_eq!(
-        refused("https://example.com"),
+        refused_through("https://example.com", &["list"]),
         "snailbox: a server address is not yet supported: SNAILBOX_STORE is \
          https://example.com; give a folder path\n"
     );

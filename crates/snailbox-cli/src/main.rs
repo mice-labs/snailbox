@@ -27,7 +27,7 @@ use store_location::StoreLocationError;
 #[command(
     name = "snailbox",
     version,
-    about = "A local Store of Messages between Senders and Receivers"
+    about = "A Store of Messages between Senders and Receivers"
 )]
 struct Cli {
     #[command(subcommand)]

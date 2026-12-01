@@ -33,14 +33,14 @@ fn help_exits_zero_and_lists_the_three_commands() {
 }
 
 #[test]
-fn help_describes_the_program_as_a_local_store_of_messages() {
+fn help_describes_the_program_as_a_store_of_messages() {
     let home = TempFolder::new("about-help");
     let output = snailbox(home.path(), &["--help"]);
 
     assert!(output.status.success(), "exit status was {}", output.status);
     assert_eq!(
         stdout(&output).lines().next(),
-        Some("A local Store of Messages between Senders and Receivers")
+        Some("A Store of Messages between Senders and Receivers")
     );
 }
 

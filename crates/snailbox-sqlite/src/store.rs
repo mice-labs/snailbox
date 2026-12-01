@@ -878,33 +878,6 @@ macro_rules! inbox_join {
 const INBOX_LIST_OLDEST_SQL: &str = list_sql!("ASC", inbox_columns!(), inbox_join!());
 const INBOX_LIST_NEWEST_SQL: &str = list_sql!("DESC", inbox_columns!(), inbox_join!());
 
-#[cfg(test)]
-mod test_folder {
-    use std::path::Path;
-
-    /// A folder under the temp directory for one test's Store, removed on drop.
-    pub struct TempFolder(std::path::PathBuf);
-
-    impl TempFolder {
-        pub fn new(name: &str) -> Self {
-            let folder =
-                std::env::temp_dir().join(format!("snailbox-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&folder);
-            Self(folder)
-        }
-
-        pub fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempFolder {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 // These tests pin the rule the Store module decides that the shared Store behaviour suite cannot
 // reach: show and list refuse a stored blank subject, reporting the Store could not be read with
 // the malformed value as the cause. They go through the Store trait, never the command line; the
@@ -914,8 +887,8 @@ mod rule_tests {
     use snailbox::listing::Limit;
     use snailbox::store_behaviour::unfiltered;
 
-    use super::test_folder::TempFolder;
     use super::*;
+    use crate::test_folder::TempFolder;
 
     #[test]
     fn show_and_list_refuse_a_stored_blank_subject() {
@@ -978,8 +951,8 @@ mod rule_tests {
 // without it too. They test at the database because the CLI never writes such a row.
 #[cfg(test)]
 mod tests {
-    use super::test_folder::TempFolder;
     use super::*;
+    use crate::test_folder::TempFolder;
 
     fn assert_foreign_key_refused(result: rusqlite::Result<usize>) {
         let error = result.expect_err("the insert is refused");

@@ -1,6 +1,6 @@
 [package]
 name = "snailbox-cli"
-description = "A local Store of Messages between Senders and Receivers"
+description = "A Store of Messages between Senders and Receivers"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
