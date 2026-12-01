@@ -188,10 +188,10 @@ struct MarkArgs {
 }
 
 impl MarkArgs {
-    /// The checked command that marks these Deliveries with `state`, which `inbox read`,
+    /// The prepared command that marks these Deliveries with `state`, which `inbox read`,
     /// `inbox archive` and `inbox unread` each fix; clap has already checked every argument, so nothing can fail.
-    fn into_checked(self, state: DeliveryState) -> CheckedCommand {
-        CheckedCommand::Mark {
+    fn into_prepared(self, state: DeliveryState) -> PreparedCommand {
+        PreparedCommand::Mark {
             receiver: self.receiver,
             state,
             prefixes: self.prefixes,
@@ -349,9 +349,9 @@ fn open_sqlite_store() -> Result<SqliteStore, CliError> {
     Ok(SqliteStore::open(&store_location::store_folder()?)?)
 }
 
-/// A command whose arguments have all been checked, with its body read, its filter built and,
-/// for `create`, its Idempotency key picked: what is left to do needs only the Store.
-enum CheckedCommand {
+/// A command `prepare` has readied: its arguments all checked, its body read, its filter built
+/// and, for `create`, its Idempotency key picked, so what is left to do needs only the Store.
+enum PreparedCommand {
     Create {
         key: IdempotencyKey,
         message: NewMessage,
@@ -378,19 +378,19 @@ enum CheckedCommand {
     },
 }
 
-/// Runs `command` in three steps: `validate` checks it, then the SQLite Store is opened, then
-/// `execute` runs the checked command on it. A usage error or an unreadable body stops `run`
+/// Runs `command` in three steps: `prepare` readies it, then the SQLite Store is opened, then
+/// `execute` runs the prepared command on it. A usage error or an unreadable body stops `run`
 /// before the Store is opened, so it creates no Store folder or file.
 fn run(command: Command) -> Result<(), CliError> {
-    let checked = validate(command)?;
+    let prepared = prepare(command)?;
     let mut store = open_sqlite_store()?;
-    execute(checked, &mut store)
+    execute(prepared, &mut store)
 }
 
-/// Checks `command` without the Store: its Receivers checked, its body read (from a file or
-/// standard input where it names one), its filter built and, for `create`, its Idempotency key
-/// picked (the `--key` given, else a new random one).
-fn validate(command: Command) -> Result<CheckedCommand, CliError> {
+/// Readies `command` for `execute` without the Store: checks its Receivers, reads its body
+/// (from a file or standard input where it names one), builds its filter and, for `create`,
+/// picks its Idempotency key (the `--key` given, else a new random one).
+fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
     Ok(match command {
         Command::Create {
             from,
@@ -404,7 +404,7 @@ fn validate(command: Command) -> Result<CheckedCommand, CliError> {
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
-            CheckedCommand::Create {
+            PreparedCommand::Create {
                 key: key.unwrap_or_else(IdempotencyKey::random),
                 message: NewMessage {
                     sender: from,
@@ -419,42 +419,42 @@ fn validate(command: Command) -> Result<CheckedCommand, CliError> {
             to,
             selection,
             format,
-        } => CheckedCommand::List {
+        } => PreparedCommand::List {
             to,
             filter: selection.into_filter(),
             format,
         },
-        Command::Show { prefix, format } => CheckedCommand::Show { prefix, format },
+        Command::Show { prefix, format } => PreparedCommand::Show { prefix, format },
         Command::Inbox { command } => match command {
             InboxCommand::List {
                 receiver,
                 state,
                 selection,
                 format,
-            } => CheckedCommand::InboxList {
+            } => PreparedCommand::InboxList {
                 receiver,
                 states: state,
                 filter: selection.into_filter(),
                 format,
             },
-            InboxCommand::Read(args) => args.into_checked(DeliveryState::Read),
-            InboxCommand::Archive(args) => args.into_checked(DeliveryState::Archived),
-            InboxCommand::Unread(args) => args.into_checked(DeliveryState::Unread),
+            InboxCommand::Read(args) => args.into_prepared(DeliveryState::Read),
+            InboxCommand::Archive(args) => args.into_prepared(DeliveryState::Archived),
+            InboxCommand::Unread(args) => args.into_prepared(DeliveryState::Unread),
         },
     })
 }
 
-/// Runs a checked `command` on the opened `store` and prints what it returns.
-fn execute(command: CheckedCommand, store: &mut dyn Store) -> Result<(), CliError> {
+/// Runs a `command` `prepare` readied on the opened `store` and prints what it returns.
+fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliError> {
     match command {
-        CheckedCommand::Create { key, message } => println!("{}", store.create(&key, &message)?),
-        CheckedCommand::List { to, filter, format } => {
+        PreparedCommand::Create { key, message } => println!("{}", store.create(&key, &message)?),
+        PreparedCommand::List { to, filter, format } => {
             print!("{}", format.render(&store.list(to.as_ref(), &filter)?));
         }
-        CheckedCommand::Show { prefix, format } => {
+        PreparedCommand::Show { prefix, format } => {
             print!("{}", format.render(&store.show(&prefix)?));
         }
-        CheckedCommand::InboxList {
+        PreparedCommand::InboxList {
             receiver,
             states,
             filter,
@@ -463,7 +463,7 @@ fn execute(command: CheckedCommand, store: &mut dyn Store) -> Result<(), CliErro
             let listing = store.inbox(&receiver).list(&states, &filter)?;
             print!("{}", format.render(&listing));
         }
-        CheckedCommand::Mark {
+        PreparedCommand::Mark {
             receiver,
             state,
             prefixes,
