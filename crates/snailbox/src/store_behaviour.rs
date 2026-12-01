@@ -5,8 +5,9 @@
 //! per behaviour here. Behaviours that belong to one implementation's storage, such as its schema
 //! or its time text, stay with that implementation.
 
+use crate::idempotency_key::IdempotencyKey;
 use crate::listing::Limit;
-use crate::message::{DeliveryState, IdPrefix, MessageId, Name, NewMessage};
+use crate::message::{DeliveryState, IdPrefix, MessageId, Name, NewMessage, Receivers};
 use crate::store::{IdArgument, ListFilter, Store, StoreError};
 
 /// Defines a `#[test]` per behaviour of `snailbox::store_behaviour` in the module it is called in.
@@ -35,6 +36,9 @@ macro_rules! store_behaviour_tests {
             inbox_mark_sets_the_state_of_each_delivery,
             inbox_mark_refuses_a_prefix_no_message_starts_with_and_marks_none,
             inbox_mark_refuses_a_message_with_no_delivery_and_marks_none,
+            creating_again_with_the_same_key_and_content_gives_the_stored_id_and_stores_one,
+            creating_with_a_key_kept_for_other_content_is_refused_and_stores_nothing,
+            the_same_content_under_two_keys_is_stored_twice,
         );
     };
     (@each $fresh:expr; $($behaviour:ident),+ $(,)?) => {
@@ -60,6 +64,15 @@ fn full_prefix(id: &MessageId) -> IdPrefix {
     prefix(&id.to_string())
 }
 
+fn names(texts: &[&str]) -> Receivers {
+    texts
+        .iter()
+        .map(|text| name(text))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("each Receiver is named once")
+}
+
 fn send(
     store: &mut dyn Store,
     sender: &str,
@@ -67,18 +80,16 @@ fn send(
     reply_to: Option<&MessageId>,
 ) -> MessageId {
     store
-        .create(&NewMessage {
-            sender: name(sender),
-            receivers: receivers
-                .iter()
-                .map(|receiver| name(receiver))
-                .collect::<Vec<_>>()
-                .try_into()
-                .expect("each Receiver is named once"),
-            subject: "hi".parse().expect("the subject is not blank"),
-            body: None,
-            reply_to: reply_to.map(full_prefix),
-        })
+        .create(
+            &IdempotencyKey::random(),
+            &NewMessage {
+                sender: name(sender),
+                receivers: names(receivers),
+                subject: "hi".parse().expect("the subject is not blank"),
+                body: None,
+                reply_to: reply_to.map(full_prefix),
+            },
+        )
         .expect("the Message is stored")
 }
 
@@ -119,15 +130,7 @@ fn assert_no_message(error: StoreError, expected: fn(&IdArgument) -> bool, conte
 
 pub fn a_created_message_is_shown_in_full(store: &mut dyn Store) {
     let id = store
-        .create(&NewMessage {
-            sender: name("alice"),
-            receivers: vec![name("bob"), name("carol")]
-                .try_into()
-                .expect("each Receiver is named once"),
-            subject: "lunch".parse().expect("the subject is not blank"),
-            body: Some("noon?".to_owned()),
-            reply_to: None,
-        })
+        .create(&IdempotencyKey::random(), &lunch(None))
         .expect("the Message is stored");
 
     let shown = store.show(&full_prefix(&id)).expect("the Message is shown");
@@ -180,7 +183,7 @@ pub fn a_reply_to_no_message_is_refused(store: &mut dyn Store) {
     };
 
     let error = store
-        .create(&new)
+        .create(&IdempotencyKey::random(), &new)
         .expect_err("there is nothing to reply to");
 
     assert_no_message(error, |a| matches!(a, IdArgument::ReplyTo), "create");
@@ -496,4 +499,97 @@ pub fn inbox_mark_refuses_a_message_with_no_delivery_and_marks_none(store: &mut 
         .show(&full_prefix(&to_bob))
         .expect("the Message is shown");
     assert_eq!(shown.per_receiver[0].state.as_str(), "unread");
+}
+
+fn key(text: &str) -> IdempotencyKey {
+    text.parse().expect("the key is not blank")
+}
+
+/// A Message from alice to bob and carol, with a body, replying to `reply_to` when given.
+fn lunch(reply_to: Option<&MessageId>) -> NewMessage {
+    NewMessage {
+        sender: name("alice"),
+        receivers: names(&["bob", "carol"]),
+        subject: "lunch".parse().expect("the subject is not blank"),
+        body: Some("noon?".to_owned()),
+        reply_to: reply_to.map(full_prefix),
+    }
+}
+
+fn stored_ids(store: &dyn Store) -> Vec<String> {
+    ids(&store
+        .list(None, &unfiltered(Limit::default()))
+        .expect("the Store lists")
+        .entries)
+}
+
+pub fn creating_again_with_the_same_key_and_content_gives_the_stored_id_and_stores_one(
+    store: &mut dyn Store,
+) {
+    let parent = send(store, "dave", &["alice"], None);
+    let first = store
+        .create(&key("k-1"), &lunch(Some(&parent)))
+        .expect("the Message is stored");
+
+    let again = store
+        .create(&key("k-1"), &lunch(Some(&parent)))
+        .expect("the repeat gives the stored Message");
+
+    assert_eq!(again.to_string(), first.to_string());
+    assert_eq!(stored_ids(store), id_texts(&[&parent, &first]));
+}
+
+pub fn creating_with_a_key_kept_for_other_content_is_refused_and_stores_nothing(
+    store: &mut dyn Store,
+) {
+    let parent = send(store, "dave", &["alice"], None);
+    let other_parent = send(store, "dave", &["alice"], None);
+    let first = store
+        .create(&key("k-1"), &lunch(Some(&parent)))
+        .expect("the Message is stored");
+    type Change = fn(&mut NewMessage);
+    let changes: [(&str, Change); 7] = [
+        ("Sender", |m| m.sender = name("erin")),
+        ("Receivers", |m| m.receivers = names(&["bob"])),
+        ("Receiver order", |m| m.receivers = names(&["carol", "bob"])),
+        ("subject", |m| {
+            m.subject = "dinner".parse().expect("not blank")
+        }),
+        ("body", |m| m.body = Some("one?".to_owned())),
+        ("no body", |m| m.body = None),
+        ("no parent", |m| m.reply_to = None),
+    ];
+    let mut other = |change: &str, new: &NewMessage| {
+        let error = store
+            .create(&key("k-1"), new)
+            .expect_err("the key is kept for other content");
+        let StoreError::KeyUsedForOtherContent { key } = error else {
+            panic!("{change}: refused for another reason: {error}");
+        };
+        assert_eq!(key.to_string(), "k-1", "{change}");
+    };
+
+    for (change, apply) in changes {
+        let mut new = lunch(Some(&parent));
+        apply(&mut new);
+        other(change, &new);
+    }
+    other("parent", &lunch(Some(&other_parent)));
+
+    assert_eq!(
+        stored_ids(store),
+        id_texts(&[&parent, &other_parent, &first])
+    );
+}
+
+pub fn the_same_content_under_two_keys_is_stored_twice(store: &mut dyn Store) {
+    let first = store
+        .create(&key("k-1"), &lunch(None))
+        .expect("the Message is stored");
+
+    let second = store
+        .create(&key("k-2"), &lunch(None))
+        .expect("the Message is stored again");
+
+    assert_eq!(stored_ids(store), id_texts(&[&first, &second]));
 }

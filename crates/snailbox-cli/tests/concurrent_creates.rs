@@ -1,5 +1,6 @@
 //! Many `create` commands run at once against one Store, as separate processes: none fails and
-//! none is lost, and paging with `--after` and a small `--limit` returns each Message exactly
+//! none is lost; those given one Idempotency key all print one id and store one Message; and
+//! paging with `--after` and a small `--limit` returns each Message exactly
 //! once (ADR 0001). Each test runs the built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
@@ -83,6 +84,43 @@ fn concurrent_creates_all_succeed_and_each_message_is_kept() {
     }
     let distinct: HashSet<&String> = ids.iter().collect();
     assert_eq!(distinct.len(), WRITERS, "ids printed: {ids:?}");
+}
+
+#[test]
+fn concurrent_creates_with_one_key_all_print_one_id_and_store_one_message() {
+    let home = TempFolder::new("concurrent-one-key");
+    store_message(&home, "alice", &["bob"], "start");
+    let args = [
+        "create",
+        "--from",
+        "alice",
+        "--to",
+        "bob",
+        "--subject",
+        "once",
+        "--key",
+        "k-once",
+    ];
+
+    let children: Vec<Child> = (0..WRITERS)
+        .map(|_| {
+            command_in(home.path())
+                .args(args)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("the snailbox binary starts")
+        })
+        .collect();
+    let ids: HashSet<String> = children
+        .into_iter()
+        .map(|child| id_from(&child.wait_with_output().expect("the snailbox binary runs")))
+        .collect();
+
+    assert_eq!(ids.len(), 1, "ids printed: {ids:?}");
+    let listed = snailbox(home.path(), &["list", "--json"]);
+    let listed: Value = serde_json::from_str(&stdout(&listed)).expect("list prints JSON");
+    assert_eq!(listed["messages"].as_array().expect("an array").len(), 2);
 }
 
 #[test]

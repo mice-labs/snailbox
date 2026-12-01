@@ -11,6 +11,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
+use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::{Cursor, LeftOut, ListEntry, Listing};
 use snailbox::message::{
     Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
@@ -49,16 +50,22 @@ const WRITER_WAIT: Duration = Duration::from_secs(30);
 // parent is only ever written from an id already stored. `deliveries` holds one row per
 // Receiver of a Message, in the order the Receivers were given (`position`); a Message names
 // each Receiver once, so (seq, name) is unique. `state` is a Delivery state's text and
-// `state_changed_at` RFC 3339 text in UTC, like `created_at`.
+// `state_changed_at` RFC 3339 text in UTC, like `created_at`. `idempotency_key` is the
+// Idempotency key the Message was created with, compared exactly (BINARY); UNIQUE keeps at most
+// one Message per key, and its index serves `create`'s lookup by key.
+// A database file made before the column existed keeps its table without it, since CREATE TABLE
+// IF NOT EXISTS changes no table, and `create` then fails; snailbox is unreleased, so no
+// migration adds it.
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS messages (
-        seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-        id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        sender     TEXT NOT NULL,
-        subject    TEXT NOT NULL,
-        body       TEXT,
-        created_at TEXT NOT NULL,
-        parent     TEXT REFERENCES messages (id)
+        seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+        id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        sender          TEXT NOT NULL,
+        subject         TEXT NOT NULL,
+        body            TEXT,
+        created_at      TEXT NOT NULL,
+        parent          TEXT REFERENCES messages (id)
     );
     CREATE TABLE IF NOT EXISTS deliveries (
         seq              INTEGER NOT NULL REFERENCES messages (seq),
@@ -178,20 +185,46 @@ impl SqliteStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)
     }
 
-    /// Writes the Message `new` under `id` and its Deliveries in one transaction.
+    /// Writes the Message `new` under `id` and `key`, and its Deliveries, in one transaction,
+    /// unless a Message is already kept under `key`: then it writes nothing and says whether that
+    /// Message has the same content.
     fn insert_message(
         &mut self,
+        key: &IdempotencyKey,
         id: &MessageId,
         parent: Option<&MessageId>,
         new: &NewMessage,
         created_at: &DateTime<Utc>,
-    ) -> rusqlite::Result<()> {
+    ) -> rusqlite::Result<InsertOutcome> {
         let transaction = self.begin_write()?;
+        // Receivers serialize as an array of strings, which serde_json writes to a String
+        // without fail: it errs only on a map key that is not a string or an impl that errs.
+        let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
+        let kept: Option<(MessageId, bool)> = transaction
+            .query_row(
+                FIND_BY_KEY_SQL,
+                params![
+                    Text(key),
+                    Text(&new.sender),
+                    receivers,
+                    Text(&new.subject),
+                    new.body,
+                    parent.map(Text)
+                ],
+                |row| Ok((row.text("id")?, row.get("same_content")?)),
+            )
+            .optional()?;
+        match kept {
+            Some((id, true)) => return Ok(InsertOutcome::AlreadyStored(id)),
+            Some((_, false)) => return Ok(InsertOutcome::KeyUsedForOtherContent),
+            None => {}
+        }
         transaction.execute(
-            "INSERT INTO messages (id, sender, subject, body, created_at, parent)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO messages (id, idempotency_key, sender, subject, body, created_at, parent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 Text(id),
+                Text(key),
                 Text(&new.sender),
                 Text(&new.subject),
                 new.body,
@@ -200,9 +233,6 @@ impl SqliteStore {
             ],
         )?;
         let seq = transaction.last_insert_rowid();
-        // Receivers serialize as an array of strings, which serde_json writes to a String
-        // without fail: it errs only on a map key that is not a string or an impl that errs.
-        let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
         transaction.execute(
             INSERT_DELIVERIES_SQL,
             params![
@@ -212,7 +242,8 @@ impl SqliteStore {
                 StoredTime(*created_at)
             ],
         )?;
-        transaction.commit()
+        transaction.commit()?;
+        Ok(InsertOutcome::Inserted)
     }
 
     /// Sets `receiver`'s Delivery of each Message in `ids` to `state` in one transaction, unless
@@ -347,12 +378,19 @@ impl SqliteStore {
 }
 
 impl Store for SqliteStore {
-    fn create(&mut self, new: &NewMessage) -> Result<MessageId> {
+    fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
         let parent = self.full_id_of(&new.reply_to, IdArgument::ReplyTo)?;
         let id = MessageId::random();
-        self.insert_message(&id, parent.as_ref(), new, &now())
+        let outcome = self
+            .insert_message(key, &id, parent.as_ref(), new, &now())
             .map_err(SqliteStoreError::StoreMessage)?;
-        Ok(id)
+        match outcome {
+            InsertOutcome::Inserted => Ok(id),
+            InsertOutcome::AlreadyStored(stored) => Ok(stored),
+            InsertOutcome::KeyUsedForOtherContent => {
+                Err(StoreError::KeyUsedForOtherContent { key: key.clone() })
+            }
+        }
     }
 
     fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage> {
@@ -408,6 +446,15 @@ impl Store for SqliteStore {
             MarkOutcome::Marked => Ok(()),
         }
     }
+}
+
+/// What `SqliteStore::insert_message` did.
+enum InsertOutcome {
+    Inserted,
+    /// Nothing was written: this Message is kept under the key with the same content.
+    AlreadyStored(MessageId),
+    /// Nothing was written: a Message with other content is kept under the key.
+    KeyUsedForOtherContent,
 }
 
 /// What `SqliteStore::write_marks` did.
@@ -703,6 +750,26 @@ macro_rules! receiver_deliveries {
 // time each new Delivery starts with; json_each's key is the index, which is the position.
 // last_insert_rowid() inside the SELECT would advance with each deliveries row, so the
 // Message's seq is bound.
+// ?1 is an Idempotency key and ?2 to ?6 a new Message's content: Sender, Receivers as a JSON
+// array in the order given, subject, body and full parent id. The query returns the id of the
+// Message kept under the key, with whether its content is that content, or no row when no
+// Message is kept under it. The Receivers match when the Message has as many Deliveries as
+// the array has names and each name sits at its index's position; they are compared name by
+// name, not as JSON text, since SQLite's JSON escapes some characters differently from
+// serde_json's.
+const FIND_BY_KEY_SQL: &str = "SELECT id,
+            sender = ?2 AND subject = ?4 AND body IS ?5 AND parent IS ?6
+            AND (SELECT count(*) FROM deliveries WHERE deliveries.seq = messages.seq)
+                = json_array_length(?3)
+            AND NOT EXISTS (
+                SELECT 1 FROM json_each(?3) AS given
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM deliveries
+                    WHERE deliveries.seq = messages.seq
+                      AND deliveries.position = given.key AND deliveries.name = given.value))
+            AS same_content
+     FROM messages WHERE idempotency_key = ?1";
+
 const INSERT_DELIVERIES_SQL: &str =
     "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
      SELECT ?1, key, value, ?3, ?4 FROM json_each(?2)";
@@ -861,8 +928,9 @@ mod rule_tests {
             store
                 .connection
                 .execute(
-                    "INSERT INTO messages (id, sender, subject, body, created_at, parent)
-                     VALUES (?1, 'alice', ?2, NULL, '2026-11-27T00:00:00Z', NULL)",
+                    "INSERT INTO messages
+                         (id, idempotency_key, sender, subject, body, created_at, parent)
+                     VALUES (?1, 'k', 'alice', ?2, NULL, '2026-11-27T00:00:00Z', NULL)",
                     [stored_id, blank],
                 )
                 .expect("the Message is stored");
@@ -927,8 +995,8 @@ mod tests {
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
 
         let result = store.connection.execute(
-            "INSERT INTO messages (id, sender, subject, body, created_at, parent)
-             VALUES ('33333333-3333-4333-8333-333333333333', 'alice', 'hi', NULL,
+            "INSERT INTO messages (id, idempotency_key, sender, subject, body, created_at, parent)
+             VALUES ('33333333-3333-4333-8333-333333333333', 'k', 'alice', 'hi', NULL,
                      '2026-11-27T00:00:00Z', 'no-such-id')",
             [],
         );
@@ -944,8 +1012,9 @@ mod tests {
         store
             .connection
             .execute(
-                "INSERT INTO messages (id, sender, subject, body, created_at, parent)
-                 VALUES (?1, 'alice', 'hi', NULL, '2026-11-27T00:00:00Z', NULL)",
+                "INSERT INTO messages
+                     (id, idempotency_key, sender, subject, body, created_at, parent)
+                 VALUES (?1, 'k', 'alice', 'hi', NULL, '2026-11-27T00:00:00Z', NULL)",
                 [STORED_ID],
             )
             .expect("the Message is stored");
@@ -1037,7 +1106,13 @@ mod tests {
         };
 
         store
-            .insert_message(&MessageId::random(), None, &new, &at)
+            .insert_message(
+                &IdempotencyKey::random(),
+                &MessageId::random(),
+                None,
+                &new,
+                &at,
+            )
             .expect("the Message is stored");
 
         let created_at: String = store

@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use clap::builder::{BoolValueParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand};
+use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::{Limit, AFTER_FLAG, BEFORE_FLAG};
 use snailbox::message::{
     Body, DeliveryState, IdPrefix, InvalidValue, Name, NewMessage, Receivers, Subject,
@@ -132,6 +133,12 @@ enum Command {
         /// prefix of it (not a date or time)
         #[arg(long, value_name = "ID")]
         reply_to: Option<IdPrefix>,
+        /// An Idempotency key for this creation, so that it can be run again safely: run with
+        /// the same key and content, create prints the id of the Message already stored and
+        /// stores nothing; with other content it is refused. A random key is used when none is
+        /// given. The key is never shown with the Message
+        #[arg(long)]
+        key: Option<IdempotencyKey>,
     },
     /// List Messages in sequence-number order, oldest first
     ///
@@ -358,19 +365,23 @@ fn run(
             subject,
             body_source,
             reply_to,
+            key,
         } => {
             let receivers = Receivers::try_from(to)?;
             let body = Option::<BodySource>::from(body_source)
                 .map(BodySource::read)
                 .transpose()?;
             let mut store = open_store()?;
-            let id = store.create(&NewMessage {
-                sender: from,
-                receivers,
-                subject,
-                body,
-                reply_to,
-            })?;
+            let id = store.create(
+                &key.unwrap_or_else(IdempotencyKey::random),
+                &NewMessage {
+                    sender: from,
+                    receivers,
+                    subject,
+                    body,
+                    reply_to,
+                },
+            )?;
             println!("{id}");
         }
         Command::List {

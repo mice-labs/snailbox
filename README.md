@@ -85,7 +85,20 @@ a Delivery already in the state asked for is left as it is, with its change time
 command exits 0. A Receiver's marking never touches another Receiver's Delivery. Success prints
 nothing and exits 0.
 
-`create` prints only the new Message's full id, a random UUID version 4. `--reply-to` stores
+`create` prints only the new Message's full id, a random UUID version 4. `--key <key>` gives
+the creation an Idempotency key, any text that is not blank, so that a `create` can be run again
+safely: run again with the same key and the same content (Sender, Receivers in the order given,
+subject, body and `--reply-to` Message), it prints the id of the Message already stored and
+stores nothing; with any other content it is refused with exit status 1 and stores nothing.
+Without `--key`, `create` uses a random key, so each run stores a new Message. Several
+`create`s run at once with one key store one Message and all print its id. The key is not the
+Message's id: no other command takes it, and `show`, `list` and `inbox list` never print it.
+
+```sh
+snailbox create --from alice --to bob --subject 'deploy done' --key deploy-2026-11-30
+```
+
+`--reply-to` stores
 the Message as a Reply to the named Message, and `show` prints a Reply's parent id (a
 `Parent:` line in text, `parent` in JSON, null when the Message is not a Reply). `show` and
 `--reply-to` take a Message's id or any non-empty prefix of it, in either letter case, that

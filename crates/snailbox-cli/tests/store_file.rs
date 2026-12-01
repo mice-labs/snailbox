@@ -27,13 +27,14 @@ use rusqlite::Connection;
 // deliveries.name, a Store the command line cannot produce, so the tests write it by hand.
 const SCHEMA_WITHOUT_INDEXES: &str = "
     CREATE TABLE messages (
-        seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-        id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        sender     TEXT NOT NULL,
-        subject    TEXT NOT NULL,
-        body       TEXT,
-        created_at TEXT NOT NULL,
-        parent     TEXT REFERENCES messages (id)
+        seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+        id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        sender          TEXT NOT NULL,
+        subject         TEXT NOT NULL,
+        body            TEXT,
+        created_at      TEXT NOT NULL,
+        parent          TEXT REFERENCES messages (id)
     );
     CREATE TABLE deliveries (
         seq              INTEGER NOT NULL REFERENCES messages (seq),
@@ -66,9 +67,10 @@ fn write_store_without_indexes(home: &Path, created_at: &str) {
         .expect("the index-less schema applies");
     connection
         .execute_batch(&format!(
-            "INSERT INTO messages (id, sender, subject, body, created_at, parent) VALUES
-                 ('{ROOT_ID}', 'alice', 'root', NULL, '{created_at}', NULL),
-                 ('{REPLY_ID}', 'bob', 'reply', 'ok', '{created_at}', '{ROOT_ID}');
+            "INSERT INTO messages
+                 (id, idempotency_key, sender, subject, body, created_at, parent) VALUES
+                 ('{ROOT_ID}', 'k1', 'alice', 'root', NULL, '{created_at}', NULL),
+                 ('{REPLY_ID}', 'k2', 'bob', 'reply', 'ok', '{created_at}', '{ROOT_ID}');
              INSERT INTO deliveries (seq, position, name, state, state_changed_at) VALUES
                  (1, 0, 'bob', 'unread', '{STATE_CHANGED_AT}'),
                  (2, 0, 'alice', 'unread', '{STATE_CHANGED_AT}');"
@@ -199,8 +201,9 @@ fn a_malformed_stored_id_fails_show_reply_to_and_list_after() {
         .expect("the schema applies");
     connection
         .execute_batch(
-            "INSERT INTO messages (id, sender, subject, body, created_at, parent) VALUES
-                 ('not-an-id', 'alice', 'root', NULL, '2026-11-26T01:02:03Z', NULL);",
+            "INSERT INTO messages
+                 (id, idempotency_key, sender, subject, body, created_at, parent) VALUES
+                 ('not-an-id', 'k1', 'alice', 'root', NULL, '2026-11-26T01:02:03Z', NULL);",
         )
         .expect("the row inserts");
 
@@ -406,9 +409,11 @@ fn a_malformed_stored_parent_fails_show() {
         .expect("the schema applies");
     connection
         .execute_batch(&format!(
-            "INSERT INTO messages (id, sender, subject, body, created_at, parent) VALUES
-                 ('not-a-parent', 'alice', 'root', NULL, '2026-11-26T01:02:03Z', NULL),
-                 ('{REPLY_ID}', 'bob', 'reply', NULL, '2026-11-26T01:02:03Z', 'not-a-parent');"
+            "INSERT INTO messages
+                 (id, idempotency_key, sender, subject, body, created_at, parent) VALUES
+                 ('not-a-parent', 'k1', 'alice', 'root', NULL, '2026-11-26T01:02:03Z', NULL),
+                 ('{REPLY_ID}', 'k2', 'bob', 'reply', NULL, '2026-11-26T01:02:03Z',
+                  'not-a-parent');"
         ))
         .expect("the row inserts");
 

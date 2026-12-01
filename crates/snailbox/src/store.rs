@@ -1,5 +1,6 @@
 //! The operations every Store offers, whatever keeps its Messages, and how they fail.
 
+use crate::idempotency_key::IdempotencyKey;
 use crate::listing::{Limit, Listing};
 use crate::message::{
     DeliveryState, IdPrefix, InboxEntry, MessageId, Name, NewMessage, ShownMessage,
@@ -11,8 +12,13 @@ type Result<T, E = StoreError> = std::result::Result<T, E>;
 /// implementation keeps it. Each operation that takes an id prefix resolves it itself (ADR 0001). The operations are
 /// synchronous, and the writes take the Store mutably (ADR 0003).
 pub trait Store {
-    /// Stores `new` with a fresh id and the current time, and returns the id.
-    fn create(&mut self, new: &NewMessage) -> Result<MessageId>;
+    /// Stores `new` with a fresh id and the current time under `key`, and returns the id. A
+    /// Store keeps at most one Message per key: when `key` is already kept with the same
+    /// content (Sender, Receivers in order, subject, body and parent), it stores nothing and
+    /// returns that Message's id; with any other content it stores nothing and fails with
+    /// `KeyUsedForOtherContent`. The Store checks the key and stores the Message as one step, so
+    /// creates racing with one key store one Message and all return its id.
+    fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId>;
 
     /// The Message whose id is, or is the only one to start with, `prefix`; fails when no
     /// Message does or several do. It reads each Receiver's Delivery and writes nothing.
@@ -123,6 +129,13 @@ pub enum StoreError {
     /// The Message `id` names has no Delivery for `receiver`.
     #[error("Message {id} has no Delivery for {receiver}")]
     NoDelivery { id: MessageId, receiver: Name },
+    /// `create` was given `key`, which the Store already keeps for a Message with other
+    /// content; nothing was stored.
+    #[error(
+        "the Idempotency key {key} was already used to create a different Message; \
+         give a new key, or none"
+    )]
+    KeyUsedForOtherContent { key: IdempotencyKey },
     /// The Store could not be reached, read or written; `cause` is the implementation's own
     /// error, which says why.
     #[error("cannot reach, read or write the Store")]

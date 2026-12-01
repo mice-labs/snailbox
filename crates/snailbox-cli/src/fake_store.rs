@@ -1,7 +1,9 @@
 //! A Store written by hand for the command-logic tests, which open no SQLite database. It keeps
-//! no Message: every id prefix names none, a listing is empty and `create` hands back a new id,
-//! except in `unreachable`, where every operation fails as a Store that cannot be reached does.
+//! no Message: every id prefix names none, a listing is empty and `create` hands back a new id
+//! whatever its Idempotency key, except in `unreachable`, where every operation fails as a Store
+//! that cannot be reached does.
 
+use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Listing;
 use snailbox::message::{
     DeliveryState, IdPrefix, InboxEntry, ListedMessage, MessageId, Name, NewMessage, ShownMessage,
@@ -44,7 +46,7 @@ fn no_message(argument: IdArgument, prefix: &IdPrefix) -> StoreError {
 }
 
 impl Store for FakeStore {
-    fn create(&mut self, new: &NewMessage) -> Result<MessageId> {
+    fn create(&mut self, _key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
         self.check_reachable()?;
         match &new.reply_to {
             Some(prefix) => Err(no_message(IdArgument::ReplyTo, prefix)),
