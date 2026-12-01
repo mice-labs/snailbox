@@ -1,6 +1,6 @@
 //! Which folder holds the Store, and that `create`, `show`, `list` and `inbox` each create it on
 //! first use for its owner only. A Message created under one setting is shown again with
-//! `SNAILBOX_HOME` pointing at the folder that setting should have chosen, and with none of the
+//! `SNAILBOX_STORE` pointing at the folder that setting should have chosen, and with none of the
 //! location variables set the command fails saying it cannot find the Store folder. Other tests
 //! read modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
 //! and in a folder that already exists with mode 755 the database file snailbox creates is
@@ -36,12 +36,12 @@ fn assert_shown_from(folder: &Path, id: &str) {
 }
 
 #[test]
-fn snailbox_home_wins_over_xdg_data_home_and_home() {
-    let scratch = TempFolder::new("folder-snailbox-home");
+fn snailbox_store_wins_over_xdg_data_home_and_home() {
+    let scratch = TempFolder::new("folder-snailbox-store");
     let chosen = scratch.path().join("chosen");
 
     let id = create_with_env(&[
-        ("SNAILBOX_HOME", &chosen),
+        ("SNAILBOX_STORE", &chosen),
         ("XDG_DATA_HOME", &scratch.path().join("xdg")),
         ("HOME", &scratch.path().join("home")),
     ]);
@@ -50,7 +50,7 @@ fn snailbox_home_wins_over_xdg_data_home_and_home() {
 }
 
 #[test]
-fn xdg_data_home_is_used_when_snailbox_home_is_unset() {
+fn xdg_data_home_is_used_when_snailbox_store_is_unset() {
     let scratch = TempFolder::new("folder-xdg");
     let xdg = scratch.path().join("xdg");
 
@@ -63,17 +63,35 @@ fn xdg_data_home_is_used_when_snailbox_home_is_unset() {
 }
 
 #[test]
-fn an_empty_snailbox_home_counts_as_unset() {
-    let scratch = TempFolder::new("folder-empty-snailbox-home");
+fn an_empty_snailbox_store_counts_as_unset() {
+    let scratch = TempFolder::new("folder-empty-snailbox-store");
     let xdg = scratch.path().join("xdg");
 
     let id = create_with_env(&[
-        ("SNAILBOX_HOME", Path::new("")),
+        ("SNAILBOX_STORE", Path::new("")),
         ("XDG_DATA_HOME", &xdg),
         ("HOME", &scratch.path().join("home")),
     ]);
 
     assert_shown_from(&xdg.join("snailbox"), &id);
+}
+
+#[test]
+fn snailbox_home_has_no_effect() {
+    let scratch = TempFolder::new("folder-snailbox-home-ignored");
+    let xdg = scratch.path().join("xdg");
+
+    let id = create_with_env(&[
+        ("SNAILBOX_HOME", &scratch.path().join("ignored")),
+        ("XDG_DATA_HOME", &xdg),
+        ("HOME", &scratch.path().join("home")),
+    ]);
+
+    assert_shown_from(&xdg.join("snailbox"), &id);
+    assert!(
+        !scratch.path().join("ignored").exists(),
+        "SNAILBOX_HOME was used as a Store folder"
+    );
 }
 
 #[test]
@@ -141,7 +159,7 @@ fn with_no_location_variable_set_the_command_says_it_cannot_find_the_store_folde
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     assert_eq!(
         stderr(&output),
-        "snailbox: cannot find the Store folder: SNAILBOX_HOME, XDG_DATA_HOME and HOME are unset\n"
+        "snailbox: cannot find the Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset\n"
     );
 }
 

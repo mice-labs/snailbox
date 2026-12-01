@@ -1,7 +1,7 @@
 //! `create` refuses two or more of `--body`, `--body-file` and `--stdin` with clap's own error
 //! text: the flags named in the order they were typed, each with its value placeholder, and a
 //! usage line that starts `snailbox create` and ends with the first of them. Each test runs the
-//! built binary against its own temporary `SNAILBOX_HOME`.
+//! built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 

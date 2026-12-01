@@ -1,7 +1,7 @@
 //! `list --after`, `--before` and `--limit`: cursors are Message ids (ADR 0001), the limit
 //! keeps the oldest or the newest Messages by which cursor is given, and a limit that left
 //! Messages out says so. Each test runs the built binary against its own temporary
-//! `SNAILBOX_HOME`.
+//! `SNAILBOX_STORE`.
 
 mod common;
 

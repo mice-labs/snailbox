@@ -1,4 +1,4 @@
-//! Helpers every command-line test shares: a throwaway folder to point `SNAILBOX_HOME` (or
+//! Helpers every command-line test shares: a throwaway folder to point `SNAILBOX_STORE` (or
 //! another location variable) at, and a way to run the built binary against it.
 
 // Each test file compiles its own copy of this module and uses only some of the helpers.
@@ -42,19 +42,19 @@ pub const DATABASE_FILE_NAME: &str = "store.sqlite3";
 pub fn bare_command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_snailbox"));
     command
-        .env_remove("SNAILBOX_HOME")
+        .env_remove("SNAILBOX_STORE")
         .env_remove("XDG_DATA_HOME");
     command
 }
 
-/// The binary with `SNAILBOX_HOME` set to `home`.
+/// The binary with `SNAILBOX_STORE` set to `home`.
 pub fn command_in(home: &Path) -> Command {
     let mut command = bare_command();
-    command.env("SNAILBOX_HOME", home);
+    command.env("SNAILBOX_STORE", home);
     command
 }
 
-/// Runs the binary with `SNAILBOX_HOME` set to `home`.
+/// Runs the binary with `SNAILBOX_STORE` set to `home`.
 pub fn snailbox(home: &Path, args: &[&str]) -> Output {
     command_in(home)
         .args(args)
@@ -70,7 +70,7 @@ pub fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).expect("stderr is UTF-8")
 }
 
-/// Runs `create` with `SNAILBOX_HOME` set to `home` and returns the id it printed, failing the
+/// Runs `create` with `SNAILBOX_STORE` set to `home` and returns the id it printed, failing the
 /// test if the command failed.
 pub fn create(home: &Path, args: &[&str]) -> String {
     create_with(command_in(home), args)

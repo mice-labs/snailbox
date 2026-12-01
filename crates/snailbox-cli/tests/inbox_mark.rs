@@ -2,7 +2,7 @@
 //! transition works, several ids are marked together or not at all, marking a Delivery with the
 //! state it has changes nothing, one Receiver's marking leaves another's Delivery alone, and a
 //! command with no id, an empty id, or a missing or blank `--as` is a usage error. Each test runs the built
-//! binary against a temporary `SNAILBOX_HOME`.
+//! binary against a temporary `SNAILBOX_STORE`.
 
 mod common;
 

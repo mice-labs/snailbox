@@ -1,6 +1,6 @@
 //! Many `create` commands run at once against one Store, as separate processes: none fails and
 //! none is lost, and paging with `--after` and a small `--limit` returns each Message exactly
-//! once (ADR 0001). Each test runs the built binary against its own temporary `SNAILBOX_HOME`.
+//! once (ADR 0001). Each test runs the built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 
