@@ -11,6 +11,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::{Cursor, LeftOut, ListEntry, Listing};
 use snailbox::message::{
@@ -192,16 +193,13 @@ impl SqliteStore {
         created_at: &DateTime<Utc>,
     ) -> rusqlite::Result<InsertOutcome> {
         let transaction = self.begin_write()?;
-        // Receivers serialize as an array of strings, which serde_json writes to a String
-        // without fail: it errs only on a map key that is not a string or an impl that errs.
-        let receivers = serde_json::to_string(&new.receivers).expect("a list of names serializes");
         let kept: Option<(MessageId, bool)> = transaction
             .query_row(
                 FIND_BY_KEY_SQL,
                 params![
                     Text(key),
                     Text(&new.sender),
-                    receivers,
+                    Json(&new.receivers),
                     Text(&new.subject),
                     new.body,
                     parent.map(Text)
@@ -232,7 +230,7 @@ impl SqliteStore {
             INSERT_DELIVERIES_SQL,
             params![
                 seq,
-                receivers,
+                Json(&new.receivers),
                 Text(DeliveryState::Unread),
                 StoredTime(*created_at)
             ],
@@ -251,12 +249,10 @@ impl SqliteStore {
         changed_at: &DateTime<Utc>,
     ) -> rusqlite::Result<MarkOutcome> {
         let transaction = self.begin_write()?;
-        // As in `insert_message`: an array of strings serializes to a String without fail.
-        let ids_json = serde_json::to_string(ids).expect("a list of ids serializes");
         let without_delivery: Option<MessageId> = transaction
             .query_row(
                 FIND_WITHOUT_DELIVERY_SQL,
-                params![ids_json, Text(receiver)],
+                params![Json(ids), Text(receiver)],
                 |row| row.text("value"),
             )
             .optional()?;
@@ -266,7 +262,7 @@ impl SqliteStore {
         transaction.execute(
             MARK_DELIVERIES_SQL,
             params![
-                ids_json,
+                Json(ids),
                 Text(receiver),
                 Text(state),
                 StoredTime(*changed_at)
@@ -587,9 +583,20 @@ impl FromRow for InboxEntry {
     }
 }
 
-/// A column holding JSON that a query aggregates, read as `T`; JSON that does not read as `T`
-/// fails with an error quoting the stored text and saying why.
+/// A `T` as JSON text, in both directions. Read from a column holding JSON that a query
+/// aggregates, JSON that does not read as `T` fails with an error quoting the stored text and
+/// saying why. Bound as a parameter, `T` is written as JSON text, and a `T` serde_json cannot
+/// write (a map whose keys are not strings, or a `Serialize` impl that errs) fails the bind with
+/// serde_json's reason.
 struct Json<T>(T);
+
+impl<T: Serialize> ToSql for Json<T> {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        serde_json::to_string(&self.0)
+            .map(ToSqlOutput::from)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
+    }
+}
 
 impl<T: DeserializeOwned> FromSql for Json<T> {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
@@ -700,9 +707,8 @@ struct ReceiverScope<'a> {
 
 impl ReceiverScope<'_> {
     /// `states` as the query's ?9 takes them: a JSON array, or NULL when there are none.
-    fn states_json(&self) -> Option<String> {
-        (!self.states.is_empty())
-            .then(|| serde_json::to_string(self.states).expect("a list of states serializes"))
+    fn states_json(&self) -> Option<Json<&[DeliveryState]>> {
+        (!self.states.is_empty()).then_some(Json(self.states))
     }
 }
 
@@ -943,7 +949,8 @@ mod rule_tests {
 // and a second Delivery for one Message and name, and matches and searches ids as the schema
 // comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
 // SqliteStore::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
-// without it too. They test at the database because the CLI never writes such a row.
+// without it too. They test at the database because the CLI never writes such a row. The
+// remaining tests pin how the Store binds a time and a JSON parameter.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1114,6 +1121,29 @@ mod tests {
                 .to_string()
                 .contains("UNIQUE constraint failed: deliveries.seq, deliveries.name"),
             "the insert failed for another reason: {error}"
+        );
+    }
+
+    #[test]
+    fn a_value_that_does_not_serialize_fails_the_bind_instead_of_panicking() {
+        let folder = TempFolder::new("json-bind");
+        let store = SqliteStore::open(folder.path()).expect("the Store opens");
+        let unserializable = std::collections::BTreeMap::from([(vec![1_u8], 1_u8)]);
+
+        let error = store
+            .connection
+            .query_row("SELECT ?1", params![Json(unserializable)], |row| {
+                row.get::<_, String>(0)
+            })
+            .expect_err("the bind is refused");
+
+        assert!(
+            matches!(error, rusqlite::Error::ToSqlConversionFailure(_)),
+            "the bind failed for another reason: {error:?}"
+        );
+        assert!(
+            error.to_string().contains("key must be a string"),
+            "the error does not say why: {error}"
         );
     }
 }
