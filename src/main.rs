@@ -87,13 +87,6 @@ struct ListingArgs {
     /// last n before --before (alone), else the most recent n
     #[arg(long, value_name = "N", default_value_t)]
     limit: Limit,
-    /// Print one JSON object: `messages` (each with id, creation time, Sender, Receivers
-    /// and subject, as in the text, and under `inbox list` also state and state_changed_at;
-    /// no body or parent, which `show --json` has),
-    /// `left_out` (how many the limit left out, 0 for none) and `next` (the flag and id
-    /// that read them, null when none were left out)
-    #[arg(long = "json", action = ArgAction::SetTrue, value_parser = json_flag())]
-    format: Format,
 }
 
 /// Reads the `--json` flag as the `Format` it asks for, so the flag becomes a `Format` where clap
@@ -147,6 +140,12 @@ enum Command {
         to: Option<Name>,
         #[command(flatten)]
         selection: ListingArgs,
+        /// Print one JSON object: `messages` (each with id, creation time, Sender, Receivers
+        /// and subject, as in the text; no body or parent, which `show --json` has),
+        /// `left_out` (how many the limit left out, 0 for none) and `next` (the flag and id
+        /// that read them, null when none were left out)
+        #[arg(long = "json", action = ArgAction::SetTrue, value_parser = json_flag())]
+        format: Format,
     },
     /// Print one Message in full
     Show {
@@ -195,6 +194,12 @@ enum InboxCommand {
         state: Vec<DeliveryState>,
         #[command(flatten)]
         selection: ListingArgs,
+        /// Print one JSON object: `messages` (each with id, creation time, Sender, Receivers
+        /// and subject, as in the text, and also state and state_changed_at; no body or parent,
+        /// which `show --json` has), `left_out` (how many the limit left out, 0 for none) and
+        /// `next` (the flag and id that read them, null when none were left out)
+        #[arg(long = "json", action = ArgAction::SetTrue, value_parser = json_flag())]
+        format: Format,
     },
     /// Mark Deliveries Read
     Read(MarkArgs),
@@ -334,8 +339,11 @@ fn run(command: Command) -> Result<(), CliError> {
             })?;
             println!("{id}");
         }
-        Command::List { to, selection } => {
-            let format = selection.format;
+        Command::List {
+            to,
+            selection,
+            format,
+        } => {
             let filter = selection.into_filter();
             let store = Store::open(&location::store_folder()?)?;
             let listing = store.list(to.as_ref(), &filter)?;
@@ -350,8 +358,8 @@ fn run(command: Command) -> Result<(), CliError> {
                 receiver,
                 state,
                 selection,
+                format,
             } => {
-                let format = selection.format;
                 let filter = selection.into_filter();
                 let store = Store::open(&location::store_folder()?)?;
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
