@@ -223,8 +223,8 @@ enum CliError {
 /// A Store failure, its no-match error given the hint that the argument or flag takes a Message
 /// id, and where to find one. A date or time of any format reaches that error unless its
 /// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
-/// prefix, and ids are random UUIDs, ADR 0001). A Store that could not be reached or read is
-/// printed as its cause alone, which already says what of the Store failed.
+/// prefix, and ids are random UUIDs, ADR 0001). A Store that could not be reached, read or written
+/// is printed as its cause alone, which already says what of the Store failed.
 impl From<StoreError> for CliError {
     fn from(error: StoreError) -> Self {
         let error = match error {

@@ -7,8 +7,8 @@ use crate::message::{
 
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 
-/// A Store: what `create`, `show`, `list` and `inbox` do, kept wherever the implementation keeps
-/// it. Each operation that takes an id prefix resolves it itself (ADR 0001). The operations are
+/// A Store: what `create`, `show`, `list`, `inbox_list` and `inbox_mark` do, kept wherever the
+/// implementation keeps it. Each operation that takes an id prefix resolves it itself (ADR 0001). The operations are
 /// synchronous, and the writes take the Store mutably (ADR 0003).
 pub trait Store {
     /// Stores `new` with a fresh id and the current time, and returns the id.
@@ -46,6 +46,8 @@ pub trait Store {
     ) -> Result<()>;
 }
 
+/// Written once on the trait object, so no implementation writes its own; a concrete Store is
+/// coerced to `&dyn Store` or `&mut dyn Store` before calling these.
 impl dyn Store + '_ {
     /// `receiver`'s Inbox in this Store, to list; it borrows the Store shared and writes nothing.
     pub fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a> {
@@ -121,9 +123,9 @@ pub enum StoreError {
     /// The Message `id` names has no Delivery for `receiver`.
     #[error("Message {id} has no Delivery for {receiver}")]
     NoDelivery { id: MessageId, receiver: Name },
-    /// The Store could not be reached or read, or refused a write; `cause` is the
-    /// implementation's own error, which says why.
-    #[error("cannot reach or read the Store")]
+    /// The Store could not be reached, read or written; `cause` is the implementation's own
+    /// error, which says why.
+    #[error("cannot reach, read or write the Store")]
     Unavailable {
         #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
@@ -164,4 +166,18 @@ pub struct ListFilter {
     pub thread: Option<IdPrefix>,
     /// The most Messages to return.
     pub limit: Limit,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unavailable_store_says_it_could_not_be_reached_read_or_written() {
+        let error = StoreError::Unavailable {
+            cause: "the disk is full".into(),
+        };
+
+        assert_eq!(error.to_string(), "cannot reach, read or write the Store");
+    }
 }

@@ -36,9 +36,9 @@ const WRITER_WAIT: Duration = Duration::from_secs(30);
 // IF NOT EXISTS, as the tables are, since SqliteStore::open runs this on every open: a database
 // file missing an index gains it then; without the one on parent each Downthread step of a
 // thread filter scans the table. SQLite enforces the REFERENCES clauses per connection, only
-// where foreign_keys is on. SqliteStore::open sets it on each connection it opens, before any transaction,
-// since inside one SQLite ignores the pragma; setting it keeps them enforced whatever the
-// build default is (snailbox-8ly.1.22). A connection opened another way enforces them only if
+// where foreign_keys is on. SqliteStore::open sets it on each connection it opens, before any
+// transaction, since inside one SQLite ignores the pragma; setting it keeps them enforced
+// whatever the build default is (snailbox-8ly.1.22). A connection opened another way enforces them only if
 // it sets the pragma or its SQLite build defaults it on, as rusqlite's `bundled` build
 // (Cargo.toml) does with SQLITE_DEFAULT_FOREIGN_KEYS=1. `id` is COLLATE NOCASE because UUID
 // text is case-insensitive (RFC 9562): a prefix is bound as typed and still matches, in either
@@ -145,7 +145,7 @@ struct WrongStorageClass {
 }
 
 /// A failure of the SQLite Store as a `Store` operation reports it: the Store could not be
-/// reached or read, with this failure as the cause.
+/// reached, read or written, with this failure as the cause.
 impl From<SqliteStoreError> for StoreError {
     fn from(error: SqliteStoreError) -> Self {
         Self::Unavailable {
