@@ -746,10 +746,6 @@ macro_rules! receiver_deliveries {
     };
 }
 
-// ?1 is the Message's seq, ?2 its Receivers as a JSON array, ?3 the Delivery state and ?4 the
-// time each new Delivery starts with; json_each's key is the index, which is the position.
-// last_insert_rowid() inside the SELECT would advance with each deliveries row, so the
-// Message's seq is bound.
 // ?1 is an Idempotency key and ?2 to ?6 a new Message's content: Sender, Receivers as a JSON
 // array in the order given, subject, body and full parent id. The query returns the id of the
 // Message kept under the key, with whether its content is that content, or no row when no
@@ -770,6 +766,10 @@ const FIND_BY_KEY_SQL: &str = "SELECT id,
             AS same_content
      FROM messages WHERE idempotency_key = ?1";
 
+// ?1 is the Message's seq, ?2 its Receivers as a JSON array, ?3 the Delivery state and ?4 the
+// time each new Delivery starts with; json_each's key is the index, which is the position.
+// last_insert_rowid() inside the SELECT would advance with each deliveries row, so the
+// Message's seq is bound.
 const INSERT_DELIVERIES_SQL: &str =
     "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
      SELECT ?1, key, value, ?3, ?4 FROM json_each(?2)";

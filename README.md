@@ -93,24 +93,24 @@ stores nothing; with any other content it is refused with exit status 1 and stor
 Without `--key`, `create` uses a random key, so each run stores a new Message. Several
 `create`s run at once with one key store one Message and all print its id. The key is not the
 Message's id: no other command takes it, and `show`, `list` and `inbox list` never print it.
+clap refuses a blank `--key` with exit status 2 and stores nothing.
 
 ```sh
 snailbox create --from alice --to bob --subject 'deploy done' --key deploy-2026-11-30
 ```
 
-`--reply-to` stores
-the Message as a Reply to the named Message, and `show` prints a Reply's parent id (a
-`Parent:` line in text, `parent` in JSON, null when the Message is not a Reply). `show` and
-`--reply-to` take a Message's id or any non-empty prefix of it, in either letter case, that
-matches exactly one Message. They exit non-zero with an error on standard error when the
-prefix is empty or no Message matches, or when several do, in which case the error lists the
-matches and ends by saying to give more characters of the id. An error echoes the prefix in
-the letter case it was typed. They never take a date or time: ids are random UUIDs, so a
-date or time matches no Message, and the no-match error adds that the argument or flag takes
-a Message id, not a date or time, and to run `snailbox list` to find one. The exception is
-an all-digit value such as `20261126`, which is also a valid id prefix: it is read as one,
-and matches a Message only when that Message's id happens to start with it. There is no
-daemon: `create`, `show`, `list` and `inbox` each open the Store directly.
+`--reply-to` stores the Message as a Reply to the named Message, and `show` prints a Reply's
+parent id (a `Parent:` line in text, `parent` in JSON, null when the Message is not a Reply).
+`show` and `--reply-to` take a Message's id or any non-empty prefix of it, in either letter
+case, that matches exactly one Message. They exit non-zero with an error on standard error when
+the prefix is empty or no Message matches, or when several do, in which case the error lists
+the matches and ends by saying to give more characters of the id. An error echoes the prefix in
+the letter case it was typed. They never take a date or time: ids are random UUIDs, so a date
+or time matches no Message, and the no-match error adds that the argument or flag takes a
+Message id, not a date or time, and to run `snailbox list` to find one. The exception is an
+all-digit value such as `20261126`, which is also a valid id prefix: it is read as one, and
+matches a Message only when that Message's id happens to start with it. There is no daemon:
+`create`, `show`, `list` and `inbox` each open the Store directly.
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's

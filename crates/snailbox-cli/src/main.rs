@@ -137,7 +137,7 @@ enum Command {
         /// the same key and content, create prints the id of the Message already stored and
         /// stores nothing; with other content it is refused. A random key is used when none is
         /// given. The key is never shown with the Message
-        #[arg(long)]
+        #[arg(long, value_name = "KEY")]
         key: Option<IdempotencyKey>,
     },
     /// List Messages in sequence-number order, oldest first

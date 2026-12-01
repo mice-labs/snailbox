@@ -106,6 +106,7 @@ fn create_help_describes_every_option() {
         "--body-file",
         "--stdin",
         "--reply-to",
+        "--key <KEY>",
     ] {
         let line = stdout
             .lines()
