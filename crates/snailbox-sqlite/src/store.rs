@@ -1,6 +1,7 @@
 //! The Store kept in a SQLite database file: the Messages it keeps, and the snailbox `Store`
-//! trait implemented on them. How the values of the snailbox crate's message module sit in its
-//! columns is the private submodule `columns`.
+//! trait implemented on them. Two private submodules hold its parts: `columns`, how the values
+//! of the snailbox crate's message module sit in its columns, and `fingerprint`, the content
+//! fingerprint a messages row keeps for a repeated `create`.
 
 mod columns;
 mod fingerprint;
