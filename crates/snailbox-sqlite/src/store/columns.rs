@@ -1,7 +1,7 @@
 //! How the values of the snailbox crate's message module (`MessageId`, `Name`, `Subject` and
 //! `DeliveryState`) are read from and written to SQLite text columns: through `Text`, which
-//! carries rusqlite's `ToSql` and `FromSql` for them, so only this crate names rusqlite. The
-//! orphan rule forbids implementing rusqlite's traits on the snailbox crate's types here, so the
+//! carries rusqlite's `ToSql` and `FromSql` for them, so the snailbox crate need not depend on
+//! rusqlite. The orphan rule forbids implementing rusqlite's traits on the snailbox crate's types here, so the
 //! impls sit on this crate's own wrapper.
 
 use std::fmt::Display;

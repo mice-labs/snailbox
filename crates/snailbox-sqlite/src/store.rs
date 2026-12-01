@@ -518,6 +518,12 @@ trait RowExt {
     fn text<T>(&self, column: &str) -> rusqlite::Result<T>
     where
         Text<T>: FromSql;
+
+    /// Reads `column`, a nullable text column, as `T` through `T`'s `FromStr`, or `None` for
+    /// NULL.
+    fn optional_text<T>(&self, column: &str) -> rusqlite::Result<Option<T>>
+    where
+        Text<T>: FromSql;
 }
 
 impl RowExt for Row<'_> {
@@ -535,6 +541,14 @@ impl RowExt for Row<'_> {
         self.get(column).map(|Text(value)| value)
     }
 
+    fn optional_text<T>(&self, column: &str) -> rusqlite::Result<Option<T>>
+    where
+        Text<T>: FromSql,
+    {
+        self.get(column)
+            .map(|value: Option<Text<T>>| value.map(|Text(value)| value))
+    }
+
     fn json<T: DeserializeOwned>(&self, column: &str) -> rusqlite::Result<T> {
         self.get(column).map(|Json(value)| value)
     }
@@ -549,14 +563,13 @@ where
 {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         let shapes: Vec<R::Shape> = row.json("per_receiver")?;
-        let parent: Option<Text<MessageId>> = row.get("parent")?;
         Ok(Self {
             id: row.text("id")?,
             sender: row.text("sender")?,
             per_receiver: shapes.into_iter().map(Into::into).collect(),
             subject: row.text("subject")?,
             body: row.get("body")?,
-            parent: parent.map(|Text(id)| id),
+            parent: row.optional_text("parent")?,
             created_at: row.stored("created_at")?,
         })
     }
