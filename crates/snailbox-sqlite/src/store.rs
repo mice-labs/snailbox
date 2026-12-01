@@ -161,11 +161,6 @@ impl From<SqliteStoreError> for StoreError {
     }
 }
 
-/// A rusqlite failure on a read, as a `Store` operation reports it.
-fn read_failure(error: rusqlite::Error) -> StoreError {
-    SqliteStoreError::from(error).into()
-}
-
 impl SqliteStore {
     /// Opens the Store in `folder`, creating the folder and database on first use.
     pub fn open(folder: &Path) -> Result<Self, SqliteStoreError> {
@@ -292,7 +287,7 @@ impl SqliteStore {
                     .query_map([prefix.as_str()], ShownMessage::from_row)?
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
-            .map_err(read_failure)?;
+            .map_err(SqliteStoreError::from)?;
         one_of(prefix, argument, matches)
     }
 
@@ -307,7 +302,7 @@ impl SqliteStore {
                     .query_map([prefix.as_str()], |row| row.text("id"))?
                     .collect::<rusqlite::Result<Vec<MessageId>>>()
             })
-            .map_err(read_failure)?;
+            .map_err(SqliteStoreError::from)?;
         one_of(prefix, argument, ids)
     }
 
@@ -362,7 +357,7 @@ impl SqliteStore {
             }
             Ok((matched, entries))
         };
-        let (matched, entries) = read_rows().map_err(read_failure)?;
+        let (matched, entries) = read_rows().map_err(SqliteStoreError::from)?;
         let count = matched - entries.len();
         // A limit is at least 1, so a listing that left Messages out kept at least one.
         let left_out = (count > 0).then(|| LeftOut {
