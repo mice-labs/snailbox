@@ -85,7 +85,7 @@ a Delivery already in the state asked for is left as it is, with its change time
 command exits 0. A Receiver's marking never touches another Receiver's Delivery. Success prints
 nothing and exits 0.
 
-`create` prints only the new Message's full id, a random UUID version 4. `--key <key>` gives
+`create` prints only the new Message's full id, a random UUID version 4. `--key <KEY>` gives
 the creation an Idempotency key, any text that is not blank, so that a `create` can be run again
 safely: run again with the same key and the same content (Sender, Receivers in the order given,
 subject, body and `--reply-to` Message), it prints the id of the Message already stored and
