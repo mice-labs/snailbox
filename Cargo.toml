@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/snailbox", "crates/snailbox-sqlite", "crates/snailbox-cli"]
+members = [
+    "crates/snailbox",
+    "crates/snailbox-sqlite",
+    "crates/snailbox-cli",
+    "crates/snailbox-store-tests",
+]
 resolver = "2"
 
 [workspace.package]
@@ -10,6 +15,7 @@ publish = false
 [workspace.dependencies]
 snailbox = { path = "crates/snailbox" }
 snailbox-sqlite = { path = "crates/snailbox-sqlite" }
+snailbox-store-tests = { path = "crates/snailbox-store-tests" }
 anyhow = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }

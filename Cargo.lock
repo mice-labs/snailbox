@@ -505,7 +505,15 @@ dependencies = [
  "serde",
  "serde_json",
  "snailbox",
+ "snailbox-store-tests",
  "thiserror",
+]
+
+[[package]]
+name = "snailbox-store-tests"
+version = "0.1.0"
+dependencies = [
+ "snailbox",
 ]
 
 [[package]]

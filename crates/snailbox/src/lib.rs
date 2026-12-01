@@ -6,5 +6,3 @@ pub mod idempotency_key;
 pub mod listing;
 pub mod message;
 pub mod store;
-#[cfg(feature = "store-behaviour")]
-pub mod store_behaviour;

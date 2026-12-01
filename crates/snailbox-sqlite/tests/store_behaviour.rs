@@ -13,4 +13,4 @@ fn fresh_store() -> (TempFolder, SqliteStore) {
     (folder, store)
 }
 
-snailbox::store_behaviour_tests!(fresh_store());
+snailbox_store_tests::store_behaviour_tests!(fresh_store());

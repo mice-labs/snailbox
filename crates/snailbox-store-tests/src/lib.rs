@@ -2,15 +2,17 @@
 //! runs the same tests. These are not run against a fake Store, which holds no Messages and would
 //! fail them; command logic is tested on the fake in the CLI crate. An implementation's test
 //! module calls `store_behaviour_tests!` with an expression that gives a fresh, empty Store (see
-//! the macro), and the macro defines one `#[test]` per behaviour here. Behaviours that belong to one implementation's storage, such as its schema
-//! or its time text, stay with that implementation.
+//! the macro), and the macro defines one `#[test]` per behaviour here. Behaviours that belong to
+//! one implementation's storage, such as its schema or its time text, stay with that
+//! implementation. A Store crate takes this crate in its `[dev-dependencies]` only, so nothing
+//! here reaches a build that is not a test.
 
-use crate::idempotency_key::IdempotencyKey;
-use crate::listing::Limit;
-use crate::message::{DeliveryState, IdPrefix, MessageId, Name, NewMessage, Receivers};
-use crate::store::{IdArgument, ListFilter, Store, StoreError};
+use snailbox::idempotency_key::IdempotencyKey;
+use snailbox::listing::Limit;
+use snailbox::message::{DeliveryState, IdPrefix, MessageId, Name, NewMessage, Receivers};
+use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
 
-/// Defines a `#[test]` per behaviour of `snailbox::store_behaviour` in the module it is called in.
+/// Defines a `#[test]` per behaviour of `snailbox_store_tests` in the module it is called in.
 /// `$fresh` is an expression evaluated once per test to a pair `(keep_alive, store)`: `store` is
 /// a new Store holding no Message, and `keep_alive` is whatever must outlive it (a temporary
 /// folder, say; `()` when nothing does).
@@ -46,7 +48,7 @@ macro_rules! store_behaviour_tests {
             #[test]
             fn $behaviour() {
                 let (_keep_alive, mut store) = $fresh;
-                $crate::store_behaviour::$behaviour(&mut store);
+                $crate::$behaviour(&mut store);
             }
         )+
     };

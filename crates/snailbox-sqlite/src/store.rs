@@ -885,7 +885,7 @@ const INBOX_LIST_NEWEST_SQL: &str = list_sql!("DESC", inbox_columns!(), inbox_jo
 #[cfg(test)]
 mod rule_tests {
     use snailbox::listing::Limit;
-    use snailbox::store_behaviour::unfiltered;
+    use snailbox_store_tests::unfiltered;
 
     use super::*;
     use crate::test_folder::TempFolder;

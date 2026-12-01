@@ -5,10 +5,6 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-[features]
-# The behaviour tests every Store passes, for another crate to run on its own Store.
-store-behaviour = []
-
 [dependencies]
 chrono.workspace = true
 serde.workspace = true
