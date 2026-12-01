@@ -870,47 +870,6 @@ mod rule_tests {
     use super::test_folder::TempFolder;
     use super::*;
 
-    fn name(text: &str) -> Name {
-        text.parse().expect("the name is not blank")
-    }
-
-    fn store_messages(store: &mut SqliteStore, count: usize) -> Vec<String> {
-        (0..count)
-            .map(|_| {
-                store
-                    .create(&NewMessage {
-                        sender: name("alice"),
-                        receivers: vec![name("bob")]
-                            .try_into()
-                            .expect("one Receiver is named once"),
-                        subject: "hi".parse().expect("the subject is not blank"),
-                        body: None,
-                        reply_to: None,
-                    })
-                    .expect("the Message is stored")
-                    .to_string()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_listing_keeps_the_most_recent_messages_up_to_its_limit() {
-        let folder = TempFolder::new("limit-cut");
-        let mut store = SqliteStore::open(folder.path()).expect("the Store opens");
-        let stored = store_messages(&mut store, 5);
-        let limit: Limit = "3".parse().expect("3 is a limit");
-
-        let listing = store.list(None, &unfiltered(limit)).expect("lists");
-
-        let listed: Vec<String> = listing
-            .entries
-            .iter()
-            .map(|entry| entry.as_ref().to_string())
-            .collect();
-        assert_eq!(listed, stored[2..]);
-        assert_eq!(listing.left_out.expect("two were left out").count, 2);
-    }
-
     #[test]
     fn show_and_list_refuse_a_stored_blank_subject() {
         let stored_id = "abcdef01-3333-4333-8333-333333333333";
@@ -971,9 +930,6 @@ mod rule_tests {
 // without it too. They test at the database because the CLI never writes such a row.
 #[cfg(test)]
 mod tests {
-    use snailbox::listing::Limit;
-
-    use super::test_filter::unfiltered;
     use super::test_folder::TempFolder;
     use super::*;
 
@@ -1014,33 +970,6 @@ mod tests {
             )
             .expect("the Message is stored");
         (folder, store)
-    }
-
-    #[test]
-    fn an_inbox_lists_through_a_shared_borrow_of_the_store() {
-        let (_folder, store) = store_holding_one_message("inbox-shared");
-        store
-            .connection
-            .execute(
-                "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
-                 SELECT seq, 0, 'bob', 'unread', created_at FROM messages WHERE id = ?1",
-                [STORED_ID],
-            )
-            .expect("the Delivery is stored");
-        let receiver = Name::try_from("bob".to_owned()).expect("a valid name");
-
-        let store: &dyn Store = &store;
-        let listing = store
-            .inbox(&receiver)
-            .list(&[], &unfiltered(Limit::default()))
-            .expect("the Inbox lists");
-
-        let listed: Vec<String> = listing
-            .entries
-            .iter()
-            .map(|entry| entry.as_ref().to_string())
-            .collect();
-        assert_eq!(listed, [STORED_ID]);
     }
 
     #[test]

@@ -316,7 +316,7 @@ impl From<InvalidValue> for CliError {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    match run(Cli::parse().command, open_sqlite_store) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CliError::Usage(error)) => error.exit(),
         Err(CliError::Failure(error)) => {
@@ -328,17 +328,26 @@ fn main() -> ExitCode {
 
 /// The SQLite Store in the Store folder, held as a trait object so that every command reaches it
 /// through the Store trait alone.
-fn open_store() -> Result<Box<dyn Store>, CliError> {
+fn open_sqlite_store() -> Result<Box<dyn Store>, CliError> {
     Ok(Box::new(SqliteStore::open(&location::store_folder()?)?))
 }
 
-fn mark(args: MarkArgs, state: DeliveryState) -> Result<(), CliError> {
+fn mark(
+    args: MarkArgs,
+    state: DeliveryState,
+    open_store: impl FnOnce() -> Result<Box<dyn Store>, CliError>,
+) -> Result<(), CliError> {
     let MarkArgs { receiver, prefixes } = args;
     let mut store = open_store()?;
     Ok(store.inbox_mut(&receiver).mark(state, &prefixes)?)
 }
 
-fn run(command: Command) -> Result<(), CliError> {
+/// Runs `command` on the Store `open_store` opens, which a command opens only once its arguments
+/// have been checked and its body read.
+fn run(
+    command: Command,
+    open_store: impl FnOnce() -> Result<Box<dyn Store>, CliError>,
+) -> Result<(), CliError> {
     match command {
         Command::Create {
             from,
@@ -387,13 +396,18 @@ fn run(command: Command) -> Result<(), CliError> {
                 let listing = store.inbox(&receiver).list(&state, &filter)?;
                 print!("{}", format.render(&listing));
             }
-            InboxCommand::Read(args) => mark(args, DeliveryState::Read)?,
-            InboxCommand::Archive(args) => mark(args, DeliveryState::Archived)?,
-            InboxCommand::Unread(args) => mark(args, DeliveryState::Unread)?,
+            InboxCommand::Read(args) => mark(args, DeliveryState::Read, open_store)?,
+            InboxCommand::Archive(args) => mark(args, DeliveryState::Archived, open_store)?,
+            InboxCommand::Unread(args) => mark(args, DeliveryState::Unread, open_store)?,
         },
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod command_logic_tests;
+#[cfg(test)]
+mod fake_store;
 
 #[cfg(test)]
 mod tests {
