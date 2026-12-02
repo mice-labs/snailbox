@@ -19,9 +19,16 @@ pub enum CodegenError {
     /// output directory cannot be written.
     #[error("generating the code failed: {0}")]
     Generate(#[source] io::Error),
-    /// A directory being compared, or the scratch directory, could not be read or removed.
+    /// A directory being compared, or a file in it, could not be read.
     #[error("reading {} failed: {source}", path.display())]
     Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    /// A leftover scratch directory could not be removed before generating into it.
+    #[error("emptying the scratch directory {} failed: {source}", path.display())]
+    Scratch {
         path: PathBuf,
         #[source]
         source: io::Error,
@@ -37,9 +44,7 @@ impl CodegenError {
     }
 }
 
-/// The snailbox-proto crate's directory.
-#[must_use]
-pub fn proto_crate() -> PathBuf {
+fn proto_crate() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../snailbox-proto")
 }
 
@@ -110,18 +115,23 @@ pub fn stale_files(committed: &Path, fresh: &Path) -> Result<Vec<String>, Codege
 
 /// Generates into `scratch` with `generator`, compares with `committed`, and returns the names of
 /// the files that are stale (empty when the committed code is current). `scratch` is emptied
-/// first and removed after.
+/// first and removed after; a failure to remove it after is ignored, since the result is already
+/// known and the next run empties it again.
 ///
 /// # Errors
+/// [`CodegenError::Scratch`] when a leftover `scratch` cannot be emptied,
 /// [`CodegenError::Generate`] when the generator fails, [`CodegenError::Read`] when a directory
-/// cannot be read or the scratch directory cannot be emptied.
+/// cannot be read.
 pub fn check(
     committed: &Path,
     scratch: &Path,
     generator: impl FnOnce(&Path) -> Result<(), CodegenError>,
 ) -> Result<Vec<String>, CodegenError> {
     if scratch.exists() {
-        fs::remove_dir_all(scratch).map_err(CodegenError::read(scratch))?;
+        fs::remove_dir_all(scratch).map_err(|source| CodegenError::Scratch {
+            path: scratch.to_path_buf(),
+            source,
+        })?;
     }
     let result = generator(scratch).and_then(|()| stale_files(committed, scratch));
     let _ = fs::remove_dir_all(scratch);
@@ -213,6 +223,19 @@ mod tests {
             "{err:?}"
         );
         assert!(!scratch.exists());
+    }
+
+    #[test]
+    fn a_scratch_path_that_cannot_be_emptied_is_a_scratch_error_naming_it() {
+        let committed = Dir::new("unemptiable", &[("a.rs", "one")]);
+        let scratch = scratch_dir(&format!("unemptiable-scratch-{}", std::process::id()));
+        fs::write(&scratch, "a file, not a directory").unwrap();
+        let err = check(&committed.0, &scratch, writes(&[("a.rs", "one")])).unwrap_err();
+        let _ = fs::remove_file(&scratch);
+        assert!(
+            matches!(&err, CodegenError::Scratch { path, .. } if *path == scratch),
+            "{err:?}"
+        );
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! `.proto` generates, and 2 on a usage error. `make proto-check` runs it. `make check` runs the
 //! same comparison through this crate's tests only where `PROTOC_VERSION` is set, as the CI
 //! workflow sets it beside the pinned `protoc` it installs; with it unset those tests skip, so a
-//! machine without `protoc` passes.
+//! machine without `protoc` passes. The variable is only a switch: with it set, whichever `protoc`
+//! is found generates, and a different version than the one named may report stale code.
 
 use std::process::ExitCode;
 
@@ -20,17 +21,11 @@ fn main() -> ExitCode {
         [] => report(generate(&committed_dir())),
         ["--check"] => {
             let scratch = scratch_dir(&format!("proto-check-{}", std::process::id()));
-            match check(&committed_dir(), &scratch, generate) {
-                Ok(stale) if stale.is_empty() => ExitCode::SUCCESS,
-                Ok(stale) => {
-                    eprintln!(
-                        "generated code is stale: {}; run `make proto` and commit the result",
-                        stale.join(", ")
-                    );
-                    ExitCode::FAILURE
-                }
-                Err(e) => report(Err(e)),
+            let (code, message) = check_outcome(check(&committed_dir(), &scratch, generate));
+            if let Some(message) = message {
+                eprintln!("{message}");
             }
+            ExitCode::from(code)
         }
         _ => {
             eprintln!("usage: snailbox-proto-codegen [--check]");
@@ -39,12 +34,63 @@ fn main() -> ExitCode {
     }
 }
 
+fn failure_line(e: &CodegenError) -> String {
+    format!("snailbox-proto-codegen: {e}")
+}
+
 fn report(result: Result<(), CodegenError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("snailbox-proto-codegen: {e}");
+            eprintln!("{}", failure_line(&e));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The exit code and the line for stderr (none when the code is current) that `--check` ends
+/// with, given what [`check`] returned.
+fn check_outcome(result: Result<Vec<String>, CodegenError>) -> (u8, Option<String>) {
+    match result {
+        Ok(stale) if stale.is_empty() => (0, None),
+        Ok(stale) => (
+            1,
+            Some(format!(
+                "generated code is stale: {}; run `make proto` and commit the result",
+                stale.join(", ")
+            )),
+        ),
+        Err(e) => (1, Some(failure_line(&e))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_current_check_exits_zero_silently() {
+        assert_eq!(check_outcome(Ok(vec![])), (0, None));
+    }
+
+    #[test]
+    fn a_stale_check_exits_one_naming_the_files_and_the_fix() {
+        let (code, message) = check_outcome(Ok(vec!["a.rs".into(), "b.rs".into()]));
+        assert_eq!(code, 1);
+        assert_eq!(
+            message.as_deref(),
+            Some("generated code is stale: a.rs, b.rs; run `make proto` and commit the result")
+        );
+    }
+
+    #[test]
+    fn a_failed_check_exits_one_with_the_error() {
+        let err = CodegenError::Generate(std::io::Error::other("no protoc"));
+        let (code, message) = check_outcome(Err(err));
+        assert_eq!(code, 1);
+        assert_eq!(
+            message.as_deref(),
+            Some("snailbox-proto-codegen: generating the code failed: no protoc")
+        );
     }
 }

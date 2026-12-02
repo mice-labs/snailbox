@@ -2,7 +2,8 @@
 //! generate need a pinned `protoc`, so each runs only where `PROTOC_VERSION` is set (the CI
 //! workflow sets it beside the `protoc` it installs and points `PROTOC` at); with it unset each
 //! prints a note and passes, so `make check` works on a machine with no `protoc` or an unpinned
-//! one. With it set, a missing or failing `protoc` fails the test: `PROTOC` names the binary,
+//! one. The variable is only a switch: the tests do not check that the `protoc` found is the
+//! version it names, so with it set, a different version may report stale code. With it set, a missing or failing `protoc` fails the test: `PROTOC` names the binary,
 //! else the `PATH` is searched. The usage-error test and the comparison of a directory with itself
 //! need no `protoc` and always run. The comparison logic is tested with a fake generator in the
 //! crate's unit tests.

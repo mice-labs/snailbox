@@ -188,7 +188,9 @@ another version may generate different code. Only whoever edits the `.proto` and
 `protoc`: `make proto-check` fails when the committed code differs from what the `.proto`
 generates. `make check` runs that comparison too, in the `snailbox-proto-codegen` tests, only
 where the `PROTOC_VERSION` environment variable is set, as CI sets it beside its pinned `protoc`;
-with it unset those tests skip, so `make check` passes without `protoc`. `cargo build`
+with it unset those tests skip, so `make check` passes without `protoc`. The tests do not check
+that the `protoc` they find is the version `PROTOC_VERSION` names, so with it set, a different
+version may report stale code. `cargo build`
 builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.
 `make check` runs the formatter check, the linter (warnings fail it) and the tests over every
 crate, then the Markdown checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
