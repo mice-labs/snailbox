@@ -9,31 +9,36 @@ use tokio::time::Instant;
 use tonic::Status;
 
 /// How long the RPC Store keeps sending a call no answer arrived for. It waits `first_delay`
-/// before the second attempt and twice as long before each attempt after. When `limit` has
-/// passed since the first attempt began, an attempt still unanswered is given up and no other
-/// starts, so a call with no answer ends about `limit` after it began.
+/// before the second attempt and twice as long before each attempt after. An attempt still
+/// unanswered `attempt_deadline` after it began is given up and the call sent again. When
+/// `retry_limit` has passed since the first attempt began, an attempt still unanswered is given
+/// up and no other starts, so a call with no answer ends about `retry_limit` after it began.
 #[derive(Debug, Clone, Copy)]
 pub struct Retry {
     pub first_delay: Duration,
-    pub limit: Duration,
+    pub attempt_deadline: Duration,
+    pub retry_limit: Duration,
 }
 
 impl Default for Retry {
-    /// Retries for 30 seconds, the time the SQLite Store waits for its write lock, so a command
-    /// waits about as long for either Store location (ADR 0003).
+    /// Retries for 30 seconds, the SQLite Store's `WRITER_WAIT` (the time it waits for its write
+    /// lock), so a command waits about as long for either Store location (ADR 0003). An attempt
+    /// gets 10 seconds, so a server that holds one call unanswered still gets two more attempts
+    /// before the retry limit passes.
     fn default() -> Self {
         Self {
             first_delay: Duration::from_millis(100),
-            limit: Duration::from_secs(30),
+            attempt_deadline: Duration::from_secs(10),
+            retry_limit: Duration::from_secs(30),
         }
     }
 }
 
 /// No answer arrived from the server, for any attempt, before the retry limit passed.
 #[derive(Debug, thiserror::Error)]
-#[error("no answer came from the server in {limit:?}")]
+#[error("no answer came from the server in {retry_limit:?}")]
 pub struct NoAnswer {
-    limit: Duration,
+    retry_limit: Duration,
     /// Why the last attempt got no answer: the client's own status for a connection refused or
     /// dropped, or the deadline that passed.
     #[source]
@@ -42,7 +47,7 @@ pub struct NoAnswer {
 
 impl Retry {
     /// What the server answered to `attempt`, made again each time no answer arrived, or
-    /// `NoAnswer` once the limit passes. Runs on a tokio runtime with its timer enabled.
+    /// `NoAnswer` once the retry limit passes. Runs on a tokio runtime with its timer enabled.
     pub(crate) async fn call<T, Attempt>(
         &self,
         mut attempt: impl FnMut() -> Attempt,
@@ -50,11 +55,12 @@ impl Retry {
     where
         Attempt: Future<Output = Result<T, Status>>,
     {
-        let deadline = Instant::now() + self.limit;
+        let deadline = Instant::now() + self.retry_limit;
         let mut delay = self.first_delay;
         loop {
+            let attempt_ends = deadline.min(Instant::now() + self.attempt_deadline);
             let last: Box<dyn std::error::Error + Send + Sync> =
-                match tokio::time::timeout_at(deadline, attempt()).await {
+                match tokio::time::timeout_at(attempt_ends, attempt()).await {
                     Ok(Err(status)) if is_no_answer(&status) => Box::new(status),
                     Ok(answer) => return Ok(answer),
                     Err(elapsed) => Box::new(elapsed),
@@ -62,7 +68,7 @@ impl Retry {
             tokio::time::sleep_until(deadline.min(Instant::now() + delay)).await;
             if Instant::now() >= deadline {
                 return Err(NoAnswer {
-                    limit: self.limit,
+                    retry_limit: self.retry_limit,
                     last,
                 });
             }
@@ -86,6 +92,11 @@ mod tests {
 
     #[test]
     fn by_default_a_call_is_retried_for_the_sqlite_stores_30_second_writer_wait() {
-        assert_eq!(Retry::default().limit, Duration::from_secs(30));
+        assert_eq!(Retry::default().retry_limit, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn by_default_an_attempt_is_given_up_after_10_seconds() {
+        assert_eq!(Retry::default().attempt_deadline, Duration::from_secs(10));
     }
 }

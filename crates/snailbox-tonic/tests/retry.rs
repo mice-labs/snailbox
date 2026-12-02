@@ -1,10 +1,12 @@
-//! When no answer arrives, because the connection is refused or dropped or the answer is late,
-//! the RPC Store sends the call again, waiting twice as long before each attempt as before the
-//! last, until an answer arrives or the retry limit passes. A create resends its Idempotency key
-//! and, at the limit, fails as an unknown outcome; any other call fails as a Store that could
-//! not be reached. An answer, an error status included, ends the call. The tests set the limit
-//! in code, to `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each
-//! call crosses a real connection or is refused there.
+//! When no answer arrives, because the connection is refused or dropped or the attempt's
+//! deadline passes, the RPC Store sends the call again, waiting twice as long before each
+//! attempt as before the last, until an answer arrives or the retry limit passes. A create
+//! resends its Idempotency key and, at the retry limit, fails as an unknown outcome; any other
+//! call fails as a Store that could not be reached. An answer, an error status included, ends
+//! the call. The tests set the retry limit and the attempt's deadline in code, to `SHORT_RETRY`,
+//! against the scripted snailbox.v1 service on 127.0.0.1, so each call crosses a real
+//! connection or is refused there. Waits are checked against the clock, within a slack that a
+//! heavily loaded machine could exceed.
 
 mod common;
 
@@ -16,11 +18,18 @@ use common::{
 };
 use snailbox::store::{Store, StoreError};
 use snailbox_proto::v1;
+use snailbox_tonic::{Retry, RpcStore};
 use snailbox_tonic_scripted::{Cue, ScriptedService};
 
-/// Well past `SHORT_RETRY`'s limit, and well short of what a call that waited out the default
-/// 30-second limit would take: a call ending sooner stopped at the limit the test set.
+/// Well past `SHORT_RETRY`'s retry limit, and well short of what a call that waited out the
+/// default 30-second retry limit would take: a call ending sooner stopped at the retry limit the
+/// test set.
 const PROMPTLY: Duration = Duration::from_secs(5);
+
+/// More attempts than `SHORT_RETRY` can start before its retry limit passes, since each attempt
+/// after the first waits at least its first delay.
+const ATTEMPTS_IN_SHORT_RETRY: u32 =
+    (SHORT_RETRY.retry_limit.as_millis() / SHORT_RETRY.first_delay.as_millis()) as u32 + 1;
 
 fn answering_create_with_an_id() -> ScriptedService {
     let service = ScriptedService::start();
@@ -78,12 +87,21 @@ fn a_show_whose_connection_drops_is_sent_again_until_answered() {
 
 #[test]
 fn the_wait_before_each_attempt_doubles() {
+    // A first delay long enough that `SLACK` covers reconnecting on 127.0.0.1 and a busy test
+    // machine's scheduling, yet short of the step between one doubled wait and the next.
+    const SLACK: Duration = Duration::from_millis(50);
+    let retry = Retry {
+        first_delay: Duration::from_millis(100),
+        retry_limit: Duration::from_secs(2),
+        ..SHORT_RETRY
+    };
     let service = answering_create_with_an_id();
     for _ in 0..3 {
         service.cue_create(Cue::DropConnection);
     }
 
-    store_of(&service)
+    RpcStore::with_retry(service.address(), retry)
+        .expect("the address is valid")
         .create(&key("retry-1"), &new_message())
         .expect("the fourth attempt is answered");
 
@@ -93,13 +111,12 @@ fn the_wait_before_each_attempt_doubles() {
         .map(|received| received.received_at)
         .collect();
     assert_eq!(arrivals.len(), 4);
-    let first = SHORT_RETRY.first_delay;
     for (gap, (earlier, later)) in arrivals.iter().zip(&arrivals[1..]).enumerate() {
-        let least = first * 2u32.pow(gap as u32);
+        let scheduled = retry.first_delay * 2u32.pow(gap as u32);
         let waited = *later - *earlier;
         assert!(
-            waited >= least,
-            "attempt {} came {waited:?} after the one before, sooner than {least:?}",
+            waited >= scheduled && waited < scheduled + SLACK,
+            "attempt {} came {waited:?} after the one before, not {scheduled:?}",
             gap + 2
         );
     }
@@ -122,7 +139,7 @@ fn a_create_the_service_fails_with_an_unavailable_status_is_not_sent_again() {
 }
 
 #[test]
-fn a_create_no_service_answers_by_the_limit_fails_as_an_unknown_outcome() {
+fn a_create_no_service_answers_by_the_retry_limit_fails_as_an_unknown_outcome() {
     let (address, _held) = an_address_no_service_listens_at();
     let started = Instant::now();
 
@@ -136,20 +153,43 @@ fn a_create_no_service_answers_by_the_limit_fails_as_an_unknown_outcome() {
     };
     assert_eq!(cause.to_string(), "no answer came from the server in 300ms");
     assert!(
-        took >= SHORT_RETRY.limit && took < PROMPTLY,
+        took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
         "the create gave up after {took:?}"
     );
 }
 
 #[test]
-fn a_create_the_service_answers_after_the_limit_fails_as_an_unknown_outcome() {
+fn a_create_whose_answer_misses_the_attempts_deadline_is_sent_again_with_the_same_key() {
     let service = answering_create_with_an_id();
     service.cue_create(Cue::Delay(PROMPTLY * 2));
     let started = Instant::now();
 
+    let id = store_of(&service)
+        .create(&key("retry-1"), &new_message())
+        .expect("the second attempt is answered");
+
+    let took = started.elapsed();
+    assert_eq!(id.to_string(), STORED_ID);
+    assert!(took < PROMPTLY, "the create ended after {took:?}");
+    let keys: Vec<_> = service
+        .creates_received()
+        .into_iter()
+        .map(|received| received.message.idempotency_key)
+        .collect();
+    assert_eq!(keys, ["retry-1", "retry-1"]);
+}
+
+#[test]
+fn a_create_every_attempt_of_which_is_answered_late_fails_as_an_unknown_outcome() {
+    let service = answering_create_with_an_id();
+    for _ in 0..ATTEMPTS_IN_SHORT_RETRY {
+        service.cue_create(Cue::Delay(PROMPTLY * 2));
+    }
+    let started = Instant::now();
+
     let error = store_of(&service)
         .create(&key("retry-1"), &new_message())
-        .expect_err("the answer comes after the limit");
+        .expect_err("every answer comes after its attempt's deadline");
 
     let took = started.elapsed();
     assert!(
@@ -157,11 +197,14 @@ fn a_create_the_service_answers_after_the_limit_fails_as_an_unknown_outcome() {
         "the call failed as {error:?}, not as an unknown outcome"
     );
     assert!(took < PROMPTLY, "the create gave up after {took:?}");
-    assert_eq!(service.creates_received().len(), 1);
+    assert!(
+        service.creates_received().len() > 1,
+        "a late attempt was not sent again"
+    );
 }
 
 #[test]
-fn a_show_no_service_answers_by_the_limit_fails_as_a_store_that_cannot_be_reached() {
+fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_reached() {
     let (address, _held) = an_address_no_service_listens_at();
 
     let error = store_at(&address)

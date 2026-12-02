@@ -14,10 +14,12 @@ use snailbox_tonic_scripted::ScriptedService;
 pub const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 
 /// How long the RPC Store's tests retry: long enough for a few attempts on 127.0.0.1, short
-/// enough that a test reaching the limit ends quickly.
+/// enough that a test reaching the retry limit ends quickly. An attempt's deadline leaves room
+/// for a second attempt before the retry limit passes.
 pub const SHORT_RETRY: Retry = Retry {
     first_delay: Duration::from_millis(10),
-    limit: Duration::from_millis(300),
+    attempt_deadline: Duration::from_millis(100),
+    retry_limit: Duration::from_millis(300),
 };
 
 pub fn store_of(service: &ScriptedService) -> RpcStore {

@@ -26,8 +26,8 @@ use retry::NoAnswer;
 pub use retry::Retry;
 
 /// A Store reached at a server address. It opens no connection until its first call. A call no
-/// answer arrives for, because the connection is refused or dropped or the answer is late, is
-/// sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When the
+/// answer arrives for, because the connection is refused or dropped or the attempt's deadline
+/// passes, is sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When the
 /// retry limit passes with no answer, `create` fails as `StoreError::OutcomeUnknown` and every
 /// other operation as `StoreError::Unavailable`. An answer ends the call, an error status
 /// included, even an Unavailable one: the server sent it. An answer that holds no core value
