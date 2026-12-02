@@ -158,32 +158,72 @@ fn inbox_mark_of_a_message_with_no_delivery_for_the_receiver_fails_with_both() {
 }
 
 #[test]
-fn list_and_inbox_list_and_inbox_mark_that_the_service_cannot_serve_fail_as_unavailable() {
+fn list_with_a_prefix_no_filter_field_holds_names_the_thread_filter() {
     let service = ScriptedService::start();
-    service.answer_list(Err(status_from(StoreError::Unavailable {
-        cause: "disk gone".into(),
-    })));
-    service.answer_inbox_list(Err(tonic::Status::internal("boom")));
-    service.answer_inbox_mark(Err(tonic::Status::unavailable("busy")));
-    let mut store = store_of(&service);
-    let filter = filter_with(|_| {});
+    service.answer_list(Err(no_message_status("9f")));
 
-    let errors = [
-        store.list(None, &filter).expect_err("List failed"),
-        store
-            .inbox_list(&name("bob"), &[], &filter)
-            .expect_err("InboxList failed"),
-        store
-            .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
-            .expect_err("InboxMark failed"),
-    ];
+    let error = store_of(&service)
+        .list(None, &filter_with(|f| f.after = Some(prefix("0b"))))
+        .expect_err("the service failed the List");
 
-    for error in errors {
-        assert!(
-            matches!(error, StoreError::Unavailable { .. }),
-            "expected Unavailable, got {error:?}"
-        );
+    assert_no_message_for(error, |a| matches!(a, IdArgument::Thread), "9f");
+}
+
+fn assert_several_messages(error: StoreError) {
+    match error {
+        StoreError::SeveralMessages { prefix, ids } => {
+            assert_eq!(prefix.to_string(), "0b");
+            assert_eq!(ids, vec![id(STORED_ID), id(OTHER_ID)]);
+        }
+        other => panic!("expected SeveralMessages, got {other:?}"),
     }
+}
+
+fn several_messages_status() -> tonic::Status {
+    status_from(StoreError::SeveralMessages {
+        prefix: prefix("0b"),
+        ids: vec![id(STORED_ID), id(OTHER_ID)],
+    })
+}
+
+#[test]
+fn list_of_a_filter_prefix_several_messages_start_with_fails_with_their_ids() {
+    let service = ScriptedService::start();
+    service.answer_list(Err(several_messages_status()));
+
+    let error = store_of(&service)
+        .list(None, &filter_with(|f| f.after = Some(prefix("0b"))))
+        .expect_err("the service failed the List");
+
+    assert_several_messages(error);
+}
+
+#[test]
+fn inbox_list_of_a_filter_prefix_several_messages_start_with_fails_with_their_ids() {
+    let service = ScriptedService::start();
+    service.answer_inbox_list(Err(several_messages_status()));
+
+    let error = store_of(&service)
+        .inbox_list(
+            &name("bob"),
+            &[],
+            &filter_with(|f| f.after = Some(prefix("0b"))),
+        )
+        .expect_err("the service failed the InboxList");
+
+    assert_several_messages(error);
+}
+
+#[test]
+fn inbox_mark_of_a_prefix_several_messages_start_with_fails_with_their_ids() {
+    let service = ScriptedService::start();
+    service.answer_inbox_mark(Err(several_messages_status()));
+
+    let error = store_of(&service)
+        .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
+        .expect_err("the service failed the InboxMark");
+
+    assert_several_messages(error);
 }
 
 #[test]

@@ -88,8 +88,8 @@ impl Store for RpcStore {
     }
 
     fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage, StoreError> {
-        // The generated client's calls take it mutably and `show` has the Store shared, so the
-        // call gets a client of its own over the same channel.
+        // The generated client's calls take it mutably and `show`, `list` and `inbox_list` have
+        // the Store shared, so each call gets a client of its own over the same channel.
         let mut client = self.client.clone();
         let response = self
             .runtime

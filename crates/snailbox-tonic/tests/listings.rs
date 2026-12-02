@@ -6,7 +6,7 @@
 mod common;
 
 use chrono::DateTime;
-use common::{name, store_of, STORED_ID};
+use common::{name, prefix, store_of, STORED_ID};
 use prost_types::Timestamp;
 use snailbox::listing::{Cursor, LeftOut, Limit, Listing};
 use snailbox::message::{Delivery, DeliveryState, InboxEntry, ListedMessage};
@@ -24,11 +24,11 @@ const STATE_CHANGED_AT: i64 = 1_796_130_000;
 fn every_filter_field() -> ListFilter {
     ListFilter {
         from: Some(name("alice")),
-        after: Some("1a".parse().expect("the prefix is valid")),
-        before: Some("2b".parse().expect("the prefix is valid")),
-        upthread: Some("3c".parse().expect("the prefix is valid")),
-        downthread: Some("4d".parse().expect("the prefix is valid")),
-        thread: Some("5e".parse().expect("the prefix is valid")),
+        after: Some(prefix("1a")),
+        before: Some(prefix("2b")),
+        upthread: Some(prefix("3c")),
+        downthread: Some(prefix("4d")),
+        thread: Some(prefix("5e")),
         limit: Limit::try_from(7).expect("7 is a Limit"),
     }
 }

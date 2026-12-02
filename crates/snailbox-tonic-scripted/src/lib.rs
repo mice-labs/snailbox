@@ -1,6 +1,7 @@
 //! A snailbox.v1 service for tests, built from the generated server stubs: it answers each call
-//! with the answer a test scripted for it (an unimplemented status when it scripted none) and records every request it receives, keeping no
-//! Messages of its own. It listens on a port of 127.0.0.1 the system picks, so a test reaches it
+//! with the answer a test scripted for it (an unimplemented status when it scripted none) and
+//! records every request it receives, keeping no Messages of its own. It listens on a port of
+//! 127.0.0.1 the system picks, so a test reaches it
 //! at `address()` from its own process or from a `snailbox` command it runs. A crate takes this
 //! one in its `[dev-dependencies]` only, so nothing here reaches a build that is not a test.
 
