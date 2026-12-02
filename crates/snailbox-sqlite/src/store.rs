@@ -950,8 +950,9 @@ mod rule_tests {
 // comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
 // SqliteStore::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
 // without it too. They test at the database because the CLI never writes such a row. The
-// remaining tests pin how a time and a `Json` parameter bind, and that a repeated `create` is
-// decided by the stored fingerprint alone.
+// remaining tests pin how a time and a `Json` parameter bind, that a repeated `create` is
+// decided by the stored fingerprint alone, and that only an Idempotency key conflict is absorbed
+// by the insert: an id kept under another key fails it.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1127,6 +1128,40 @@ mod tests {
         assert!(
             matches!(error, StoreError::KeyUsedForOtherContent { .. }),
             "the repeat was refused for another reason: {error}"
+        );
+    }
+
+    // ON CONFLICT names only idempotency_key, so an id already kept under another key fails the
+    // insert rather than being absorbed as a repeat, and the transaction writes nothing.
+    #[test]
+    fn an_insert_whose_id_is_kept_under_another_key_fails_and_writes_nothing() {
+        let (_folder, mut store) = store_holding_one_message("id-collision");
+        let taken: MessageId = STORED_ID.parse().expect("a valid id");
+
+        let error = store
+            .insert_message(&IdempotencyKey::random(), &taken, None, &to_bob(), &now())
+            .err()
+            .expect("the insert is refused");
+
+        assert!(
+            error
+                .to_string()
+                .contains("UNIQUE constraint failed: messages.id"),
+            "the insert failed for another reason: {error}"
+        );
+        let (messages, deliveries): (i64, i64) = store
+            .connection
+            .query_row(
+                "SELECT (SELECT count(*) FROM messages) AS messages,
+                        (SELECT count(*) FROM deliveries) AS deliveries",
+                [],
+                |row| Ok((row.get("messages")?, row.get("deliveries")?)),
+            )
+            .expect("the counts read");
+        assert_eq!(
+            (messages, deliveries),
+            (1, 0),
+            "the refused insert wrote rows"
         );
     }
 

@@ -138,8 +138,12 @@ fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
     for (read, printed) in every_read_of(&home, &id) {
         let printed = printed.to_lowercase();
         assert!(
-            !printed.contains("fingerprint") && !printed.contains(&fingerprint),
-            "{read} printed the fingerprint: {printed}"
+            !printed.contains("fingerprint"),
+            "{read} printed the word fingerprint: {printed}"
+        );
+        assert!(
+            !printed.contains(&fingerprint),
+            "{read} printed the fingerprint's value: {printed}"
         );
     }
 }
