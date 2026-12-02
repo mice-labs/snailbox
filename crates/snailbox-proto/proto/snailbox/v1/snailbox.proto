@@ -175,26 +175,12 @@ message StoreFailure {
   }
 }
 
-// The argument of a call that named a Message by id or prefix.
-enum IdArgument {
-  ID_ARGUMENT_UNSPECIFIED = 0;
-  ID_ARGUMENT_AFTER = 1;
-  ID_ARGUMENT_BEFORE = 2;
-  ID_ARGUMENT_UPTHREAD = 3;
-  ID_ARGUMENT_DOWNTHREAD = 4;
-  ID_ARGUMENT_THREAD = 5;
-  // The prefix Show was given.
-  ID_ARGUMENT_SHOW = 6;
-  // One of the prefixes InboxMark was given.
-  ID_ARGUMENT_MARK = 7;
-  // The new Message's reply_to.
-  ID_ARGUMENT_REPLY_TO = 8;
-}
-
-// No Message has an id starting with the prefix the argument gave.
+// No Message has an id starting with the prefix. The caller knows which of its request's fields
+// gave the prefix: Create, Show and InboxMark each take one kind of id, and in List and InboxList
+// it is the filter field holding this text (two fields with the same text name the same missing
+// Message).
 message NoMessage {
-  IdArgument argument = 1;
-  string prefix = 2;
+  string prefix = 1;
 }
 
 // Several Messages have an id starting with the prefix; ids holds them all.

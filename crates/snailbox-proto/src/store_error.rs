@@ -1,32 +1,31 @@
 //! A `StoreError` as a gRPC status and back. The failures that carry data a caller acts on put a
 //! `StoreFailure` in the status details; the client rebuilds the same `StoreError` from them,
 //! and reads any status whose details it cannot rebuild one from as a Store that could not be
-//! reached, read or written. That failure crosses as a status with no details, and its cause
-//! stays with the server. A create whose answer never reached the client is no `StoreError` the
-//! server can hold, so it has no status here.
+//! reached, read or written. A `NoMessage` crosses with only its prefix: the client knows which
+//! argument of the request it sent gave that prefix, and names it when it rebuilds the error.
+//! An unreachable Store crosses as a status with no details, and its cause stays with the
+//! server. A create whose answer never reached the client is no `StoreError` the server can
+//! hold, so it has no status here.
 
 use prost::Message as _;
+use snailbox::message::IdPrefix;
 use snailbox::store::{IdArgument, StoreError};
 use tonic::{Code, Status};
 
 use crate::v1::store_failure::Failure;
-use crate::v1::{
-    self, KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure,
-};
+use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure};
 
 // Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
-// `From` impls. `id_argument` is a function rather than a conversion trait impl because it
-// takes prost's raw `i32` field and folds `ID_ARGUMENT_UNSPECIFIED` into `None`.
+// `From` impls.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
     let message = error.to_string();
     let (code, failure) = match error {
-        StoreError::NoMessage { argument, prefix } => (
+        StoreError::NoMessage { prefix, .. } => (
             Code::NotFound,
             Failure::NoMessage(NoMessage {
-                argument: v1::IdArgument::from(argument).into(),
                 prefix: prefix.to_string(),
             }),
         ),
@@ -58,9 +57,14 @@ pub fn status_from(error: StoreError) -> Status {
     Status::with_details(code, message, details.encode_to_vec().into())
 }
 
-/// The `StoreError` a client reads from a failed call's `status`.
-pub fn store_error_from(status: Status) -> StoreError {
-    match rebuilt(&status) {
+/// The `StoreError` a client reads from a failed call's `status`. A `NoMessage` takes its
+/// argument from `argument_for`, given the prefix no Message matched: the argument of the
+/// client's own request that gave that prefix.
+pub fn store_error_from(
+    status: Status,
+    argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
+) -> StoreError {
+    match rebuilt(&status, argument_for) {
         Some(error) => error,
         None => StoreError::Unavailable {
             cause: Box::new(status),
@@ -70,13 +74,19 @@ pub fn store_error_from(status: Status) -> StoreError {
 
 /// The data-bearing failure `status` carries in its details, or `None` when they hold none
 /// this client can read.
-fn rebuilt(status: &Status) -> Option<StoreError> {
+fn rebuilt(
+    status: &Status,
+    argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
+) -> Option<StoreError> {
     let failure = StoreFailure::decode(status.details()).ok()?.failure?;
     match failure {
-        Failure::NoMessage(NoMessage { argument, prefix }) => Some(StoreError::NoMessage {
-            argument: id_argument(argument)?,
-            prefix: prefix.parse().ok()?,
-        }),
+        Failure::NoMessage(NoMessage { prefix }) => {
+            let prefix = prefix.parse().ok()?;
+            Some(StoreError::NoMessage {
+                argument: argument_for(&prefix),
+                prefix,
+            })
+        }
         Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => None,
         Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
             Some(StoreError::SeveralMessages {
@@ -98,29 +108,3 @@ fn rebuilt(status: &Status) -> Option<StoreError> {
         }
     }
 }
-
-/// Pairs each `IdArgument` with the contract value of the same name, in both directions, from
-/// the one list of variants it is given; both matches stay exhaustive, so a variant added on
-/// either side fails to compile until the list names it.
-macro_rules! id_argument_conversions {
-    ($($variant:ident),+ $(,)?) => {
-        impl From<IdArgument> for v1::IdArgument {
-            fn from(argument: IdArgument) -> Self {
-                match argument {
-                    $(IdArgument::$variant => Self::$variant,)+
-                }
-            }
-        }
-
-        /// The argument the contract's `argument` field names, or `None` for one it does not
-        /// know or for `ID_ARGUMENT_UNSPECIFIED`, which names none.
-        fn id_argument(argument: i32) -> Option<IdArgument> {
-            match v1::IdArgument::try_from(argument).ok()? {
-                v1::IdArgument::Unspecified => None,
-                $(v1::IdArgument::$variant => Some(IdArgument::$variant),)+
-            }
-        }
-    };
-}
-
-id_argument_conversions!(After, Before, Upthread, Downthread, Thread, Show, Mark, ReplyTo);
