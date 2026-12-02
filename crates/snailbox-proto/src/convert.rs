@@ -48,6 +48,7 @@ pub enum FromWireError {
 }
 
 /// The core value `field` holds, parsed by the core type's `FromStr`.
+// A function: `&str` and `T` are both foreign, so the orphan rule allows no impl.
 fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
@@ -57,6 +58,7 @@ where
 }
 
 /// The core value `field` holds when it is set.
+// A function: `Option<&str>` and `Option<T>` are both foreign, so the orphan rule allows no impl.
 fn parse_optional<T>(field: &'static str, text: Option<&str>) -> Result<Option<T>, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
@@ -65,6 +67,7 @@ where
 }
 
 /// Each core value the texts of `field` hold, in order.
+// A function: `[String]` and `Vec<T>` are both foreign, so the orphan rule allows no impl.
 fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
@@ -72,6 +75,7 @@ where
     texts.iter().map(|text| parse(field, text)).collect()
 }
 
+// A function: `[T]` and `Vec<String>` are both foreign, so the orphan rule allows no impl.
 fn texts<T: ToString>(values: &[T]) -> Vec<String> {
     values.iter().map(T::to_string).collect()
 }
@@ -81,6 +85,7 @@ fn texts<T: ToString>(values: &[T]) -> Vec<String> {
 /// range that `core_time` refuses with `InvalidTime`. The times snailbox makes come from
 /// `Utc::now`, whose sub-second part, read from `SystemTime`, is always under a second, so a leap
 /// second reaches here only in a time built or parsed some other way.
+// A function: `DateTime<Utc>` and `Timestamp` are both foreign, so the orphan rule allows no impl.
 fn wire_time(time: DateTime<Utc>) -> Timestamp {
     Timestamp {
         seconds: time.timestamp(),
@@ -90,6 +95,8 @@ fn wire_time(time: DateTime<Utc>) -> Timestamp {
 }
 
 /// The time `field` holds, which every core value that has the field needs.
+// A function: `Option<Timestamp>` and `DateTime<Utc>` are both foreign, so the orphan rule
+// allows no impl.
 fn core_time(
     field: &'static str,
     timestamp: Option<Timestamp>,
@@ -102,10 +109,12 @@ fn core_time(
         .ok_or(FromWireError::InvalidTime { field })
 }
 
+// A function: `usize` and `u64` are both foreign, so the orphan rule allows no impl.
 fn wire_count(count: usize) -> u64 {
     u64::try_from(count).expect("a usize fits in a u64 on every platform Rust supports")
 }
 
+// A function: `u64` and `usize` are both foreign, so the orphan rule allows no impl.
 fn core_count(field: &'static str, count: u64) -> Result<usize, FromWireError> {
     usize::try_from(count).map_err(|_| FromWireError::TooLarge { field, count })
 }
@@ -142,6 +151,8 @@ impl TryFrom<v1::ListFilter> for ListFilter {
 }
 
 /// The filter a list request needs.
+// A function: `Option<v1::ListFilter>` and `ListFilter` are both foreign, so the orphan rule
+// allows no impl.
 fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWireError> {
     filter
         .ok_or(FromWireError::MissingField("filter"))?
@@ -168,6 +179,7 @@ impl TryFrom<v1::ListRequest> for (Option<Name>, ListFilter) {
     }
 }
 
+// A function: `i32` and `DeliveryState` are both foreign, so the orphan rule allows no impl.
 fn delivery_state(number: i32) -> Result<DeliveryState, FromWireError> {
     v1::DeliveryState::try_from(number)
         .map_err(|_| FromWireError::UnknownDeliveryState(number))?
@@ -275,6 +287,7 @@ impl TryFrom<v1::ShowResponse> for ShownMessage {
 }
 
 /// Each core value the messages hold, in order.
+// A function: `Vec<M>` and `Vec<T>` are both foreign, so the orphan rule allows no impl.
 fn try_each<T, M>(messages: Vec<M>) -> Result<Vec<T>, FromWireError>
 where
     T: TryFrom<M, Error = FromWireError>,
@@ -338,14 +351,31 @@ impl TryFrom<v1::InboxEntry> for InboxEntry {
     }
 }
 
+impl From<Cursor> for v1::left_out::Cursor {
+    fn from(cursor: Cursor) -> Self {
+        match cursor {
+            Cursor::Before(id) => Self::Before(id.to_string()),
+            Cursor::After(id) => Self::After(id.to_string()),
+        }
+    }
+}
+
+impl TryFrom<v1::left_out::Cursor> for Cursor {
+    type Error = FromWireError;
+
+    fn try_from(cursor: v1::left_out::Cursor) -> Result<Self, Self::Error> {
+        Ok(match cursor {
+            v1::left_out::Cursor::Before(id) => Self::Before(parse("before", &id)?),
+            v1::left_out::Cursor::After(id) => Self::After(parse("after", &id)?),
+        })
+    }
+}
+
 impl From<LeftOut> for v1::LeftOut {
     fn from(left_out: LeftOut) -> Self {
         Self {
             count: wire_count(left_out.count),
-            cursor: Some(match left_out.cursor {
-                Cursor::Before(id) => v1::left_out::Cursor::Before(id.to_string()),
-                Cursor::After(id) => v1::left_out::Cursor::After(id.to_string()),
-            }),
+            cursor: Some(left_out.cursor.into()),
         }
     }
 }
@@ -354,22 +384,14 @@ impl TryFrom<v1::LeftOut> for LeftOut {
     type Error = FromWireError;
 
     fn try_from(left_out: v1::LeftOut) -> Result<Self, Self::Error> {
-        let cursor = match left_out
-            .cursor
-            .ok_or(FromWireError::MissingField("cursor"))?
-        {
-            v1::left_out::Cursor::Before(id) => Cursor::Before(parse("before", &id)?),
-            v1::left_out::Cursor::After(id) => Cursor::After(parse("after", &id)?),
-        };
         Ok(Self {
+            cursor: left_out
+                .cursor
+                .ok_or(FromWireError::MissingField("cursor"))?
+                .try_into()?,
             count: core_count("count", left_out.count)?,
-            cursor,
         })
     }
-}
-
-fn optional_left_out(left_out: Option<v1::LeftOut>) -> Result<Option<LeftOut>, FromWireError> {
-    left_out.map(LeftOut::try_from).transpose()
 }
 
 impl From<Listing> for v1::ListResponse {
@@ -387,7 +409,7 @@ impl TryFrom<v1::ListResponse> for Listing {
     fn try_from(response: v1::ListResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             entries: try_each(response.messages)?,
-            left_out: optional_left_out(response.left_out)?,
+            left_out: response.left_out.map(TryInto::try_into).transpose()?,
         })
     }
 }
@@ -436,7 +458,7 @@ impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
     fn try_from(response: v1::InboxListResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             entries: try_each(response.entries)?,
-            left_out: optional_left_out(response.left_out)?,
+            left_out: response.left_out.map(TryInto::try_into).transpose()?,
         })
     }
 }

@@ -592,6 +592,47 @@ fn what_was_left_out_without_its_cursor_is_refused() {
     assert_eq!(error.to_string(), "the cursor field is missing");
 }
 
+#[test]
+fn a_cursor_carries_its_side_and_its_id_there_and_back() {
+    for side in [Cursor::Before, Cursor::After] {
+        assert_eq!(
+            Cursor::try_from(v1::left_out::Cursor::from(side(id(STORED_ID))))
+                .expect("the cursor is valid"),
+            side(id(STORED_ID))
+        );
+    }
+}
+
+#[test]
+fn a_cursor_before_a_malformed_id_is_refused_naming_the_before_field() {
+    let error = Cursor::try_from(v1::left_out::Cursor::Before("not-an-id".to_owned()))
+        .expect_err("not-an-id is not a Message id");
+
+    assert!(matches!(
+        error,
+        FromWireError::InvalidValue {
+            field: "before",
+            cause: InvalidValue::NotAMessageId(_)
+        }
+    ));
+    assert_eq!(error.to_string(), "the before field holds no valid value");
+}
+
+#[test]
+fn a_cursor_after_a_malformed_id_is_refused_naming_the_after_field() {
+    let error = Cursor::try_from(v1::left_out::Cursor::After("not-an-id".to_owned()))
+        .expect_err("not-an-id is not a Message id");
+
+    assert!(matches!(
+        error,
+        FromWireError::InvalidValue {
+            field: "after",
+            cause: InvalidValue::NotAMessageId(_)
+        }
+    ));
+    assert_eq!(error.to_string(), "the after field holds no valid value");
+}
+
 /// The time is 11:59:59, the one second of a minute where chrono itself takes a second of
 /// nanoseconds as a leap second, so only the conversion's own check refuses it.
 #[test]

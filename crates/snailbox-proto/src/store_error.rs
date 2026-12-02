@@ -74,6 +74,8 @@ pub fn store_error_from(
 
 /// The data-bearing failure `status` carries in its details, or `None` when they hold none
 /// this client can read.
+// A function: `Option<StoreError>` is foreign, and a `NoMessage` needs `argument_for`, which no
+// `From` or `TryFrom` impl can take.
 fn rebuilt(
     status: &Status,
     argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
