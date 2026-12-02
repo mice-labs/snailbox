@@ -115,6 +115,80 @@ fn a_store_that_cannot_be_reached_is_printed_as_its_cause_alone() {
 }
 
 #[test]
+fn every_command_but_create_prints_the_cause_when_the_store_cannot_be_reached() {
+    let commands: [&[&str]; 4] = [
+        &["show", "0b6f"],
+        &["list"],
+        &["inbox", "list", "--as", "bob"],
+        &["inbox", "read", "--as", "bob", "0b6f"],
+    ];
+
+    for args in commands {
+        let text = failure_text(run_on(FakeStore::unreachable(), args));
+
+        assert_eq!(text, "the fake Store is unreachable", "{args:?}");
+    }
+}
+
+const CREATE: [&str; 7] = [
+    "create",
+    "--from",
+    "alice",
+    "--to",
+    "bob",
+    "--subject",
+    "hi",
+];
+
+fn create_with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    CREATE.iter().chain(extra).copied().collect()
+}
+
+#[test]
+fn a_create_with_an_unknown_outcome_says_so_and_shows_the_key_given_with_the_rerun() {
+    let args = create_with(&["--key", "deploy-1"]);
+
+    let text = failure_text(run_on(FakeStore::outcome_unknown_on_create(), &args));
+
+    assert_eq!(
+        text,
+        "no answer came from the Store, so whether the Message was stored is unknown (the \
+         fake Store gave no answer); run the same command again with --key deploy-1 to store it \
+         at most once"
+    );
+}
+
+#[test]
+fn a_create_with_an_unknown_outcome_shows_the_random_key_it_used() {
+    let args = create_with(&[]);
+
+    let text = failure_text(run_on(FakeStore::outcome_unknown_on_create(), &args));
+
+    let (_, key) = text
+        .split_once("--key ")
+        .expect("the hint shows the --key rerun");
+    let key = key
+        .strip_suffix(" to store it at most once")
+        .expect("the hint ends there");
+    assert!(
+        key.parse::<IdempotencyKey>().is_ok() && !key.contains(' '),
+        "the hint shows {key:?}"
+    );
+}
+
+#[test]
+fn a_key_with_characters_a_shell_reads_is_quoted_in_the_hint() {
+    let args = create_with(&["--key", "it's a key"]);
+
+    let text = failure_text(run_on(FakeStore::outcome_unknown_on_create(), &args));
+
+    assert!(
+        text.contains(r"--key 'it'\''s a key' to store"),
+        "the hint was {text}"
+    );
+}
+
+#[test]
 fn prepare_refuses_a_repeated_receiver_as_a_usage_error_with_exit_status_2() {
     let result = prepare(parse(&[
         "create",

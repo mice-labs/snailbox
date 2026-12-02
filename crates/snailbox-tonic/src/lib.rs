@@ -128,10 +128,16 @@ fn read_answer<T>(answer: Result<T, FromWireError>) -> Result<T, StoreError> {
     })
 }
 
+/// Why an operation other than `create` failed with no answer: the message the caller prints,
+/// and the missing answer as its source.
+#[derive(Debug, thiserror::Error)]
+#[error("could not reach the Store")]
+struct CouldNotReach(#[source] NoAnswer);
+
 /// A Store that could not be reached, for an operation other than `create`.
 fn unreachable(no_answer: NoAnswer) -> StoreError {
     StoreError::Unavailable {
-        cause: Box::new(no_answer),
+        cause: Box::new(CouldNotReach(no_answer)),
     }
 }
 

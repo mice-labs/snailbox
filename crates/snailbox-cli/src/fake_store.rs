@@ -1,7 +1,8 @@
 //! A Store written by hand for the command-logic tests, which open no SQLite database. It keeps
 //! no Message: every id prefix names none, a listing is empty and `create` hands back a new id
 //! whatever its Idempotency key, except in `unreachable`, where every operation fails as a Store
-//! that cannot be reached does.
+//! that cannot be reached does, and in `outcome_unknown_on_create`, where `create` ends without
+//! an answer.
 
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Listing;
@@ -14,17 +15,33 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 pub struct FakeStore {
     reachable: bool,
+    create_gets_no_answer: bool,
 }
 
 impl FakeStore {
     /// A Store holding no Message.
     pub fn empty() -> Self {
-        Self { reachable: true }
+        Self {
+            reachable: true,
+            create_gets_no_answer: false,
+        }
     }
 
     /// A Store that fails every operation as one that could not be reached.
     pub fn unreachable() -> Self {
-        Self { reachable: false }
+        Self {
+            reachable: false,
+            ..Self::empty()
+        }
+    }
+
+    /// A Store whose `create` ends without an answer, so its outcome is unknown; every other
+    /// operation behaves as in `empty`.
+    pub fn outcome_unknown_on_create() -> Self {
+        Self {
+            create_gets_no_answer: true,
+            ..Self::empty()
+        }
     }
 
     fn check_reachable(&self) -> Result<()> {
@@ -48,6 +65,11 @@ fn no_message(argument: IdArgument, prefix: &IdPrefix) -> StoreError {
 impl Store for FakeStore {
     fn create(&mut self, _key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
         self.check_reachable()?;
+        if self.create_gets_no_answer {
+            return Err(StoreError::OutcomeUnknown {
+                cause: "the fake Store gave no answer".into(),
+            });
+        }
         match &new.reply_to {
             Some(prefix) => Err(no_message(IdArgument::ReplyTo, prefix)),
             None => Ok(MessageId::random()),

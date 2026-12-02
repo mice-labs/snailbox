@@ -307,7 +307,37 @@ impl From<BodySourceError> for CliError {
     }
 }
 
+/// Characters a shell reads literally in a word, so a key made of them needs no quotes.
+fn is_shell_literal(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._:/@%+=-".contains(c)
+}
+
+/// `key` as one shell word: as it is when a shell reads it literally, else in single quotes.
+fn shell_word(key: &IdempotencyKey) -> String {
+    let key = key.to_string();
+    if key.chars().all(is_shell_literal) {
+        key
+    } else {
+        format!("'{}'", key.replace('\'', r"'\''"))
+    }
+}
+
 impl CliError {
+    /// A `create` that ended without an answer: says the outcome is unknown and shows `key`, the
+    /// one the command used, in the rerun that stores the Message at most once. This is the only
+    /// place the CLI prints a key.
+    fn outcome_unknown(
+        key: &IdempotencyKey,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Self {
+        Self::Failure(anyhow::anyhow!(
+            "no answer came from the Store, so whether the Message was stored is unknown \
+             ({:#}); run the same command again with --key {} to store it at most once",
+            anyhow::Error::from_boxed(cause),
+            shell_word(key)
+        ))
+    }
+
     /// `message` as clap reports an argument mistake of `subcommand`, a direct subcommand of
     /// `snailbox`, on that subcommand's usage line.
     fn usage(subcommand: &str, message: impl Display) -> Self {
@@ -458,7 +488,13 @@ fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
 /// Runs a `command` that `prepare` readied on the opened `store` and prints what it returns.
 fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliError> {
     match command {
-        PreparedCommand::Create { key, message } => println!("{}", store.create(&key, &message)?),
+        PreparedCommand::Create { key, message } => match store.create(&key, &message) {
+            Ok(id) => println!("{id}"),
+            Err(StoreError::OutcomeUnknown { cause }) => {
+                return Err(CliError::outcome_unknown(&key, cause))
+            }
+            Err(other) => return Err(other.into()),
+        },
         PreparedCommand::List { to, filter, format } => {
             print!("{}", format.render(&store.list(to.as_ref(), &filter)?));
         }

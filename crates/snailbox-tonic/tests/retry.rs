@@ -229,6 +229,11 @@ fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_
     let StoreError::Unavailable { cause } = error else {
         panic!("the call failed as {error:?}, not as Unavailable");
     };
-    assert_eq!(cause.to_string(), "no answer came from the server in 300ms");
-    assert_the_last_attempt_was_refused(cause.as_ref());
+    assert_eq!(cause.to_string(), "could not reach the Store");
+    let no_answer = cause.source().expect("the cause names the missing answer");
+    assert_eq!(
+        no_answer.to_string(),
+        "no answer came from the server in 300ms"
+    );
+    assert_the_last_attempt_was_refused(no_answer);
 }
