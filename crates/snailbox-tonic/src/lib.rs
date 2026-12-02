@@ -21,8 +21,7 @@ use tonic::transport::{Channel, Endpoint};
 /// `StoreError::Unavailable` and is not retried yet (snailbox-8qt.3.3). A refused connection
 /// fails at once; the `Endpoint` sets no `connect_timeout` or `timeout`, so a connection the
 /// network never answers waits for the operating system's TCP connect timeout, and a server
-/// that accepts the connection and never answers holds the call until it does. Only `create`
-/// and `show` reach the server so far; `list`, `inbox_list` and `inbox_mark` panic.
+/// that accepts the connection and never answers holds the call until it does.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
@@ -99,27 +98,56 @@ impl Store for RpcStore {
         read_answer(response.into_inner().try_into())
     }
 
-    // The listing and marking calls panic until they are reached over gRPC (snailbox-8qt.3.2);
-    // no command opens an RPC Store before then (snailbox-8qt.3.4).
-    fn list(&self, _to: Option<&Name>, _filter: &ListFilter) -> Result<Listing, StoreError> {
-        todo!()
+    fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing, StoreError> {
+        let mut client = self.client.clone();
+        let response = self
+            .runtime
+            .block_on(client.list(v1::ListRequest::from((to, filter))))
+            .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
+        read_answer(response.into_inner().try_into())
     }
 
     fn inbox_list(
         &self,
-        _receiver: &Name,
-        _states: &[DeliveryState],
-        _filter: &ListFilter,
+        receiver: &Name,
+        states: &[DeliveryState],
+        filter: &ListFilter,
     ) -> Result<Listing<InboxEntry>, StoreError> {
-        todo!()
+        let mut client = self.client.clone();
+        let response = self
+            .runtime
+            .block_on(client.inbox_list(v1::InboxListRequest::from((receiver, states, filter))))
+            .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
+        read_answer(response.into_inner().try_into())
     }
 
     fn inbox_mark(
         &mut self,
-        _receiver: &Name,
-        _state: DeliveryState,
-        _prefixes: &[IdPrefix],
+        receiver: &Name,
+        state: DeliveryState,
+        prefixes: &[IdPrefix],
     ) -> Result<(), StoreError> {
-        todo!()
+        self.runtime
+            .block_on(
+                self.client
+                    .inbox_mark(v1::InboxMarkRequest::from((receiver, state, prefixes))),
+            )
+            .map_err(|status| store_error_from(status, |_| IdArgument::Mark))?;
+        Ok(())
     }
+}
+
+/// The filter field of `filter` that holds `prefix`, the text a server echoes in a `NoMessage`
+/// for a listing. A server that echoes a prefix no field holds breaks the contract; the error then
+/// names `--thread`, the last field, rather than failing a second time.
+fn filter_argument(filter: &ListFilter, prefix: &IdPrefix) -> IdArgument {
+    [
+        (&filter.after, IdArgument::After),
+        (&filter.before, IdArgument::Before),
+        (&filter.upthread, IdArgument::Upthread),
+        (&filter.downthread, IdArgument::Downthread),
+    ]
+    .into_iter()
+    .find_map(|(field, argument)| (field.as_ref() == Some(prefix)).then_some(argument))
+    .unwrap_or(IdArgument::Thread)
 }

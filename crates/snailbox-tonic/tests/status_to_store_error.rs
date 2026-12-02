@@ -1,12 +1,13 @@
-//! An error status the scripted snailbox.v1 service answers create or show with comes back from
+//! An error status the scripted snailbox.v1 service answers any call with comes back from
 //! the RPC Store as the same StoreError the server failed with: each status here is the one a
 //! server builds from that StoreError, details included.
 
 mod common;
 
-use common::{key, new_message, prefix, store_of, STORED_ID};
-use snailbox::message::MessageId;
-use snailbox::store::{IdArgument, Store, StoreError};
+use common::{key, name, new_message, prefix, store_of, STORED_ID};
+use snailbox::listing::Limit;
+use snailbox::message::{DeliveryState, MessageId};
+use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
 use snailbox_proto::store_error::status_from;
 use snailbox_tonic_scripted::ScriptedService;
 
@@ -30,6 +31,159 @@ fn create_failing_with(error: StoreError) -> StoreError {
     store_of(&service)
         .create(&key("retry-1"), &new_message())
         .expect_err("the service failed the Create")
+}
+
+fn filter_with(set: impl FnOnce(&mut ListFilter)) -> ListFilter {
+    let mut filter = ListFilter {
+        from: None,
+        after: None,
+        before: None,
+        upthread: None,
+        downthread: None,
+        thread: None,
+        limit: Limit::default(),
+    };
+    set(&mut filter);
+    filter
+}
+
+fn no_message_status(prefix_text: &str) -> tonic::Status {
+    status_from(StoreError::NoMessage {
+        argument: IdArgument::Show,
+        prefix: prefix(prefix_text),
+    })
+}
+
+fn assert_no_message_for(
+    error: StoreError,
+    expected: impl FnOnce(&IdArgument) -> bool,
+    prefix_text: &str,
+) {
+    match error {
+        StoreError::NoMessage { argument, prefix } => {
+            assert!(expected(&argument), "named the argument {argument:?}");
+            assert_eq!(prefix.to_string(), prefix_text);
+        }
+        other => panic!("expected NoMessage, got {other:?}"),
+    }
+}
+
+#[test]
+fn list_with_a_filter_prefix_no_message_starts_with_names_the_filter_field_that_gave_it() {
+    type Case = (fn(&mut ListFilter), fn(&IdArgument) -> bool);
+    let cases: [Case; 5] = [
+        (
+            |f| f.after = Some(prefix("0b")),
+            |a| matches!(a, IdArgument::After),
+        ),
+        (
+            |f| f.before = Some(prefix("0b")),
+            |a| matches!(a, IdArgument::Before),
+        ),
+        (
+            |f| f.upthread = Some(prefix("0b")),
+            |a| matches!(a, IdArgument::Upthread),
+        ),
+        (
+            |f| f.downthread = Some(prefix("0b")),
+            |a| matches!(a, IdArgument::Downthread),
+        ),
+        (
+            |f| f.thread = Some(prefix("0b")),
+            |a| matches!(a, IdArgument::Thread),
+        ),
+    ];
+    for (set, expected) in cases {
+        let service = ScriptedService::start();
+        service.answer_list(Err(no_message_status("0b")));
+
+        let error = store_of(&service)
+            .list(None, &filter_with(set))
+            .expect_err("the service failed the List");
+
+        assert_no_message_for(error, expected, "0b");
+    }
+}
+
+#[test]
+fn inbox_list_with_a_filter_prefix_no_message_starts_with_names_the_filter_field_that_gave_it() {
+    let service = ScriptedService::start();
+    service.answer_inbox_list(Err(no_message_status("7c")));
+
+    let error = store_of(&service)
+        .inbox_list(
+            &name("bob"),
+            &[],
+            &filter_with(|f| f.downthread = Some(prefix("7c"))),
+        )
+        .expect_err("the service failed the InboxList");
+
+    assert_no_message_for(error, |a| matches!(a, IdArgument::Downthread), "7c");
+}
+
+#[test]
+fn inbox_mark_of_a_prefix_no_message_starts_with_fails_naming_the_mark_argument() {
+    let service = ScriptedService::start();
+    service.answer_inbox_mark(Err(no_message_status("0b")));
+
+    let error = store_of(&service)
+        .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
+        .expect_err("the service failed the InboxMark");
+
+    assert_no_message_for(error, |a| matches!(a, IdArgument::Mark), "0b");
+}
+
+#[test]
+fn inbox_mark_of_a_message_with_no_delivery_for_the_receiver_fails_with_both() {
+    let service = ScriptedService::start();
+    service.answer_inbox_mark(Err(status_from(StoreError::NoDelivery {
+        id: id(STORED_ID),
+        receiver: name("bob"),
+    })));
+
+    let error = store_of(&service)
+        .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
+        .expect_err("the service failed the InboxMark");
+
+    match error {
+        StoreError::NoDelivery {
+            id: failed,
+            receiver,
+        } => {
+            assert_eq!(failed, id(STORED_ID));
+            assert_eq!(receiver, name("bob"));
+        }
+        other => panic!("expected NoDelivery, got {other:?}"),
+    }
+}
+
+#[test]
+fn list_and_inbox_list_and_inbox_mark_that_the_service_cannot_serve_fail_as_unavailable() {
+    let service = ScriptedService::start();
+    service.answer_list(Err(status_from(StoreError::Unavailable {
+        cause: "disk gone".into(),
+    })));
+    service.answer_inbox_list(Err(tonic::Status::internal("boom")));
+    service.answer_inbox_mark(Err(tonic::Status::unavailable("busy")));
+    let mut store = store_of(&service);
+    let filter = filter_with(|_| {});
+
+    let errors = [
+        store.list(None, &filter).expect_err("List failed"),
+        store
+            .inbox_list(&name("bob"), &[], &filter)
+            .expect_err("InboxList failed"),
+        store
+            .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
+            .expect_err("InboxMark failed"),
+    ];
+
+    for error in errors {
+        assert!(
+            matches!(error, StoreError::Unavailable { .. }),
+            "expected Unavailable, got {error:?}"
+        );
+    }
 }
 
 #[test]

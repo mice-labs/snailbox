@@ -1,5 +1,5 @@
 //! A snailbox.v1 service for tests, built from the generated server stubs: it answers each call
-//! with the answer a test scripted for it and records every request it receives, keeping no
+//! with the answer a test scripted for it (an unimplemented status when it scripted none) and records every request it receives, keeping no
 //! Messages of its own. It listens on a port of 127.0.0.1 the system picks, so a test reaches it
 //! at `address()` from its own process or from a `snailbox` command it runs. A crate takes this
 //! one in its `[dev-dependencies]` only, so nothing here reaches a build that is not a test.
@@ -77,6 +77,9 @@ impl<Req: Clone, Resp: Clone> Scripted<Req, Resp> {
 struct Script {
     create: Scripted<CreateRequest, CreateResponse>,
     show: Scripted<ShowRequest, ShowResponse>,
+    list: Scripted<ListRequest, ListResponse>,
+    inbox_list: Scripted<InboxListRequest, InboxListResponse>,
+    inbox_mark: Scripted<InboxMarkRequest, InboxMarkResponse>,
 }
 
 #[tonic::async_trait]
@@ -92,28 +95,22 @@ impl Store for Script {
         self.show.answer(request)
     }
 
-    async fn list(&self, _: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
-        Err(Status::unimplemented(
-            "the scripted service answers no list",
-        ))
+    async fn list(&self, request: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
+        self.list.answer(request)
     }
 
     async fn inbox_list(
         &self,
-        _: Request<InboxListRequest>,
+        request: Request<InboxListRequest>,
     ) -> Result<Response<InboxListResponse>, Status> {
-        Err(Status::unimplemented(
-            "the scripted service answers no inbox list",
-        ))
+        self.inbox_list.answer(request)
     }
 
     async fn inbox_mark(
         &self,
-        _: Request<InboxMarkRequest>,
+        request: Request<InboxMarkRequest>,
     ) -> Result<Response<InboxMarkResponse>, Status> {
-        Err(Status::unimplemented(
-            "the scripted service answers no inbox mark",
-        ))
+        self.inbox_mark.answer(request)
     }
 }
 
@@ -164,6 +161,36 @@ impl ScriptedService {
     /// Makes every Show answer with `answer` from now on.
     pub fn answer_show(&self, answer: Result<ShowResponse, Status>) {
         self.script.show.answer_with(answer);
+    }
+
+    /// Makes every List answer with `answer` from now on.
+    pub fn answer_list(&self, answer: Result<ListResponse, Status>) {
+        self.script.list.answer_with(answer);
+    }
+
+    /// Makes every InboxList answer with `answer` from now on.
+    pub fn answer_inbox_list(&self, answer: Result<InboxListResponse, Status>) {
+        self.script.inbox_list.answer_with(answer);
+    }
+
+    /// Makes every InboxMark answer with `answer` from now on.
+    pub fn answer_inbox_mark(&self, answer: Result<InboxMarkResponse, Status>) {
+        self.script.inbox_mark.answer_with(answer);
+    }
+
+    /// Each List request received so far, oldest first.
+    pub fn lists_received(&self) -> Vec<Received<ListRequest>> {
+        self.script.list.received()
+    }
+
+    /// Each InboxList request received so far, oldest first.
+    pub fn inbox_lists_received(&self) -> Vec<Received<InboxListRequest>> {
+        self.script.inbox_list.received()
+    }
+
+    /// Each InboxMark request received so far, oldest first.
+    pub fn inbox_marks_received(&self) -> Vec<Received<InboxMarkRequest>> {
+        self.script.inbox_mark.received()
     }
 
     /// Each Create request received so far, oldest first.
