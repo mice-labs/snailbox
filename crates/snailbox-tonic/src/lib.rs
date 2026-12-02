@@ -16,9 +16,10 @@ use snailbox_proto::v1::store_client::StoreClient;
 use tokio::runtime::Runtime;
 use tonic::transport::{Channel, Endpoint};
 
-/// A Store reached at a server address. It opens no connection until its first call, and a
-/// call that cannot reach the server fails as `StoreError::Unavailable`. Only `create` and
-/// `show` reach the server so far; `list`, `inbox_list` and `inbox_mark` panic.
+/// A Store reached at a server address. It opens no connection until its first call. A call
+/// that cannot reach the server, or whose answer holds no core value, fails as
+/// `StoreError::Unavailable` at once: no call is retried yet (snailbox-8qt.3.3). Only `create`
+/// and `show` reach the server so far; `list`, `inbox_list` and `inbox_mark` panic.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,

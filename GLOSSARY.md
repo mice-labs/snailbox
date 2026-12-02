@@ -19,6 +19,13 @@ server that keeps the Store. Either way it is the same Store; there is no local 
 kind of Store.
 _Avoid_: local Store, remote Store, backend
 
+**SQLite Store**, **RPC Store**:
+The two implementations of the one Store trait in the code: the SQLite Store keeps the Store in
+a database file in a folder, and the RPC Store reaches the Store a server keeps at an address,
+over gRPC. They are names of code, not kinds of Store; a command uses whichever its Store
+location calls for.
+_Avoid_: local Store, remote Store, backend
+
 **Message**:
 A unit of content in the Store, with a subject and an optional body, addressed from one
 Sender to one or more Receivers.

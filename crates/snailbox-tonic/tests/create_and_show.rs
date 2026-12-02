@@ -1,5 +1,5 @@
 //! The RPC Store's create and show against the scripted snailbox.v1 service when the service
-//! answers: what each call sends, credentials included, and how each answer comes back as
+//! answers: what each call sends, which holds no credentials, and how each answer comes back as
 //! snailbox's core types; and the refusal of an address that is no URI. Each call crosses a real
 //! connection to 127.0.0.1.
 
@@ -122,12 +122,23 @@ fn neither_call_sends_credentials() {
         service.shows_received()[0].metadata.clone(),
     ];
     for sent in metadata {
+        let headers = sent.into_headers();
+        let beyond_grpc: Vec<&str> = headers
+            .keys()
+            .map(|header| header.as_str())
+            .filter(|header| !is_grpc_transport_header(header))
+            .collect();
         assert!(
-            !sent.contains_key("authorization"),
-            "a call sent {:?}",
-            sent.get("authorization")
+            beyond_grpc.is_empty(),
+            "a call sent {beyond_grpc:?} beside gRPC's own headers"
         );
     }
+}
+
+/// A header the gRPC protocol over HTTP/2 itself sends with a call: no credential is among them,
+/// so a call sending only these sends none, whatever name a credential would travel under.
+fn is_grpc_transport_header(header: &str) -> bool {
+    matches!(header, "te" | "content-type" | "user-agent") || header.starts_with("grpc-")
 }
 
 #[test]

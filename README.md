@@ -183,8 +183,8 @@ takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
 the client and server code generated from it, and the hand-written conversions between
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
 status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
-implements the trait over the `snailbox.v1` client on tonic's transport, running each call on a
-tokio runtime of its own; so far only `create` and `show` reach the server) and
+implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
+the one tokio runtime the RPC Store owns; so far only `create` and `show` reach the server) and
 `snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values and
 records each request, listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]`
 only).
