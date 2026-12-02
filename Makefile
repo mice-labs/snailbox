@@ -1,4 +1,9 @@
-.PHONY: check
+.PHONY: check proto
+
+# proto regenerates snailbox-proto's committed client and server code from its .proto; it needs
+# protoc, found through PROTOC or else on the PATH. Building the workspace needs no protoc.
+proto:
+	cargo run -p snailbox-proto-codegen
 
 # check runs the Rust formatter check, the linter (warnings fail it) and the tests over every
 # workspace member, then the tracked Markdown checks: ADR naming and status, relative links, and

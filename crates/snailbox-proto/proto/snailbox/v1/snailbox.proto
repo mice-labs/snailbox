@@ -1,0 +1,211 @@
+// The contract between snailbox and a server that keeps the Store (ADR 0003). Names follow
+// snailbox's GLOSSARY.md. A Message id is a whole UUID in its hyphenated text form; an id prefix
+// is the text a person typed, which the Store resolves.
+syntax = "proto3";
+
+package snailbox.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The operations every Store offers, each one unary call.
+service Store {
+  // Stores a new Message under an Idempotency key and answers with its id. Repeating the call
+  // with the same key and the same content stores nothing and answers with the same id.
+  rpc Create(CreateRequest) returns (CreateResponse);
+  // The Message whose id is, or is the only one to start with, the prefix, with each
+  // Receiver's Delivery.
+  rpc Show(ShowRequest) returns (ShowResponse);
+  // The Messages matching the filter, oldest first in the order the Store stored them.
+  rpc List(ListRequest) returns (ListResponse);
+  // One Receiver's Deliveries matching the filter, ordered and limited as List does.
+  rpc InboxList(InboxListRequest) returns (InboxListResponse);
+  // Sets one Receiver's Delivery of each Message the prefixes name to a state, all or none.
+  rpc InboxMark(InboxMarkRequest) returns (InboxMarkResponse);
+}
+
+// Where a Delivery stands for its Receiver.
+enum DeliveryState {
+  DELIVERY_STATE_UNSPECIFIED = 0;
+  DELIVERY_STATE_UNREAD = 1;
+  DELIVERY_STATE_READ = 2;
+  DELIVERY_STATE_ARCHIVED = 3;
+}
+
+// A Message as it stands for one of its Receivers.
+message Delivery {
+  string receiver = 1;
+  DeliveryState state = 2;
+  google.protobuf.Timestamp state_changed_at = 3;
+}
+
+// A stored Message with each Receiver's Delivery, in the order the Receivers were given.
+message ShownMessage {
+  string id = 1;
+  string sender = 2;
+  repeated Delivery deliveries = 3;
+  string subject = 4;
+  optional string body = 5;
+  // The id of the Message this one replies to.
+  optional string parent = 6;
+  // Assigned by the Store when it stored the Message.
+  google.protobuf.Timestamp created_at = 7;
+}
+
+// What a creator supplies for a new Message; the Store adds the id and the creation time.
+message NewMessage {
+  string sender = 1;
+  // In the order given, each named once.
+  repeated string receivers = 2;
+  string subject = 3;
+  optional string body = 4;
+  // The id, or a unique prefix of it, of the Message this one replies to.
+  optional string reply_to = 5;
+}
+
+message CreateRequest {
+  // Never shown with the Message, and naming no Message in any other call.
+  string idempotency_key = 1;
+  NewMessage message = 2;
+}
+
+message CreateResponse {
+  string id = 1;
+}
+
+message ShowRequest {
+  string prefix = 1;
+}
+
+message ShowResponse {
+  ShownMessage message = 1;
+}
+
+// A stored Message with only its Receivers' names, as List and InboxList answer with it.
+message ListedMessage {
+  string id = 1;
+  string sender = 2;
+  repeated string receivers = 3;
+  string subject = 4;
+  optional string body = 5;
+  optional string parent = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+// Which Messages List and InboxList return; a field left unset does not narrow the result. Each
+// id field takes an id or a unique prefix of one.
+message ListFilter {
+  // Matches a Message whose Sender is this name.
+  optional string from = 1;
+  optional string after = 2;
+  optional string before = 3;
+  optional string upthread = 4;
+  optional string downthread = 5;
+  optional string thread = 6;
+  // The most Messages to return; at least 1, so 0 is refused.
+  uint64 limit = 7;
+}
+
+// The Messages the limit cut from a listing, and where to continue.
+message LeftOut {
+  uint64 count = 1;
+  // Each holds the id of the kept Message next to the ones left out.
+  oneof cursor {
+    // They were stored before the first Message returned.
+    string before = 2;
+    // They were stored after the last Message returned.
+    string after = 3;
+  }
+}
+
+message ListRequest {
+  // When set, only Messages with this name among their Receivers match.
+  optional string to = 1;
+  ListFilter filter = 2;
+}
+
+message ListResponse {
+  repeated ListedMessage messages = 1;
+  // Unset when the limit cut nothing.
+  LeftOut left_out = 2;
+}
+
+// A Message with the Delivery of it that InboxList found for one Receiver.
+message InboxEntry {
+  ListedMessage message = 1;
+  Delivery delivery = 2;
+}
+
+message InboxListRequest {
+  string receiver = 1;
+  // A Delivery in none of these states is passed over before the limit applies; none passes
+  // over none.
+  repeated DeliveryState states = 2;
+  ListFilter filter = 3;
+}
+
+message InboxListResponse {
+  repeated InboxEntry entries = 1;
+  // Unset when the limit cut nothing.
+  LeftOut left_out = 2;
+}
+
+message InboxMarkRequest {
+  string receiver = 1;
+  DeliveryState state = 2;
+  repeated string prefixes = 3;
+}
+
+message InboxMarkResponse {}
+
+// Why a call failed, for the failures that carry data a caller acts on. A failed call's status
+// details hold one StoreFailure, encoded; a failure with no data to carry, such as a Store that
+// could not be reached, read or written, has none. A create whose answer never arrived has no
+// wire form at all: only the client sees it.
+message StoreFailure {
+  oneof failure {
+    NoMessage no_message = 1;
+    SeveralMessages several_messages = 2;
+    NoDelivery no_delivery = 3;
+    KeyUsedForOtherContent key_used_for_other_content = 4;
+  }
+}
+
+// The argument of a call that named a Message by id or prefix.
+enum IdArgument {
+  ID_ARGUMENT_UNSPECIFIED = 0;
+  ID_ARGUMENT_AFTER = 1;
+  ID_ARGUMENT_BEFORE = 2;
+  ID_ARGUMENT_UPTHREAD = 3;
+  ID_ARGUMENT_DOWNTHREAD = 4;
+  ID_ARGUMENT_THREAD = 5;
+  // The prefix Show was given.
+  ID_ARGUMENT_SHOW = 6;
+  // One of the prefixes InboxMark was given.
+  ID_ARGUMENT_MARK = 7;
+  // The new Message's reply_to.
+  ID_ARGUMENT_REPLY_TO = 8;
+}
+
+// No Message has an id starting with the prefix the argument gave.
+message NoMessage {
+  IdArgument argument = 1;
+  string prefix = 2;
+}
+
+// Several Messages have an id starting with the prefix; ids holds them all.
+message SeveralMessages {
+  string prefix = 1;
+  repeated string ids = 2;
+}
+
+// The Message with this id has no Delivery for the Receiver.
+message NoDelivery {
+  string id = 1;
+  string receiver = 2;
+}
+
+// Create was given an Idempotency key the Store already keeps for a Message with other
+// content; nothing was stored.
+message KeyUsedForOtherContent {
+  string idempotency_key = 1;
+}

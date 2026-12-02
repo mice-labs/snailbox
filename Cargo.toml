@@ -4,6 +4,8 @@ members = [
     "crates/snailbox-sqlite",
     "crates/snailbox-cli",
     "crates/snailbox-store-tests",
+    "crates/snailbox-proto",
+    "crates/snailbox-proto-codegen",
 ]
 resolver = "2"
 
@@ -19,11 +21,19 @@ snailbox-store-tests = { path = "crates/snailbox-store-tests" }
 anyhow = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
+prost = "0.14"
+prost-types = "0.14"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 thiserror = "2"
+tokio = "1"
+# The default features add tonic's own HTTP/2 transport, which runs on tokio; the contract needs
+# only the generated code's support.
+tonic = { version = "0.14", default-features = false, features = ["codegen"] }
+tonic-prost = "0.14"
+tonic-prost-build = { version = "0.14", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.clippy]

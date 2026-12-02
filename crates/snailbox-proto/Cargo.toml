@@ -1,0 +1,18 @@
+[package]
+name = "snailbox-proto"
+description = "The snailbox.v1 gRPC contract and the client and server code generated from it"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost.workspace = true
+prost-types.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true
