@@ -2,13 +2,40 @@
 //! committed copy of that code is current.
 //!
 //! Generating needs `protoc`: prost-build calls the one the `PROTOC` variable names, or else the
-//! one on the `PATH`. Comparing two directories needs nothing, so [`stale_files`] and [`check`]
-//! take the generator as an argument and are tested with a fake one on a machine without `protoc`.
+//! one on the `PATH`. Comparing two directories needs nothing, so [`check`] takes the generator as
+//! an argument and is tested with a fake one on a machine without `protoc`.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+
+/// Why generating or comparing failed.
+#[derive(Debug, Error)]
+pub enum CodegenError {
+    /// The code generator failed: `protoc` is missing, the `.proto` does not compile, or the
+    /// output directory cannot be written.
+    #[error("generating the code failed: {0}")]
+    Generate(#[source] io::Error),
+    /// A directory being compared, or the scratch directory, could not be read or removed.
+    #[error("reading {} failed: {source}", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
+
+impl CodegenError {
+    fn read(path: &Path) -> impl FnOnce(io::Error) -> Self + '_ {
+        move |source| Self::Read {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
 
 /// The snailbox-proto crate's directory.
 #[must_use]
@@ -34,34 +61,46 @@ pub fn scratch_dir(name: &str) -> PathBuf {
 /// Runs the code generator over the crate's `.proto` into `out_dir`. Needs `protoc`.
 ///
 /// # Errors
-/// When `protoc` is missing or the `.proto` does not compile, or `out_dir` cannot be written.
-pub fn generate(out_dir: &Path) -> io::Result<()> {
+/// [`CodegenError::Generate`] when `protoc` is missing or the `.proto` does not compile, or
+/// `out_dir` cannot be written.
+pub fn generate(out_dir: &Path) -> Result<(), CodegenError> {
     let include = proto_crate().join("proto");
-    fs::create_dir_all(out_dir)?;
+    fs::create_dir_all(out_dir).map_err(CodegenError::Generate)?;
     tonic_prost_build::configure()
         // Run outside a build script, so there is no cargo to read rerun directives.
         .emit_rerun_if_changed(false)
         .out_dir(out_dir)
         .compile_protos(&[include.join("snailbox/v1/snailbox.proto")], &[include])
+        .map_err(CodegenError::Generate)
+}
+
+fn file_names(dir: &Path) -> Result<BTreeSet<String>, CodegenError> {
+    fs::read_dir(dir)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+                .collect()
+        })
+        .map_err(CodegenError::read(dir))
+}
+
+fn read_file(dir: &Path, name: &str) -> Result<Vec<u8>, CodegenError> {
+    let path = dir.join(name);
+    fs::read(&path).map_err(CodegenError::read(&path))
 }
 
 /// The names of the files that differ between `committed` and `fresh`: a file in one directory
 /// only, or in both with different bytes. Sorted; empty when the directories match.
 ///
 /// # Errors
-/// When either directory cannot be read.
-pub fn stale_files(committed: &Path, fresh: &Path) -> io::Result<Vec<String>> {
-    let names = |dir: &Path| -> io::Result<BTreeSet<String>> {
-        fs::read_dir(dir)?
-            .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
-            .collect()
-    };
-    let (old, new) = (names(committed)?, names(fresh)?);
+/// [`CodegenError::Read`] when either directory or a file in it cannot be read.
+pub fn stale_files(committed: &Path, fresh: &Path) -> Result<Vec<String>, CodegenError> {
+    let (old, new) = (file_names(committed)?, file_names(fresh)?);
     let mut differing = Vec::new();
     for name in old.union(&new) {
         let same = old.contains(name)
             && new.contains(name)
-            && fs::read(committed.join(name))? == fs::read(fresh.join(name))?;
+            && read_file(committed, name)? == read_file(fresh, name)?;
         if !same {
             differing.push(name.clone());
         }
@@ -74,14 +113,15 @@ pub fn stale_files(committed: &Path, fresh: &Path) -> io::Result<Vec<String>> {
 /// first and removed after.
 ///
 /// # Errors
-/// When the generator fails or a directory cannot be read or written.
+/// [`CodegenError::Generate`] when the generator fails, [`CodegenError::Read`] when a directory
+/// cannot be read or the scratch directory cannot be emptied.
 pub fn check(
     committed: &Path,
     scratch: &Path,
-    generator: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<Vec<String>> {
+    generator: impl FnOnce(&Path) -> Result<(), CodegenError>,
+) -> Result<Vec<String>, CodegenError> {
     if scratch.exists() {
-        fs::remove_dir_all(scratch)?;
+        fs::remove_dir_all(scratch).map_err(CodegenError::read(scratch))?;
     }
     let result = generator(scratch).and_then(|()| stale_files(committed, scratch));
     let _ = fs::remove_dir_all(scratch);
@@ -114,11 +154,13 @@ mod tests {
     }
 
     /// A generator that writes `files` into the directory it is given.
-    fn writes<'a>(files: &'a [(&'a str, &'a str)]) -> impl FnOnce(&Path) -> io::Result<()> + 'a {
+    fn writes<'a>(
+        files: &'a [(&'a str, &'a str)],
+    ) -> impl FnOnce(&Path) -> Result<(), CodegenError> + 'a {
         move |out| {
-            fs::create_dir_all(out)?;
+            fs::create_dir_all(out).unwrap();
             for (file, content) in files {
-                fs::write(out.join(file), content)?;
+                fs::write(out.join(file), content).unwrap();
             }
             Ok(())
         }
@@ -162,10 +204,25 @@ mod tests {
         let committed = Dir::new("failing", &[("a.rs", "one")]);
         let scratch = scratch_dir(&format!("failing-scratch-{}", std::process::id()));
         let err = check(&committed.0, &scratch, |out| {
-            fs::create_dir_all(out)?;
-            Err(io::Error::other("no protoc"))
-        });
-        assert!(err.is_err());
+            fs::create_dir_all(out).unwrap();
+            Err(CodegenError::Generate(io::Error::other("no protoc")))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&err, CodegenError::Generate(e) if e.to_string() == "no protoc"),
+            "{err:?}"
+        );
         assert!(!scratch.exists());
+    }
+
+    #[test]
+    fn an_unreadable_committed_directory_is_a_read_error_naming_it() {
+        let missing = scratch_dir(&format!("missing-{}", std::process::id()));
+        let scratch = scratch_dir(&format!("missing-scratch-{}", std::process::id()));
+        let err = check(&missing, &scratch, writes(&[("a.rs", "one")])).unwrap_err();
+        assert!(
+            matches!(&err, CodegenError::Read { path, .. } if *path == missing),
+            "{err:?}"
+        );
     }
 }

@@ -5,12 +5,14 @@
 //!
 //! With `--check` it writes nothing to `src/generated/`: it generates into the workspace's
 //! `.tmp/` and exits non-zero, naming the files, when the committed code differs from what the
-//! `.proto` generates. CI runs `make proto-check`; it fails there, not on a machine without
-//! `protoc`, which `make check` never asks to run it.
+//! `.proto` generates, and 2 on a usage error. `make proto-check` runs it. `make check` runs the
+//! same comparison through this crate's tests only where `PROTOC_VERSION` is set, as the CI
+//! workflow sets it beside the pinned `protoc` it installs; with it unset those tests skip, so a
+//! machine without `protoc` passes.
 
 use std::process::ExitCode;
 
-use snailbox_proto_codegen::{check, committed_dir, generate, scratch_dir};
+use snailbox_proto_codegen::{check, committed_dir, generate, scratch_dir, CodegenError};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,7 +39,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn report(result: std::io::Result<()>) -> ExitCode {
+fn report(result: Result<(), CodegenError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

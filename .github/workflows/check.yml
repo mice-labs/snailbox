@@ -18,8 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
-      # The protoc that regenerates the committed gRPC code in the staleness check below; bump it
-      # together with a `make proto` run, since another protoc may generate different code.
+      # The protoc that regenerates the committed gRPC code in the staleness check that `make check`
+      # runs (its tests run only where this variable is set); bump it together with a `make proto`
+      # run, since another protoc may generate different code.
       PROTOC_VERSION: "36.2"
     steps:
       - uses: actions/checkout@v4.2.2
@@ -32,5 +33,3 @@ jobs:
           echo "PROTOC=$RUNNER_TEMP/protoc/bin/protoc" >> "$GITHUB_ENV"
       - name: make check
         run: make check
-      - name: Check the generated code is current
-        run: make proto-check

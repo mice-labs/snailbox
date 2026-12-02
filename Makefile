@@ -6,8 +6,9 @@ proto:
 	cargo run -p snailbox-proto-codegen
 
 # proto-check fails when the committed generated code differs from what the .proto generates. It
-# needs protoc like proto does, so CI runs it with a pinned protoc and check does not; it writes
-# only under .tmp/.
+# needs protoc like proto does, and writes only under .tmp/. check runs the same comparison, in
+# snailbox-proto-codegen's tests, only where PROTOC_VERSION is set (CI sets it beside its pinned
+# protoc); with it unset those tests skip, so check passes without protoc.
 proto-check:
 	cargo run -p snailbox-proto-codegen -- --check
 

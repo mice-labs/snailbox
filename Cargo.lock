@@ -882,6 +882,7 @@ dependencies = [
 name = "snailbox-proto-codegen"
 version = "0.1.0"
 dependencies = [
+ "thiserror",
  "tonic-prost-build",
 ]
 
