@@ -161,6 +161,7 @@ pub enum IdArgument {
 }
 
 /// Which Messages `list` and `inbox list` return; a field left `None` does not narrow the result.
+#[derive(Debug, PartialEq)]
 pub struct ListFilter {
     /// Matches a Message whose Sender is this name.
     pub from: Option<Name>,

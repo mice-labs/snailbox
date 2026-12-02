@@ -37,7 +37,7 @@ pub enum InvalidValue {
 }
 
 /// A Message's id: a random UUID version 4 that snailbox generates (ADR 0001).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MessageId(Uuid);
 
 impl MessageId {
@@ -82,7 +82,7 @@ impl Serialize for MessageId {
 /// The start of a Message's id as a person types it: a whole id or any non-empty prefix of
 /// one. It holds the text as typed, which errors echo and queries bind unchanged: the Store's
 /// id column is COLLATE NOCASE, so it matches whatever the letter case typed.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IdPrefix(String);
 
 impl IdPrefix {
@@ -161,7 +161,7 @@ impl TryFrom<String> for Name {
 /// The subject of a Message, which must hold something other than whitespace. Reading a stored
 /// Message applies the same rule, so a `show` or `list` that reads a blank stored subject fails,
 /// saying the Store holds a malformed value.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Subject(String);
 
 impl Subject {
@@ -217,9 +217,15 @@ impl From<Body> for String {
 
 /// A new Message's Receivers in the order given, each named once; building one from names that
 /// repeat fails with `InvalidValue::RepeatedReceiver` holding the first name given twice.
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Receivers(Vec<Name>);
+
+impl Receivers {
+    pub fn as_slice(&self) -> &[Name] {
+        &self.0
+    }
+}
 
 impl TryFrom<Vec<Name>> for Receivers {
     type Error = InvalidValue;
@@ -235,6 +241,7 @@ impl TryFrom<Vec<Name>> for Receivers {
 }
 
 /// What a creator supplies for a new Message; the Store adds the id and creation time.
+#[derive(Debug, PartialEq)]
 pub struct NewMessage {
     pub sender: Name,
     pub receivers: Receivers,
@@ -246,7 +253,7 @@ pub struct NewMessage {
 
 /// Where a Delivery stands for its Receiver. It is kept, read and printed as the text
 /// `as_str` gives.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "String")]
 pub enum DeliveryState {
     Unread,
@@ -298,6 +305,7 @@ impl TryFrom<String> for DeliveryState {
 }
 
 /// A Message as it stands for one of its Receivers.
+#[derive(Debug, PartialEq)]
 pub struct Delivery {
     pub receiver: Name,
     pub state: DeliveryState,
@@ -326,6 +334,7 @@ impl Serialize for Delivery {
 }
 
 /// A Message with the Delivery of it that `inbox list` found for one Receiver.
+#[derive(Debug, PartialEq)]
 pub struct InboxEntry {
     pub message: ListedMessage,
     pub delivery: Delivery,
@@ -333,6 +342,7 @@ pub struct InboxEntry {
 
 /// A stored Message, with one `R` per Receiver in the order they were given: a `ListedMessage`
 /// or a `ShownMessage`.
+#[derive(Debug, PartialEq)]
 pub struct Message<R> {
     pub id: MessageId,
     pub sender: Name,
@@ -682,9 +692,7 @@ mod tests {
         let names = ["bob", "carol", "carol", "bob"]
             .map(|text| text.parse::<Name>().expect("the name is not blank"));
 
-        let error = Receivers::try_from(Vec::from(names))
-            .err()
-            .expect("a repeated name is refused");
+        let error = Receivers::try_from(Vec::from(names)).expect_err("a repeated name is refused");
 
         assert!(matches!(&error, InvalidValue::RepeatedReceiver(name) if name.as_str() == "carol"));
         assert_eq!(

@@ -3,6 +3,7 @@
 # check runs the Rust formatter check, the linter (warnings fail it) and the tests over every
 # workspace member, then the tracked Markdown checks: ADR naming and status, relative links, and
 # whitespace errors against HEAD. Relative links are found only in the inline `[text](path)` form.
+# Building snailbox-proto needs protoc, found through PROTOC or else on the PATH.
 check:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets -- -D warnings

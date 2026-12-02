@@ -173,13 +173,26 @@ locked". Every Message they store gets its own place in sequence-number order, s
 
 ## Development
 
-The repo is a Cargo workspace of four crates under `crates/`: `snailbox` (the Message and
+The repo is a Cargo workspace of five crates under `crates/`: `snailbox` (the Message and
 listing types, and the `Store` trait with its errors and Inbox handles), `snailbox-sqlite` (the
 Store kept in a SQLite database file, implementing that trait, and its folder),
 `snailbox-cli` (the command line, which reaches the Store only through the trait, and its
-tests) and `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
-takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`). `cargo build`
-builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.
+tests), `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
+takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`) and
+`snailbox-proto` (the `snailbox.v1` gRPC contract of ADR 0003, its `.proto` under `proto/`,
+the client and server code generated from it, and the hand-written conversions between
+`snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
+status, which is why it depends on `snailbox`).
+
+`snailbox-proto`'s build script generates its client and server code from the `.proto` at
+compile time, into Cargo's build folder rather than the repo, so building the workspace, or any
+crate that depends on `snailbox-proto`, needs the Protocol Buffers compiler `protoc`: the one the
+`PROTOC` variable names, or else the one on the `PATH`. Install it with `brew install protobuf`
+on macOS or `apt install protobuf-compiler` on Debian and Ubuntu, or download a release from
+<https://github.com/protocolbuffers/protobuf/releases> and point `PROTOC` at it; CI uses the
+release `PROTOC_VERSION` names in `.github/workflows/check.yml`. A built `snailbox` binary needs
+no `protoc` to run. `cargo build` builds the `snailbox` binary from `snailbox-cli`;
+`snailbox --help` lists its commands.
 `make check` runs the formatter check, the linter (warnings fail it) and the tests over every
 crate, then the Markdown checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
 chained from `.beads/hooks/pre-commit` outside the beads section, so it runs on every commit that
