@@ -181,7 +181,8 @@ tests) and `snailbox-store-tests` (the behaviour tests every Store passes, which
 takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
 `snailbox-proto` (the `snailbox.v1` gRPC contract of ADR 0003, its `.proto` under `proto/`,
 the client and server code generated from it, and the hand-written conversions between
-`snailbox`'s `StoreError` and a gRPC status, which is why it depends on `snailbox`) and
+`snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
+status, which is why it depends on `snailbox`) and
 `snailbox-proto-codegen` (the program
 that regenerates that code). The generated code is committed, so building needs no `protoc`;
 after editing the `.proto`, `make proto` regenerates it, which needs `protoc` on the `PATH` (or
@@ -190,7 +191,9 @@ another version may generate different code. Only whoever edits the `.proto` and
 `protoc`: `make proto-check` fails when the committed code differs from what the `.proto`
 generates. `make check` runs that comparison too, in the `snailbox-proto-codegen` tests, only
 where the `PROTOC_VERSION` environment variable is set, as CI sets it beside its pinned `protoc`;
-with it unset those tests skip, so `make check` passes without `protoc`. The tests do not check
+with it unset they skip where the `CI` variable is unset, so `make check` passes without `protoc`
+on a developer machine, and fail where `CI` is set (GitHub Actions sets it), so a workflow that
+drops `PROTOC_VERSION` turns the check red rather than skipping it. The tests do not check
 that the `protoc` they find is the version `PROTOC_VERSION` names, so with it set, a different
 version may report stale code. `cargo build`
 builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.

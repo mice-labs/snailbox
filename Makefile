@@ -8,7 +8,8 @@ proto:
 # proto-check fails when the committed generated code differs from what the .proto generates. It
 # needs protoc like proto does, and writes only under .tmp/. check runs the same comparison, in
 # snailbox-proto-codegen's tests, only where PROTOC_VERSION is set (CI sets it beside its pinned
-# protoc); with it unset those tests skip, so check passes without protoc.
+# protoc); with it unset those tests skip where CI is unset, so check passes without protoc on a
+# developer machine, and fail where CI is set, so the workflow cannot skip them.
 proto-check:
 	cargo run -p snailbox-proto-codegen -- --check
 

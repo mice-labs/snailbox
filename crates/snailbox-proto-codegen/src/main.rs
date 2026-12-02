@@ -7,8 +7,9 @@
 //! `.tmp/` and exits non-zero, naming the files, when the committed code differs from what the
 //! `.proto` generates, and 2 on a usage error. `make proto-check` runs it. `make check` runs the
 //! same comparison through this crate's tests only where `PROTOC_VERSION` is set, as the CI
-//! workflow sets it beside the pinned `protoc` it installs; with it unset those tests skip, so a
-//! machine without `protoc` passes. The variable is only a switch: with it set, whichever `protoc`
+//! workflow sets it beside the pinned `protoc` it installs. With it unset those tests skip where
+//! the `CI` variable is unset, so a machine without `protoc` passes, and fail where `CI` is set
+//! (GitHub Actions sets it), so the workflow cannot skip them. The variable is only a switch: with it set, whichever `protoc`
 //! is found generates, and a different version than the one named may report stale code.
 
 use std::process::ExitCode;

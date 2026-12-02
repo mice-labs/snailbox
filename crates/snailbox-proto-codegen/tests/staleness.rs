@@ -1,12 +1,14 @@
 //! The staleness check against the real generator and the real committed code. The tests that
 //! generate need a pinned `protoc`, so each runs only where `PROTOC_VERSION` is set (the CI
-//! workflow sets it beside the `protoc` it installs and points `PROTOC` at); with it unset each
-//! prints a note and passes, so `make check` works on a machine with no `protoc` or an unpinned
-//! one. The variable is only a switch: the tests do not check that the `protoc` found is the
-//! version it names, so with it set, a different version may report stale code. With it set, a missing or failing `protoc` fails the test: `PROTOC` names the binary,
-//! else the `PATH` is searched. The usage-error test and the comparison of a directory with itself
-//! need no `protoc` and always run. The comparison logic is tested with a fake generator in the
-//! crate's unit tests.
+//! workflow sets it beside the `protoc` it installs and points `PROTOC` at). With it unset and
+//! `CI` unset each prints a note and passes, so `make check` works on a machine with no `protoc`
+//! or an unpinned one; with it unset and `CI` set (GitHub Actions sets `CI`) each fails, so a
+//! workflow that drops the variable cannot skip the check unnoticed. The variable is only a
+//! switch: the tests do not check that the `protoc` found is the version it names, so with it set,
+//! a different version may report stale code. With it set, a missing or failing `protoc` fails the
+//! test: `PROTOC` names the binary, else the `PATH` is searched. The usage-error test, the
+//! comparison of a directory with itself and the two tests of the `CI` gating need no `protoc` and
+//! always run. The comparison logic is tested with a fake generator in the crate's unit tests.
 
 use std::fs;
 use std::process::Command;
@@ -16,6 +18,10 @@ use snailbox_proto_codegen::{check, committed_dir, generate, scratch_dir, stale_
 fn pinned_protoc_is_set() -> bool {
     let set = std::env::var_os("PROTOC_VERSION").is_some();
     if !set {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI is set but PROTOC_VERSION is not, so the staleness check would be skipped; set PROTOC_VERSION beside the pinned protoc"
+        );
         eprintln!("skipped: PROTOC_VERSION is not set, so no pinned protoc is expected");
     }
     set
@@ -84,6 +90,42 @@ fn an_unknown_argument_is_a_usage_error() {
         String::from_utf8_lossy(&output.stderr),
         "usage: snailbox-proto-codegen [--check]\n"
     );
+}
+
+/// Runs one generator test of this binary alone, with `PROTOC_VERSION` unset and `CI` as given.
+fn generator_test_without_protoc_version(ci: Option<&str>) -> std::process::Output {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["the_committed_generated_code_matches_the_proto", "--exact"])
+        .env_remove("PROTOC_VERSION");
+    match ci {
+        Some(value) => command.env("CI", value),
+        None => command.env_remove("CI"),
+    };
+    command.output().unwrap()
+}
+
+#[test]
+fn in_ci_a_missing_protoc_version_fails_the_generator_tests() {
+    let output = generator_test_without_protoc_version(Some("true"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(101), "{stdout}");
+    assert!(
+        stdout.contains("CI is set but PROTOC_VERSION is not"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn outside_ci_a_missing_protoc_version_skips_the_generator_tests() {
+    let output = generator_test_without_protoc_version(None);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[test]
