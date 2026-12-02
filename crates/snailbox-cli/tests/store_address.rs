@@ -5,7 +5,7 @@
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
 //! reached over TLS: against a port nothing listens on the command fails with the refused
 //! connection and creates no folder, and against the scripted service, which speaks plaintext,
-//! the TLS handshake starts and fails. No test here completes a TLS handshake, as that needs a
+//! the TLS handshake starts and fails with rustls's InvalidContentType. No test here completes a TLS handshake, as that needs a
 //! server certificate the webpki roots trust.
 
 mod common;
@@ -56,8 +56,11 @@ fn create_against_an_http_address_prints_the_id_the_server_answered() {
     );
     assert_eq!(stdout(&output), format!("{STORED_ID}\n"));
     let received = service.creates_received();
-    assert_eq!(received.len(), 1);
-    assert_eq!(received[0].message.idempotency_key, "k1");
+    assert_eq!(received.len(), 1, "creates received: {received:?}");
+    assert_eq!(
+        received[0].message.idempotency_key, "k1",
+        "the create carried another key"
+    );
     let created: Vec<_> = std::fs::read_dir(scratch.path())
         .expect("the scratch folder can be read")
         .collect();
@@ -124,6 +127,170 @@ fn list_against_an_http_address_prints_the_messages_the_server_answered() {
 }
 
 #[test]
+fn list_against_an_http_address_prints_what_it_prints_against_a_folder_holding_the_message() {
+    let folder = TempFolder::new("address-list-held-folder");
+    let scratch = TempFolder::new("address-list-held-scratch");
+    let held = against(
+        folder.path().to_str().expect("the path is UTF-8"),
+        &scratch,
+        &[
+            "create",
+            "--from",
+            "alice",
+            "--to",
+            "bob",
+            "--to",
+            "carol",
+            "--subject",
+            "lunch",
+            "--key",
+            "k1",
+        ],
+    );
+    assert!(held.status.success(), "create failed: {}", stderr(&held));
+    let id = stdout(&held).trim_end().to_owned();
+    // The id and the time are the folder Store's own, so the service is scripted with that id,
+    // and the creation time, which no run can repeat, is fixed on both sides before comparing.
+    let service = ScriptedService::start();
+    service.answer_list(Ok(v1::ListResponse {
+        messages: vec![v1::ListedMessage {
+            id,
+            sender: "alice".to_owned(),
+            receivers: vec!["bob".to_owned(), "carol".to_owned()],
+            subject: "lunch".to_owned(),
+            body: None,
+            parent: None,
+            created_at: Some(prost_types::Timestamp {
+                seconds: 1_796_126_400,
+                nanos: 0,
+            }),
+        }],
+        left_out: None,
+    }));
+
+    let over_rpc = against(service.address(), &scratch, &["list", "--json"]);
+    let in_folder = against(
+        folder.path().to_str().expect("the path is UTF-8"),
+        &scratch,
+        &["list", "--json"],
+    );
+
+    assert!(
+        over_rpc.status.success(),
+        "list failed: {}",
+        stderr(&over_rpc)
+    );
+    assert!(
+        in_folder.status.success(),
+        "list failed: {}",
+        stderr(&in_folder)
+    );
+    let mut over_rpc: serde_json::Value =
+        serde_json::from_str(&stdout(&over_rpc)).expect("list --json prints JSON");
+    let mut in_folder: serde_json::Value =
+        serde_json::from_str(&stdout(&in_folder)).expect("list --json prints JSON");
+    for listing in [&mut over_rpc, &mut in_folder] {
+        listing["messages"][0]["created_at"] = "2026-12-01T12:00:00Z".into();
+    }
+    assert_eq!(over_rpc, in_folder);
+}
+
+#[test]
+fn show_against_an_http_address_prints_the_message_the_server_answered() {
+    let service = ScriptedService::start();
+    service.answer_show(Ok(v1::ShowResponse {
+        message: Some(v1::ShownMessage {
+            id: STORED_ID.to_owned(),
+            sender: "alice".to_owned(),
+            deliveries: vec![v1::Delivery {
+                receiver: "bob".to_owned(),
+                state: v1::DeliveryState::Read.into(),
+                state_changed_at: Some(prost_types::Timestamp {
+                    seconds: 1_796_130_000,
+                    nanos: 0,
+                }),
+            }],
+            subject: "lunch".to_owned(),
+            body: Some("at noon".to_owned()),
+            parent: None,
+            created_at: Some(prost_types::Timestamp {
+                seconds: 1_796_126_400,
+                nanos: 0,
+            }),
+        }),
+    }));
+    let scratch = TempFolder::new("address-show");
+
+    let output = against(service.address(), &scratch, &["show", "0b6f", "--json"]);
+
+    assert!(output.status.success(), "show failed: {}", stderr(&output));
+    let shown: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("show --json prints JSON");
+    assert_eq!(shown["id"], STORED_ID);
+    assert_eq!(shown["from"], "alice");
+    assert_eq!(shown["to"], serde_json::json!(["bob"]));
+    assert_eq!(shown["subject"], "lunch");
+    assert_eq!(shown["body"], "at noon");
+    assert_eq!(shown["created_at"], "2026-12-01T12:00:00Z");
+    let received = service.shows_received();
+    assert_eq!(received.len(), 1, "shows received: {received:?}");
+    assert_eq!(received[0].message.prefix, "0b6f");
+}
+
+#[test]
+fn inbox_list_against_an_http_address_prints_the_entries_the_server_answered() {
+    let service = ScriptedService::start();
+    service.answer_inbox_list(Ok(v1::InboxListResponse {
+        entries: vec![v1::InboxEntry {
+            message: Some(v1::ListedMessage {
+                id: STORED_ID.to_owned(),
+                sender: "alice".to_owned(),
+                receivers: vec!["bob".to_owned()],
+                subject: "lunch".to_owned(),
+                body: None,
+                parent: None,
+                created_at: Some(prost_types::Timestamp {
+                    seconds: 1_796_126_400,
+                    nanos: 0,
+                }),
+            }),
+            delivery: Some(v1::Delivery {
+                receiver: "bob".to_owned(),
+                state: v1::DeliveryState::Read.into(),
+                state_changed_at: Some(prost_types::Timestamp {
+                    seconds: 1_796_130_000,
+                    nanos: 0,
+                }),
+            }),
+        }],
+        left_out: None,
+    }));
+    let scratch = TempFolder::new("address-inbox");
+
+    let output = against(
+        service.address(),
+        &scratch,
+        &["inbox", "list", "--as", "bob", "--json"],
+    );
+
+    assert!(
+        output.status.success(),
+        "inbox list failed: {}",
+        stderr(&output)
+    );
+    let listing: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("inbox list --json prints JSON");
+    assert_eq!(listing["messages"][0]["id"], STORED_ID);
+    assert_eq!(listing["messages"][0]["state"], "read");
+    assert_eq!(
+        listing["messages"][0]["state_changed_at"],
+        "2026-12-01T13:00:00Z"
+    );
+    let received = service.inbox_lists_received();
+    assert_eq!(received.len(), 1, "inbox lists received: {received:?}");
+}
+
+#[test]
 fn an_https_address_is_an_address_not_a_folder() {
     let scratch = TempFolder::new("address-https");
 
@@ -131,7 +298,7 @@ fn an_https_address_is_an_address_not_a_folder() {
     // need root to start), so the connection is refused.
     let output = against("https://127.0.0.1:1", &scratch, &["list"]);
 
-    assert!(!output.status.success());
+    assert!(!output.status.success(), "list succeeded");
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     assert!(
         stderr(&output).contains("Connection refused"),
@@ -147,17 +314,18 @@ fn an_https_address_is_an_address_not_a_folder() {
 #[test]
 fn an_https_address_starts_a_tls_handshake_with_the_server() {
     // The scripted service speaks plaintext, so the handshake with it fails; the failure is the
-    // handshake's own, which a build without a TLS feature never reaches.
+    // handshake's own: rustls (the TLS library the tonic client is built with) reports the
+    // plaintext reply as InvalidContentType, which a build without a TLS feature never reaches.
     let service = ScriptedService::start();
     let scratch = TempFolder::new("address-https-handshake");
     let https_address = service.address().replacen("http://", "https://", 1);
 
     let output = against(&https_address, &scratch, &["list"]);
 
-    assert!(!output.status.success());
+    assert!(!output.status.success(), "list succeeded");
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     assert!(
-        !stderr(&output).contains("without TLS enabled"),
+        stderr(&output).contains("InvalidContentType"),
         "stderr was {}",
         stderr(&output)
     );
@@ -195,13 +363,21 @@ fn a_value_that_is_not_utf8_is_a_folder_even_when_it_starts_like_an_address() {
         .output()
         .expect("the snailbox binary runs");
 
-    // Where the file system takes a name that is not UTF-8 (Linux), the folder is made and the
-    // command succeeds; where it refuses one (macOS), the command fails creating the folder. On
-    // both, the value is a folder path: a server was never called.
-    let stderr = stderr(&output);
-    if output.status.success() {
-        assert!(scratch.path().join(value).is_dir());
+    // The file system decides whether it takes a name that is not UTF-8: macOS refuses one, so
+    // the command fails creating the folder; other Unix systems take it (tested on Linux), so
+    // the folder is made. On both, the value is a folder path: a server was never called.
+    if cfg!(target_os = "macos") {
+        assert!(!output.status.success(), "list succeeded");
+        assert!(
+            stderr(&output).contains("cannot create"),
+            "stderr was {}",
+            stderr(&output)
+        );
     } else {
-        assert!(stderr.contains("cannot create"), "stderr was {stderr}");
+        assert!(output.status.success(), "list failed: {}", stderr(&output));
+        assert!(
+            scratch.path().join(value).is_dir(),
+            "no folder named {value:?}"
+        );
     }
 }

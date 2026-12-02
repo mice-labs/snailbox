@@ -37,6 +37,13 @@ pub enum OpenError {
         #[source]
         cause: tonic::transport::Error,
     },
+    /// The TLS settings of an `https://` address could not be applied.
+    #[error("cannot set up TLS for {address}")]
+    Tls {
+        address: String,
+        #[source]
+        cause: tonic::transport::Error,
+    },
     /// The runtime the calls run on could not be built.
     #[error("cannot start the runtime that reaches the Store")]
     Runtime(#[source] std::io::Error),
@@ -46,16 +53,20 @@ impl RpcStore {
     /// An RPC Store for the server at `address`, such as `http://127.0.0.1:50051`. An `https://`
     /// address is reached over TLS, verifying the server's certificate against the webpki roots.
     pub fn new(address: &str) -> Result<Self, OpenError> {
-        let invalid = |cause| OpenError::InvalidAddress {
-            address: address.to_owned(),
-            cause,
-        };
-        let mut endpoint = Endpoint::from_shared(address.to_owned()).map_err(invalid)?;
+        let mut endpoint = Endpoint::from_shared(address.to_owned()).map_err(|cause| {
+            OpenError::InvalidAddress {
+                address: address.to_owned(),
+                cause,
+            }
+        })?;
         if address.starts_with("https://") {
             // Trusts the webpki root certificates and sends no client certificate (ADR 0003).
             endpoint = endpoint
                 .tls_config(ClientTlsConfig::new().with_webpki_roots())
-                .map_err(invalid)?;
+                .map_err(|cause| OpenError::Tls {
+                    address: address.to_owned(),
+                    cause,
+                })?;
         }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

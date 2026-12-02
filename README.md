@@ -158,7 +158,9 @@ the thread filters.
 
 A `SNAILBOX_STORE` value starting with `http://` or `https://` is the address of a server that
 keeps the Store, and the command reaches it over gRPC, sending no credentials; an `https://`
-address is reached over TLS, trusting the webpki root certificates. Any other value is a folder
+address is reached over TLS, trusting only the webpki root certificates, so a server whose
+certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
+setting adds a CA. Any other value is a folder
 path, so `./https:/x` names a folder. When the server answers, a command run against an address
 leaves the working folder alone and prints what it prints against a folder. When the server
 cannot be reached, the command exits 1 with an error on standard error, and does not retry yet.
