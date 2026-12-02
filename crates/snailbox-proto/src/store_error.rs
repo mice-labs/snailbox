@@ -14,8 +14,9 @@ use crate::v1::{
     self, KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure,
 };
 
-// Neither type is this crate's, so the orphan rule leaves these two conversions as functions
-// rather than `From` impls.
+// Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
+// conversions between them, `status_from` and `store_error_from`, as functions rather than
+// `From` impls. `IdArgument`'s conversion below has a `From` impl because its target is ours.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {

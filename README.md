@@ -180,7 +180,9 @@ Store kept in a SQLite database file, implementing that trait, and its folder),
 tests) and `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
 takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
 `snailbox-proto` (the `snailbox.v1` gRPC contract of ADR 0003, its `.proto` under `proto/`,
-and the client and server code generated from it) and `snailbox-proto-codegen` (the program
+the client and server code generated from it, and the hand-written conversions between
+`snailbox`'s `StoreError` and a gRPC status, which is why it depends on `snailbox`) and
+`snailbox-proto-codegen` (the program
 that regenerates that code). The generated code is committed, so building needs no `protoc`;
 after editing the `.proto`, `make proto` regenerates it, which needs `protoc` on the `PATH` (or
 named by `PROTOC`). `cargo build`

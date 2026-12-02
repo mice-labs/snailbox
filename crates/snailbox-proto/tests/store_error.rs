@@ -81,6 +81,87 @@ fn key_used_for_other_content_comes_back_with_the_idempotency_key() {
 }
 
 #[test]
+fn a_data_bearing_failure_crosses_with_its_grpc_code_and_its_message() {
+    let cases = [
+        (
+            StoreError::NoMessage {
+                argument: IdArgument::Show,
+                prefix: "0b6f".parse().expect("the prefix is not empty"),
+            },
+            Code::NotFound,
+            "no Message has an id starting with 0b6f",
+        ),
+        (
+            StoreError::SeveralMessages {
+                prefix: "0b".parse().expect("the prefix is not empty"),
+                ids: vec![STORED_ID.parse().expect("the id is a UUID")],
+            },
+            Code::InvalidArgument,
+            "the id prefix 0b matches several Messages:\n\
+             0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c\n\
+             give more characters of the id to pick one",
+        ),
+        (
+            StoreError::NoDelivery {
+                id: STORED_ID.parse().expect("the id is a UUID"),
+                receiver: "dave".parse().expect("the name is not blank"),
+            },
+            Code::NotFound,
+            "Message 0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c has no Delivery for dave",
+        ),
+        (
+            StoreError::KeyUsedForOtherContent {
+                key: "retry-1".parse().expect("the key is not blank"),
+            },
+            Code::AlreadyExists,
+            "the Idempotency key retry-1 was already used to create a different Message; \
+             give a new key, or none",
+        ),
+    ];
+
+    for (error, code, message) in cases {
+        let case = format!("{error:?}");
+
+        let status = status_from(error);
+
+        assert_eq!(status.code(), code, "{case}");
+        assert_eq!(status.message(), message, "{case}");
+    }
+}
+
+/// Every `IdArgument` beside the contract value that names it.
+const ID_ARGUMENTS: [(IdArgument, v1::IdArgument); 8] = [
+    (IdArgument::After, v1::IdArgument::After),
+    (IdArgument::Before, v1::IdArgument::Before),
+    (IdArgument::Upthread, v1::IdArgument::Upthread),
+    (IdArgument::Downthread, v1::IdArgument::Downthread),
+    (IdArgument::Thread, v1::IdArgument::Thread),
+    (IdArgument::Show, v1::IdArgument::Show),
+    (IdArgument::Mark, v1::IdArgument::Mark),
+    (IdArgument::ReplyTo, v1::IdArgument::ReplyTo),
+];
+
+#[test]
+fn no_message_names_each_argument_by_its_contract_value_and_comes_back_with_it() {
+    for (sent, on_the_wire) in ID_ARGUMENTS {
+        let status = status_from(StoreError::NoMessage {
+            argument: sent,
+            prefix: "0b6f".parse().expect("the prefix is not empty"),
+        });
+
+        let details = StoreFailure::decode(status.details()).expect("the details decode");
+        let Some(Failure::NoMessage(NoMessage { argument, .. })) = details.failure else {
+            panic!("{sent:?} crosses as NoMessage");
+        };
+        assert_eq!(argument, i32::from(on_the_wire), "{sent:?}");
+        let StoreError::NoMessage { argument, .. } = store_error_from(status) else {
+            panic!("{sent:?} comes back as NoMessage");
+        };
+        assert_eq!(format!("{argument:?}"), format!("{sent:?}"));
+    }
+}
+
+#[test]
 fn an_unavailable_store_crosses_with_no_details_and_comes_back_unavailable() {
     let status = status_from(StoreError::Unavailable {
         cause: "the disk is full".into(),
