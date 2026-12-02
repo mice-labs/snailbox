@@ -175,10 +175,10 @@ message StoreFailure {
   }
 }
 
-// No Message has an id starting with the prefix. The caller knows which of its request's fields
-// gave the prefix: Create, Show and InboxMark each take one kind of id, and in List and InboxList
-// it is the filter field holding this text (two fields with the same text name the same missing
-// Message).
+// No Message has an id starting with the prefix, which is the text of the request's id field
+// unchanged. The caller knows which of its request's fields gave the prefix: Create, Show and
+// InboxMark each take one kind of id, and in List and InboxList it is the filter field holding
+// this text (two fields with the same text name the same missing Message).
 message NoMessage {
   string prefix = 1;
 }

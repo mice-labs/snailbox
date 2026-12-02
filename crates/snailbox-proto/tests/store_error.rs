@@ -16,8 +16,8 @@ use tonic::{Code, Status};
 
 const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 
-/// What the client rebuilds from the status the server sends for `error`, a failure other than
-/// NoMessage, which never asks the client for an argument.
+/// What the client rebuilds from the status the server sends for `error`. Only a NoMessage asks
+/// the client for an argument, so `error` is any other failure.
 fn across_the_wire(error: StoreError) -> StoreError {
     store_error_from(status_from(error), |prefix| {
         panic!("only NoMessage asks for the argument, here for {prefix}")
@@ -42,14 +42,15 @@ fn no_message_crosses_with_only_its_prefix() {
 
 #[test]
 fn no_message_comes_back_with_its_prefix_and_the_argument_the_client_names_for_it() {
+    // The server names `before`, which must not reach the client.
     let error = StoreError::NoMessage {
         argument: IdArgument::Before,
         prefix: "0b6f".parse().expect("the prefix is not empty"),
     };
-    // A List whose filter gave `after` 1a2b and `before` 0b6f.
+    // A List whose filter gave `after` 0b6f.
     let argument_for = |prefix: &IdPrefix| match prefix.as_str() {
-        "1a2b" => IdArgument::After,
-        _ => IdArgument::Before,
+        "0b6f" => IdArgument::After,
+        other => panic!("the client sent no prefix {other}"),
     };
 
     let StoreError::NoMessage { argument, prefix } =
@@ -57,7 +58,7 @@ fn no_message_comes_back_with_its_prefix_and_the_argument_the_client_names_for_i
     else {
         panic!("the failure comes back as NoMessage");
     };
-    assert!(matches!(argument, IdArgument::Before), "{argument:?}");
+    assert!(matches!(argument, IdArgument::After), "{argument:?}");
     assert_eq!(prefix.as_str(), "0b6f");
 }
 
