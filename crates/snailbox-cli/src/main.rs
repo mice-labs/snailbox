@@ -19,7 +19,8 @@ use snailbox_sqlite::{SqliteStore, SqliteStoreError};
 
 use body_source::{BodySource, BodySourceError};
 use output::Format;
-use store_location::StoreLocationError;
+use snailbox_tonic::{OpenError, RpcStore};
+use store_location::{StoreLocation, StoreLocationError};
 
 // The package is snailbox-cli, so clap's default name, taken from the package, would print
 // snailbox-cli in usage lines and --version; the binary is snailbox.
@@ -285,6 +286,13 @@ impl From<SqliteStoreError> for CliError {
     }
 }
 
+/// The RPC Store could not be made: printed after `snailbox: `, exit status 1.
+impl From<OpenError> for CliError {
+    fn from(error: OpenError) -> Self {
+        Self::Failure(error.into())
+    }
+}
+
 /// A body source that gave no body. A blank file or standard input is reported as clap reports
 /// an empty `--body`, on the `snailbox create` usage line with exit status 2; one that could
 /// not be read is printed after `snailbox: `, exit status 1.
@@ -344,9 +352,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// The SQLite Store in the Store folder.
-fn open_sqlite_store() -> Result<SqliteStore, CliError> {
-    Ok(SqliteStore::open(&store_location::store_folder()?)?)
+/// The Store at the Store location: the SQLite Store for a folder, the RPC Store for an address.
+fn open_store() -> Result<Box<dyn Store>, CliError> {
+    Ok(match store_location::store_location()? {
+        StoreLocation::Folder(folder) => Box::new(SqliteStore::open(&folder)?),
+        StoreLocation::Address(address) => Box::new(RpcStore::new(&address)?),
+    })
 }
 
 /// A command `prepare` has readied: its arguments all checked, its body read, its filter built
@@ -378,13 +389,13 @@ enum PreparedCommand {
     },
 }
 
-/// Runs `command` in three steps: `prepare` readies it, then the SQLite Store is opened, then
+/// Runs `command` in three steps: `prepare` readies it, then the Store is opened, then
 /// `execute` runs the prepared command on it. A usage error or an unreadable body stops `run`
 /// before the Store is opened, so it creates no Store folder or file.
 fn run(command: Command) -> Result<(), CliError> {
     let prepared = prepare(command)?;
-    let mut store = open_sqlite_store()?;
-    execute(prepared, &mut store)
+    let mut store = open_store()?;
+    execute(prepared, store.as_mut())
 }
 
 /// Readies `command` for `execute` without the Store: checks its Receivers, reads its body

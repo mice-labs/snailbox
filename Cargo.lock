@@ -982,7 +982,10 @@ dependencies = [
  "serde",
  "serde_json",
  "snailbox",
+ "snailbox-proto",
  "snailbox-sqlite",
+ "snailbox-tonic",
+ "snailbox-tonic-scripted",
  "thiserror",
 ]
 

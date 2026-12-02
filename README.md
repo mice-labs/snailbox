@@ -109,8 +109,10 @@ the letter case it was typed. They never take a date or time: ids are random UUI
 or time matches no Message, and the no-match error adds that the argument or flag takes a
 Message id, not a date or time, and to run `snailbox list` to find one. The exception is an
 all-digit value such as `20261126`, which is also a valid id prefix: it is read as one, and
-matches a Message only when that Message's id happens to start with it. There is no daemon:
-`create`, `show`, `list` and `inbox` each open the Store directly.
+matches a Message only when that Message's id happens to start with it. The commands run no
+daemon of their own: `create`, `show`, `list` and `inbox` each reach the Store at its Store
+location, opening the database file directly for a folder, or calling the server that keeps the
+Store for an address (below).
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's
@@ -158,9 +160,13 @@ The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names
 set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/` when
 `HOME` is set and non-empty. An empty variable counts as unset, so with `SNAILBOX_STORE`,
 `XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with `snailbox: cannot find the
-Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. `SNAILBOX_STORE` takes a folder path only: a value starting with `http://` or
-`https://` is refused, as a server address is not yet supported, and `./https:/x` names a
-folder. `create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
+Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. A `SNAILBOX_STORE` value
+starting with `http://` or `https://` is instead the address of a server that keeps the Store,
+and the command reaches it over gRPC, sending no credentials; any other value is a folder path,
+so `./https:/x` names a folder. A command run against an address leaves the working folder
+alone and prints what it prints against a folder. Only `SNAILBOX_STORE` can name an address;
+`XDG_DATA_HOME` and `HOME` only choose a folder. The rest of this paragraph is about a folder:
+`create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
 by its owner only; a folder that already exists keeps its permissions. The database file
 `store.sqlite3`, when snailbox creates it, is readable and writable by its owner only whatever
 the folder's permissions, so other users cannot read the Messages even in a folder they can

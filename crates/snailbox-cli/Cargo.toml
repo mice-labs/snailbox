@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 snailbox.workspace = true
 snailbox-sqlite.workspace = true
+snailbox-tonic.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
@@ -21,6 +22,8 @@ thiserror.workspace = true
 [dev-dependencies]
 chrono.workspace = true
 rusqlite.workspace = true
+snailbox-proto.workspace = true
+snailbox-tonic-scripted.workspace = true
 
 [lints]
 workspace = true
