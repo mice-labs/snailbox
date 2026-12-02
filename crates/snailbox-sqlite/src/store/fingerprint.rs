@@ -1,7 +1,7 @@
 //! A new Message's content fingerprint, which the messages row keeps so that a `create` repeated
 //! under a kept Idempotency key is decided by comparing one column. It is the SHA-256 of the
-//! content as JSON: Sender, Receivers in the order given, subject, body and full parent id, in
-//! that field order. JSON writes each value unambiguously, so two different contents never
+//! content as a JSON array: Sender, Receivers in the order given, subject, body and full parent
+//! id, in that position. JSON writes each value unambiguously, so two different contents never
 //! share a canonical form: an absent body or parent is `null` and an empty body `""`. The
 //! digest is computed here because SQLite has no hash function.
 
@@ -13,26 +13,27 @@ use snailbox::message::{MessageId, Name, NewMessage, Receivers, Subject};
 /// The SHA-256 of a new Message's content in its canonical form, bound as a 32-byte BLOB.
 pub(super) struct Fingerprint([u8; 32]);
 
-/// The content a fingerprint covers, in the field order of its canonical form.
+/// The content a fingerprint covers, serialised as a JSON array of its fields in the order of
+/// its canonical form.
 #[derive(Serialize)]
-struct Content<'a> {
-    sender: &'a Name,
-    receivers: &'a Receivers,
-    subject: &'a Subject,
-    body: Option<&'a str>,
-    parent: Option<&'a MessageId>,
-}
+struct Content<'a>(
+    &'a Name,
+    &'a Receivers,
+    &'a Subject,
+    Option<&'a str>,
+    Option<&'a MessageId>,
+);
 
 impl Fingerprint {
     /// The fingerprint of `new` replying to the Message `parent`, its reply-to prefix resolved.
     pub(super) fn of(new: &NewMessage, parent: Option<&MessageId>) -> Self {
-        let canonical = serde_json::to_vec(&Content {
-            sender: &new.sender,
-            receivers: &new.receivers,
-            subject: &new.subject,
-            body: new.body.as_deref(),
+        let canonical = serde_json::to_vec(&Content(
+            &new.sender,
+            &new.receivers,
+            &new.subject,
+            new.body.as_deref(),
             parent,
-        })
+        ))
         .expect("a Message's content is strings, which serde_json always writes");
         Self(Sha256::digest(canonical).into())
     }
@@ -77,18 +78,18 @@ mod tests {
     }
 
     #[test]
-    fn the_fingerprint_is_the_sha256_of_the_content_as_json() {
+    fn the_fingerprint_is_the_sha256_of_the_content_as_a_json_array() {
         let parent: MessageId = "11111111-1111-4111-8111-111111111111"
             .parse()
             .expect("a Message id");
 
         let fingerprint = Fingerprint::of(&lunch(&["bob", "carol"], Some("noon?")), Some(&parent));
 
-        // shasum -a 256 of {"sender":"alice","receivers":["bob","carol"],"subject":"lunch",
-        // "body":"noon?","parent":"11111111-1111-4111-8111-111111111111"}
+        // shasum -a 256 of ["alice",["bob","carol"],"lunch","noon?",
+        // "11111111-1111-4111-8111-111111111111"]
         assert_eq!(
             hex(&fingerprint),
-            "0275e61955df977cda54d237e2c994311a23381bcfe50ec23724d6d146ba7538"
+            "82bf7d981d16aa5cfd913f4823870b05dc061180b89101d8a456297eb1be28e2"
         );
     }
 
