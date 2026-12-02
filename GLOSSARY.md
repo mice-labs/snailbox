@@ -69,8 +69,9 @@ _Avoid_: body input
 
 **Idempotency key**:
 A value given when a Message is created so that the creation can be repeated safely: the
-Store keeps at most one Message for a key, and creating again with the same key gives back
-the Message already stored. It is not the Message's id, names no Message in any other
+Store keeps at most one Message for a key, and creating again with the same key and the same
+content gives back the Message already stored, while creating with the key and other content
+is refused. It is not the Message's id, names no Message in any other
 command, and is never shown with the Message.
 _Avoid_: nonce, request id, token, Message id (for the key)
 

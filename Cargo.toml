@@ -1,20 +1,31 @@
-[package]
-name = "snailbox"
+[workspace]
+members = [
+    "crates/snailbox",
+    "crates/snailbox-sqlite",
+    "crates/snailbox-cli",
+    "crates/snailbox-store-tests",
+]
+resolver = "2"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
-description = "A local Store of Messages between Senders and Receivers"
 publish = false
 
-[dependencies]
+[workspace.dependencies]
+snailbox = { path = "crates/snailbox" }
+snailbox-sqlite = { path = "crates/snailbox-sqlite" }
+snailbox-store-tests = { path = "crates/snailbox-store-tests" }
 anyhow = "1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 
-[lints.clippy]
+[workspace.lints.clippy]
 needless_pass_by_value = "warn"
 clone_on_ref_ptr = "warn"

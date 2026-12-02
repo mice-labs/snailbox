@@ -85,19 +85,32 @@ a Delivery already in the state asked for is left as it is, with its change time
 command exits 0. A Receiver's marking never touches another Receiver's Delivery. Success prints
 nothing and exits 0.
 
-`create` prints only the new Message's full id, a random UUID version 4. `--reply-to` stores
-the Message as a Reply to the named Message, and `show` prints a Reply's parent id (a
-`Parent:` line in text, `parent` in JSON, null when the Message is not a Reply). `show` and
-`--reply-to` take a Message's id or any non-empty prefix of it, in either letter case, that
-matches exactly one Message. They exit non-zero with an error on standard error when the
-prefix is empty or no Message matches, or when several do, in which case the error lists the
-matches and ends by saying to give more characters of the id. An error echoes the prefix in
-the letter case it was typed. They never take a date or time: ids are random UUIDs, so a
-date or time matches no Message, and the no-match error adds that the argument or flag takes
-a Message id, not a date or time, and to run `snailbox list` to find one. The exception is
-an all-digit value such as `20261126`, which is also a valid id prefix: it is read as one,
-and matches a Message only when that Message's id happens to start with it. There is no
-daemon: `create`, `show`, `list` and `inbox` each open the Store directly.
+`create` prints only the new Message's full id, a random UUID version 4. `--key <KEY>` gives
+the creation an Idempotency key, any text that is not blank, so that a `create` can be run again
+safely: run again with the same key and the same content (Sender, Receivers in the order given,
+subject, body and `--reply-to` Message), it prints the id of the Message already stored and
+stores nothing; with any other content it is refused with exit status 1 and stores nothing.
+Without `--key`, `create` uses a random key, so each run stores a new Message. Several
+`create`s run at once with one key store one Message and all print its id. The key is not the
+Message's id: no other command takes it, and `show`, `list` and `inbox list` never print it.
+clap refuses a blank `--key` with exit status 2 and stores nothing.
+
+```sh
+snailbox create --from alice --to bob --subject 'deploy done' --key deploy-2026-11-30
+```
+
+`--reply-to` stores the Message as a Reply to the named Message, and `show` prints a Reply's
+parent id (a `Parent:` line in text, `parent` in JSON, null when the Message is not a Reply).
+`show` and `--reply-to` take a Message's id or any non-empty prefix of it, in either letter
+case, that matches exactly one Message. They exit non-zero with an error on standard error when
+the prefix is empty or no Message matches, or when several do, in which case the error lists
+the matches and ends by saying to give more characters of the id. An error echoes the prefix in
+the letter case it was typed. They never take a date or time: ids are random UUIDs, so a date
+or time matches no Message, and the no-match error adds that the argument or flag takes a
+Message id, not a date or time, and to run `snailbox list` to find one. The exception is an
+all-digit value such as `20261126`, which is also a valid id prefix: it is read as one, and
+matches a Message only when that Message's id happens to start with it. There is no daemon:
+`create`, `show`, `list` and `inbox` each open the Store directly.
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's
@@ -141,14 +154,17 @@ out `left_out` is 0 and `next` is null, so the object has one shape either way. 
 limit combine with `--to` and `--from`, which narrow the matches before the limit applies, as do
 the thread filters.
 
-The Store is kept in a SQLite database file in the folder `SNAILBOX_HOME` names when it is
-set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/`. An
-empty variable counts as unset. `create`, `show`, `list` and `inbox` each create a missing
-folder, readable and writable by its owner only; a folder that already exists keeps its
-permissions.
-The database file `store.sqlite3`, when snailbox creates it, is readable and writable by its
-owner only whatever the folder's permissions, so other users cannot read the Messages even in
-a folder they can list; a database file that already exists keeps its permissions.
+The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names when it is
+set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/` when
+`HOME` is set and non-empty. An empty variable counts as unset, so with `SNAILBOX_STORE`,
+`XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with `snailbox: cannot find the
+Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. `SNAILBOX_STORE` takes a folder path only: a value starting with `http://` or
+`https://` is refused, as a server address is not yet supported, and `./https:/x` names a
+folder. `create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
+by its owner only; a folder that already exists keeps its permissions. The database file
+`store.sqlite3`, when snailbox creates it, is readable and writable by its owner only whatever
+the folder's permissions, so other users cannot read the Messages even in a folder they can
+list; a database file that already exists keeps its permissions.
 
 Several processes can run `create` against one Store at once: SQLite lets one write at a
 time, and the others wait for it, up to 30 seconds each, before failing with "database is
@@ -157,9 +173,15 @@ locked". Every Message they store gets its own place in sequence-number order, s
 
 ## Development
 
-`cargo build` builds the `snailbox` binary; `snailbox --help` lists its commands.
-`make check` runs the formatter check, the linter (warnings fail it), the tests and the Markdown
-checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
+The repo is a Cargo workspace of four crates under `crates/`: `snailbox` (the Message and
+listing types, and the `Store` trait with its errors and Inbox handles), `snailbox-sqlite` (the
+Store kept in a SQLite database file, implementing that trait, and its folder),
+`snailbox-cli` (the command line, which reaches the Store only through the trait, and its
+tests) and `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
+takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`). `cargo build`
+builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.
+`make check` runs the formatter check, the linter (warnings fail it) and the tests over every
+crate, then the Markdown checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
 chained from `.beads/hooks/pre-commit` outside the beads section, so it runs on every commit that
 stages a `.rs` file. The GitHub workflow `.github/workflows/check.yml` runs the same command on
 every pull request and every push to `main`. It uses the latest stable Rust toolchain while
