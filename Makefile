@@ -1,9 +1,16 @@
-.PHONY: check proto
+.PHONY: check proto proto-check
 
 # proto regenerates snailbox-proto's committed client and server code from its .proto; it needs
 # protoc, found through PROTOC or else on the PATH. Building the workspace needs no protoc.
 proto:
 	cargo run -p snailbox-proto-codegen
+
+# proto-check fails when the committed generated code differs from what the .proto generates. It
+# needs protoc like proto does, and writes only under .tmp/. check runs the same comparison, in
+# snailbox-proto-codegen's tests, only where PROTOC_VERSION is set (CI sets it beside its pinned
+# protoc); with it unset those tests skip, so check passes without protoc.
+proto-check:
+	cargo run -p snailbox-proto-codegen -- --check
 
 # check runs the Rust formatter check, the linter (warnings fail it) and the tests over every
 # workspace member, then the tracked Markdown checks: ADR naming and status, relative links, and
