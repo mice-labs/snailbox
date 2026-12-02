@@ -173,30 +173,26 @@ locked". Every Message they store gets its own place in sequence-number order, s
 
 ## Development
 
-The repo is a Cargo workspace of six crates under `crates/`: `snailbox` (the Message and
+The repo is a Cargo workspace of five crates under `crates/`: `snailbox` (the Message and
 listing types, and the `Store` trait with its errors and Inbox handles), `snailbox-sqlite` (the
 Store kept in a SQLite database file, implementing that trait, and its folder),
 `snailbox-cli` (the command line, which reaches the Store only through the trait, and its
-tests) and `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
-takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
+tests), `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
+takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`) and
 `snailbox-proto` (the `snailbox.v1` gRPC contract of ADR 0003, its `.proto` under `proto/`,
 the client and server code generated from it, and the hand-written conversions between
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
-status, which is why it depends on `snailbox`) and
-`snailbox-proto-codegen` (the program
-that regenerates that code). The generated code is committed, so building needs no `protoc`;
-after editing the `.proto`, `make proto` regenerates it, which needs `protoc` on the `PATH` (or
-named by `PROTOC`); use the release `PROTOC_VERSION` names in `.github/workflows/check.yml`, since
-another version may generate different code. Only whoever edits the `.proto` and CI need
-`protoc`: `make proto-check` fails when the committed code differs from what the `.proto`
-generates. `make check` runs that comparison too, in the `snailbox-proto-codegen` tests, only
-where the `PROTOC_VERSION` environment variable is set, as CI sets it beside its pinned `protoc`;
-with it unset they skip where the `CI` variable is unset, so `make check` passes without `protoc`
-on a developer machine, and fail where `CI` is set (GitHub Actions sets it), so a workflow that
-drops `PROTOC_VERSION` turns the check red rather than skipping it. The tests do not check
-that the `protoc` they find is the version `PROTOC_VERSION` names, so with it set, a different
-version may report stale code. `cargo build`
-builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.
+status, which is why it depends on `snailbox`).
+
+`snailbox-proto`'s build script generates its client and server code from the `.proto` at
+compile time, into Cargo's build folder rather than the repo, so building the workspace, or any
+crate that depends on `snailbox-proto`, needs the Protocol Buffers compiler `protoc`: the one the
+`PROTOC` variable names, or else the one on the `PATH`. Install it with `brew install protobuf`
+on macOS or `apt install protobuf-compiler` on Debian and Ubuntu, or download a release from
+<https://github.com/protocolbuffers/protobuf/releases> and point `PROTOC` at it; CI uses the
+release `PROTOC_VERSION` names in `.github/workflows/check.yml`. A built `snailbox` binary needs
+no `protoc` to run. `cargo build` builds the `snailbox` binary from `snailbox-cli`;
+`snailbox --help` lists its commands.
 `make check` runs the formatter check, the linter (warnings fail it) and the tests over every
 crate, then the Markdown checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
 chained from `.beads/hooks/pre-commit` outside the beads section, so it runs on every commit that

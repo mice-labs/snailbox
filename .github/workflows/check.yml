@@ -18,10 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
-      # The protoc that regenerates the committed gRPC code in the staleness check that `make check`
-      # runs (its tests run only where this variable is set, and fail where CI is set and it is
-      # not, so removing it turns the check red); bump it together with a `make proto` run, since
-      # another protoc may generate different code, and with PROTOC_SHA256.
+      # The protoc release snailbox-proto's build script generates its gRPC code with, which
+      # `make check` needs to build the workspace; bump it together with PROTOC_SHA256.
       PROTOC_VERSION: "36.2"
       # The SHA-256 of protoc-${PROTOC_VERSION}-linux-x86_64.zip, as GitHub lists it on the
       # release's assets; the install step refuses a download that does not match.

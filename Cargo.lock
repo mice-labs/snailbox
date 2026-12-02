@@ -879,13 +879,6 @@ dependencies = [
  "tokio",
  "tonic",
  "tonic-prost",
-]
-
-[[package]]
-name = "snailbox-proto-codegen"
-version = "0.1.0"
-dependencies = [
- "thiserror",
  "tonic-prost-build",
 ]
 

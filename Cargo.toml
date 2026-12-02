@@ -5,7 +5,6 @@ members = [
     "crates/snailbox-cli",
     "crates/snailbox-store-tests",
     "crates/snailbox-proto",
-    "crates/snailbox-proto-codegen",
 ]
 resolver = "2"
 
