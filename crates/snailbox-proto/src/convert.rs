@@ -25,6 +25,7 @@ pub enum FromWireError {
         #[source]
         cause: InvalidValue,
     },
+    /// The idempotency_key field is blank, which no Idempotency key is.
     #[error("the idempotency_key field holds no valid Idempotency key")]
     InvalidKey(#[source] BlankKey),
     /// A message field every core value needs was left unset.
@@ -37,6 +38,7 @@ pub enum FromWireError {
     /// negative or a second or more.
     #[error("the {field} field holds no valid time")]
     InvalidTime { field: &'static str },
+    /// The limit field's count is no Limit; the core type's refusal is the cause.
     #[error("the limit field holds no valid Limit")]
     InvalidLimit(#[source] InvalidLimit),
     /// The field's count does not fit in this machine's `usize`, which only a target whose
@@ -140,7 +142,7 @@ impl TryFrom<v1::ListFilter> for ListFilter {
 }
 
 /// The filter a list request needs.
-fn filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWireError> {
+fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWireError> {
     filter
         .ok_or(FromWireError::MissingField("filter"))?
         .try_into()
@@ -161,7 +163,7 @@ impl TryFrom<v1::ListRequest> for (Option<Name>, ListFilter) {
     fn try_from(request: v1::ListRequest) -> Result<Self, Self::Error> {
         Ok((
             parse_optional("to", request.to.as_deref())?,
-            filter(request.filter)?,
+            required_filter(request.filter)?,
         ))
     }
 }
@@ -366,7 +368,7 @@ impl TryFrom<v1::LeftOut> for LeftOut {
     }
 }
 
-fn left_out(left_out: Option<v1::LeftOut>) -> Result<Option<LeftOut>, FromWireError> {
+fn optional_left_out(left_out: Option<v1::LeftOut>) -> Result<Option<LeftOut>, FromWireError> {
     left_out.map(LeftOut::try_from).transpose()
 }
 
@@ -385,7 +387,7 @@ impl TryFrom<v1::ListResponse> for Listing {
     fn try_from(response: v1::ListResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             entries: try_each(response.messages)?,
-            left_out: left_out(response.left_out)?,
+            left_out: optional_left_out(response.left_out)?,
         })
     }
 }
@@ -414,7 +416,7 @@ impl TryFrom<v1::InboxListRequest> for (Name, Vec<DeliveryState>, ListFilter) {
                 .into_iter()
                 .map(delivery_state)
                 .collect::<Result<_, _>>()?,
-            filter(request.filter)?,
+            required_filter(request.filter)?,
         ))
     }
 }
@@ -434,7 +436,7 @@ impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
     fn try_from(response: v1::InboxListResponse) -> Result<Self, Self::Error> {
         Ok(Self {
             entries: try_each(response.entries)?,
-            left_out: left_out(response.left_out)?,
+            left_out: optional_left_out(response.left_out)?,
         })
     }
 }

@@ -94,6 +94,24 @@ fn a_create_request_carries_the_idempotency_key_and_the_new_message_there_and_ba
 }
 
 #[test]
+fn a_create_request_with_no_body_and_no_reply_to_carries_neither_there_and_back() {
+    let key: IdempotencyKey = "retry-1".parse().expect("the key is not blank");
+    let new = NewMessage {
+        body: None,
+        reply_to: None,
+        ..lunch()
+    };
+
+    let request = CreateRequest::from((&key, &new));
+
+    let message = request.message.as_ref().expect("the message is set");
+    assert_eq!((&message.body, &message.reply_to), (&None, &None));
+    let (_, new_back) =
+        <(IdempotencyKey, NewMessage)>::try_from(request).expect("the request is valid");
+    assert_eq!(new_back, new);
+}
+
+#[test]
 fn a_show_request_carries_the_prefix_there_and_back() {
     let sent = prefix("0b6f");
 
@@ -133,6 +151,44 @@ fn a_list_request_carries_the_receiver_and_every_filter_field_there_and_back() {
     assert_eq!(filter_back, filter);
 }
 
+/// A filter with no field set but its Limit, so a `None` the conversion filled would show.
+fn empty_filter() -> ListFilter {
+    ListFilter {
+        from: None,
+        after: None,
+        before: None,
+        upthread: None,
+        downthread: None,
+        thread: None,
+        limit: Limit::try_from(2).expect("2 is a Limit"),
+    }
+}
+
+#[test]
+fn a_list_request_with_no_receiver_and_an_empty_filter_carries_no_field_there_and_back() {
+    let filter = empty_filter();
+
+    let request = ListRequest::from((None, &filter));
+
+    assert_eq!(request.to, None);
+    assert_eq!(
+        request.filter,
+        Some(v1::ListFilter {
+            from: None,
+            after: None,
+            before: None,
+            upthread: None,
+            downthread: None,
+            thread: None,
+            limit: 2,
+        })
+    );
+    let (to_back, filter_back) =
+        <(Option<Name>, ListFilter)>::try_from(request).expect("the request is valid");
+    assert_eq!(to_back, None);
+    assert_eq!(filter_back, filter);
+}
+
 #[test]
 fn a_zero_limit_is_refused() {
     let mut request = ListRequest::from((None, &full_filter()));
@@ -159,17 +215,19 @@ fn listed_lunch() -> ListedMessage {
     }
 }
 
-#[test]
-fn a_list_response_carries_the_messages_and_what_was_left_out_before_them_there_and_back() {
-    let listing = || Listing {
+fn listing_left_out_before() -> Listing {
+    Listing {
         entries: vec![listed_lunch()],
         left_out: Some(LeftOut {
             count: 3,
             cursor: Cursor::Before(id(STORED_ID)),
         }),
-    };
+    }
+}
 
-    let response = ListResponse::from(listing());
+#[test]
+fn a_list_response_carries_the_messages_and_what_was_left_out_before_them_there_and_back() {
+    let response = ListResponse::from(listing_left_out_before());
 
     assert_eq!(
         response.left_out.as_ref().map(|left_out| left_out.count),
@@ -177,39 +235,44 @@ fn a_list_response_carries_the_messages_and_what_was_left_out_before_them_there_
     );
     assert_eq!(
         Listing::try_from(response).expect("the response is valid"),
-        listing()
+        listing_left_out_before()
     );
 }
 
-#[test]
-fn a_list_response_carries_what_was_left_out_after_the_messages_there_and_back() {
-    let listing = || Listing {
+fn listing_left_out_after() -> Listing {
+    Listing {
         entries: vec![listed_lunch()],
         left_out: Some(LeftOut {
             count: 1,
             cursor: Cursor::After(id(STORED_ID)),
         }),
-    };
+    }
+}
 
+#[test]
+fn a_list_response_carries_what_was_left_out_after_the_messages_there_and_back() {
     assert_eq!(
-        Listing::try_from(ListResponse::from(listing())).expect("the response is valid"),
-        listing()
+        Listing::try_from(ListResponse::from(listing_left_out_after()))
+            .expect("the response is valid"),
+        listing_left_out_after()
     );
+}
+
+fn listing_with_nothing_left_out() -> Listing {
+    Listing {
+        entries: vec![listed_lunch()],
+        left_out: None,
+    }
 }
 
 #[test]
 fn a_list_response_with_nothing_left_out_carries_no_left_out_there_and_back() {
-    let listing = || Listing {
-        entries: vec![listed_lunch()],
-        left_out: None,
-    };
-
-    let response = ListResponse::from(listing());
+    let response = ListResponse::from(listing_with_nothing_left_out());
 
     assert_eq!(response.left_out, None);
     assert_eq!(
         Listing::try_from(response).expect("the response is valid"),
-        listing()
+        listing_with_nothing_left_out()
     );
 }
 
@@ -235,9 +298,8 @@ fn an_inbox_list_request_carries_the_receiver_the_states_and_the_filter_there_an
     assert_eq!(filter_back, filter);
 }
 
-#[test]
-fn an_inbox_list_response_carries_each_message_with_its_delivery_there_and_back() {
-    let listing = || Listing {
+fn inbox_listing() -> Listing<InboxEntry> {
+    Listing {
         entries: vec![InboxEntry {
             message: listed_lunch(),
             delivery: Delivery {
@@ -250,11 +312,18 @@ fn an_inbox_list_response_carries_each_message_with_its_delivery_there_and_back(
             count: 2,
             cursor: Cursor::After(id(STORED_ID)),
         }),
-    };
+    }
+}
 
+fn inbox_list_response() -> InboxListResponse {
+    InboxListResponse::from(inbox_listing())
+}
+
+#[test]
+fn an_inbox_list_response_carries_each_message_with_its_delivery_there_and_back() {
     assert_eq!(
-        Listing::try_from(InboxListResponse::from(listing())).expect("the response is valid"),
-        listing()
+        Listing::try_from(inbox_list_response()).expect("the response is valid"),
+        inbox_listing()
     );
 }
 
@@ -308,6 +377,26 @@ fn a_show_response_carries_the_message_its_deliveries_and_their_times_there_and_
     );
 }
 
+fn shown_lunch_with_no_body_and_no_parent() -> ShownMessage {
+    ShownMessage {
+        body: None,
+        parent: None,
+        ..shown_lunch()
+    }
+}
+
+#[test]
+fn a_show_response_for_a_message_with_no_body_and_no_parent_carries_neither_there_and_back() {
+    let response = ShowResponse::from(shown_lunch_with_no_body_and_no_parent());
+
+    let message = response.message.as_ref().expect("the message is set");
+    assert_eq!((&message.body, &message.parent), (&None, &None));
+    assert_eq!(
+        ShownMessage::try_from(response).expect("the response is valid"),
+        shown_lunch_with_no_body_and_no_parent()
+    );
+}
+
 #[test]
 fn a_malformed_message_id_is_refused_naming_its_field() {
     let error = MessageId::try_from(CreateResponse {
@@ -325,10 +414,13 @@ fn a_malformed_message_id_is_refused_naming_its_field() {
     assert_eq!(error.to_string(), "the id field holds no valid value");
 }
 
+fn create_request() -> CreateRequest {
+    CreateRequest::from((&"retry-1".parse().expect("the key is not blank"), &lunch()))
+}
+
 #[test]
 fn an_empty_name_is_refused_naming_its_field() {
-    let mut request =
-        CreateRequest::from((&"retry-1".parse().expect("the key is not blank"), &lunch()));
+    let mut request = create_request();
     request.message.as_mut().expect("the message is set").sender = String::new();
 
     let error =
@@ -370,10 +462,6 @@ fn an_unspecified_delivery_state_is_refused_with_its_number() {
 
     assert!(matches!(error, FromWireError::UnknownDeliveryState(0)));
     assert_eq!(error.to_string(), "0 is not a Delivery state");
-}
-
-fn create_request() -> CreateRequest {
-    CreateRequest::from((&"retry-1".parse().expect("the key is not blank"), &lunch()))
 }
 
 #[test]
@@ -462,23 +550,6 @@ fn a_message_without_its_creation_time_is_refused() {
 
     assert!(matches!(error, FromWireError::MissingField("created_at")));
     assert_eq!(error.to_string(), "the created_at field is missing");
-}
-
-fn inbox_list_response() -> InboxListResponse {
-    InboxListResponse::from(Listing {
-        entries: vec![InboxEntry {
-            message: listed_lunch(),
-            delivery: Delivery {
-                receiver: name("bob"),
-                state: DeliveryState::Unread,
-                state_changed_at: state_changed_at(),
-            },
-        }],
-        left_out: Some(LeftOut {
-            count: 2,
-            cursor: Cursor::After(id(STORED_ID)),
-        }),
-    })
 }
 
 #[test]
