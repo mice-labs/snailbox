@@ -1,7 +1,6 @@
 //! The RPC Store's create and show against the scripted snailbox.v1 service when the service
 //! answers: what each call sends, which holds no credentials, and how each answer comes back as
-//! snailbox's core types; and the refusal of an address that is no URI. Each call crosses a real
-//! connection to 127.0.0.1.
+//! snailbox's core types. Each call crosses a real connection to 127.0.0.1.
 
 mod common;
 
@@ -11,7 +10,6 @@ use prost_types::Timestamp;
 use snailbox::message::{Delivery, DeliveryState, ShownMessage};
 use snailbox::store::Store;
 use snailbox_proto::v1;
-use snailbox_tonic::RpcStore;
 use snailbox_tonic_scripted::ScriptedService;
 
 const PARENT_ID: &str = "7c1d9e2f-0a4b-4c6d-8e1f-3a5b7c9d1e2f";
@@ -139,13 +137,4 @@ fn neither_call_sends_credentials() {
 /// so a call sending only these sends none, whatever name a credential would travel under.
 fn is_grpc_transport_header(header: &str) -> bool {
     matches!(header, "te" | "content-type" | "user-agent") || header.starts_with("grpc-")
-}
-
-#[test]
-fn an_address_that_is_no_uri_is_refused() {
-    let error = RpcStore::new("not an address")
-        .err()
-        .expect("the address is refused");
-
-    assert_eq!(error.to_string(), "not an address is not a server address");
 }

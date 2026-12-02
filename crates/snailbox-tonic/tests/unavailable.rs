@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::net::{TcpListener, TcpStream};
+
 use common::{key, new_message, prefix, store_of};
 use snailbox::store::{Store, StoreError};
 use snailbox_proto::v1;
@@ -46,9 +48,7 @@ fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_unavailable() {
 
 #[test]
 fn a_call_to_an_address_no_service_listens_at_fails_as_unavailable() {
-    // The address of a service that has stopped: its port was bound, so it is a real address,
-    // and nothing listens there any more.
-    let address = ScriptedService::start().address().to_owned();
+    let (address, _held) = an_address_no_service_listens_at();
     let mut store = RpcStore::new(&address).expect("the address is valid");
 
     let error = store
@@ -59,4 +59,22 @@ fn a_call_to_an_address_no_service_listens_at_fails_as_unavailable() {
         matches!(error, StoreError::Unavailable { .. }),
         "the call failed as {error:?}, not as Unavailable"
     );
+}
+
+/// An address on 127.0.0.1 whose port stays bound, by the client end of a connection, for as
+/// long as the returned sockets live, with nothing listening on it: a connection to it is
+/// refused, and no service started meanwhile can bind it. A port merely freed by a stopped
+/// service could be bound again by a ScriptedService another test starts.
+fn an_address_no_service_listens_at() -> (String, (TcpListener, TcpStream)) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port of 127.0.0.1 is free");
+    let client = TcpStream::connect(
+        listener
+            .local_addr()
+            .expect("a bound listener has an address"),
+    )
+    .expect("the listener accepts the connection");
+    let held = client
+        .local_addr()
+        .expect("a connected socket has an address");
+    (format!("http://{held}"), (listener, client))
 }

@@ -48,5 +48,5 @@ repeated without storing the Message twice. The Store still generates the Messag
   unverified (ADR 0002), now by anyone who can reach the server.
 - **snailbox becomes a library with a caller outside its repo.** A change to the trait or
   to `snailbox.v1` can break `snailbox-server`.
-- The gRPC client runs an async runtime inside each call, so the `Store` trait stays
-  synchronous for the SQLite Store and for commands.
+- The gRPC client owns an async runtime that drives each call to its answer, so the `Store`
+  trait stays synchronous for the SQLite Store and for commands.

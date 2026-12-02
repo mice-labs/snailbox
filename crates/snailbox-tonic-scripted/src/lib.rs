@@ -185,6 +185,10 @@ impl Drop for ScriptedService {
             let _ = stop.send(());
         }
         if let Some(serving) = self.serving.take() {
+            // The serving thread can panic only before it serves, building its runtime or
+            // handing tokio the listener; the panic hook has printed that panic already, and
+            // each call the test made was refused at the client. Panicking again from a drop
+            // would abort a test that is already unwinding, so the join's error is dropped.
             let _ = serving.join();
         }
     }

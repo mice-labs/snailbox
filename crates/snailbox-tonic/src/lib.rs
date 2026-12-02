@@ -18,7 +18,10 @@ use tonic::transport::{Channel, Endpoint};
 
 /// A Store reached at a server address. It opens no connection until its first call. A call
 /// that cannot reach the server, or whose answer holds no core value, fails as
-/// `StoreError::Unavailable` at once: no call is retried yet (snailbox-8qt.3.3). Only `create`
+/// `StoreError::Unavailable` and is not retried yet (snailbox-8qt.3.3). A refused connection
+/// fails at once; the `Endpoint` sets no `connect_timeout` or `timeout`, so a connection the
+/// network never answers waits for the operating system's TCP connect timeout, and a server
+/// that accepts the connection and never answers holds the call until it does. Only `create`
 /// and `show` reach the server so far; `list`, `inbox_list` and `inbox_mark` panic.
 pub struct RpcStore {
     runtime: Runtime,
