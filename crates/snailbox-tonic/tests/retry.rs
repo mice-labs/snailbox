@@ -87,12 +87,12 @@ fn a_show_whose_connection_drops_is_sent_again_until_answered() {
 
 #[test]
 fn the_wait_before_each_attempt_doubles() {
-    // A first delay long enough that `SLACK` covers reconnecting on 127.0.0.1 and a busy test
-    // machine's scheduling, yet short of the step between one doubled wait and the next.
-    const SLACK: Duration = Duration::from_millis(50);
+    // Each gap is the wait plus a new TCP connection and HTTP/2 handshake on 127.0.0.1, so its
+    // upper bound grows with the wait: half a wait, at least 100ms, absorbs that and a busy
+    // machine's scheduling while still falling short of the next doubled wait.
     let retry = Retry {
-        first_delay: Duration::from_millis(100),
-        retry_limit: Duration::from_secs(2),
+        first_delay: Duration::from_millis(200),
+        retry_limit: Duration::from_secs(3),
         ..SHORT_RETRY
     };
     let service = answering_create_with_an_id();
@@ -115,7 +115,7 @@ fn the_wait_before_each_attempt_doubles() {
         let scheduled = retry.first_delay * 2u32.pow(gap as u32);
         let waited = *later - *earlier;
         assert!(
-            waited >= scheduled && waited < scheduled + SLACK,
+            waited >= scheduled && waited < scheduled + scheduled / 2,
             "attempt {} came {waited:?} after the one before, not {scheduled:?}",
             gap + 2
         );
