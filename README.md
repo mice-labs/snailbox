@@ -183,7 +183,14 @@ takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
 and the client and server code generated from it) and `snailbox-proto-codegen` (the program
 that regenerates that code). The generated code is committed, so building needs no `protoc`;
 after editing the `.proto`, `make proto` regenerates it, which needs `protoc` on the `PATH` (or
-named by `PROTOC`). `cargo build`
+named by `PROTOC`); use the release `PROTOC_VERSION` names in `.github/workflows/check.yml`, since
+another version may generate different code. Only whoever edits the `.proto` and CI need
+`protoc`: `make proto-check` fails when the committed code differs from what the `.proto`
+generates. `make check` runs that comparison too, in the `snailbox-proto-codegen` tests, only
+where the `PROTOC_VERSION` environment variable is set, as CI sets it beside its pinned `protoc`;
+with it unset those tests skip, so `make check` passes without `protoc`. The tests do not check
+that the `protoc` they find is the version `PROTOC_VERSION` names, so with it set, a different
+version may report stale code. `cargo build`
 builds the `snailbox` binary from `snailbox-cli`; `snailbox --help` lists its commands.
 `make check` runs the formatter check, the linter (warnings fail it) and the tests over every
 crate, then the Markdown checks. The pre-commit check (`scripts/hooks/check-rust-fmt.sh`) is
