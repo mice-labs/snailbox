@@ -1,5 +1,6 @@
 //! The snailbox.v1 gRPC contract (ADR 0003): the messages and the `Store` service declared in
-//! `proto/snailbox/v1/snailbox.proto`, with the client and server code generated from it.
+//! `proto/snailbox/v1/snailbox.proto`, with the client and server code generated from it, and
+//! `store_error`, which carries a `StoreError` across as a gRPC status.
 //!
 //! The generated code is committed, so building this crate needs no `protoc`; `make proto`
 //! regenerates it after the `.proto` changes, and that needs `protoc`: the one the `PROTOC`
@@ -14,3 +15,5 @@ pub mod convert;
 pub mod v1 {
     include!("generated/snailbox.v1.rs");
 }
+
+pub mod store_error;

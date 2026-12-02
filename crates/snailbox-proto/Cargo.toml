@@ -1,6 +1,6 @@
 [package]
 name = "snailbox-proto"
-description = "The snailbox.v1 gRPC contract and the client and server code generated from it"
+description = "The snailbox.v1 gRPC contract, the client and server code generated from it, the conversions between snailbox's core types and its messages, and those between snailbox's StoreError and a gRPC status"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
