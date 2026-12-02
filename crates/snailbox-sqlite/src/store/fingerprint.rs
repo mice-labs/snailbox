@@ -1,9 +1,10 @@
 //! A new Message's content fingerprint, which the messages row keeps so that a `create` repeated
 //! under a kept Idempotency key is decided by comparing one column. It is the SHA-256 of the
 //! content as a JSON array: Sender, Receivers in the order given, subject, body and full parent
-//! id, in that position. JSON writes each value unambiguously, so two different contents never
-//! share a canonical form: an absent body or parent is `null` and an empty body `""`. The
-//! digest is computed here because SQLite has no hash function.
+//! id, in that order. Each field serialises as a string, as `null` for an absent body or parent,
+//! or (Receivers) as a list of strings. The array has a fixed length and fixed positions, so two
+//! different contents never share a canonical form: an absent body or parent is `null` and an
+//! empty body `""`. The digest is computed here because SQLite has no hash function.
 
 use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
 use serde::Serialize;
@@ -13,8 +14,8 @@ use snailbox::message::{MessageId, Name, NewMessage, Receivers, Subject};
 /// The SHA-256 of a new Message's content in its canonical form, bound as a 32-byte BLOB.
 pub(super) struct Fingerprint([u8; 32]);
 
-/// The content a fingerprint covers, serialised as a JSON array of its fields in the order of
-/// its canonical form.
+/// The content a fingerprint covers, serialised as a JSON array of its fields in the order the
+/// module header gives.
 #[derive(Serialize)]
 struct Content<'a>(
     &'a Name,
