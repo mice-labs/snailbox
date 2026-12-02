@@ -173,16 +173,21 @@ locked". Every Message they store gets its own place in sequence-number order, s
 
 ## Development
 
-The repo is a Cargo workspace of five crates under `crates/`: `snailbox` (the Message and
+The repo is a Cargo workspace of seven crates under `crates/`: `snailbox` (the Message and
 listing types, and the `Store` trait with its errors and Inbox handles), `snailbox-sqlite` (the
 Store kept in a SQLite database file, implementing that trait, and its folder),
 `snailbox-cli` (the command line, which reaches the Store only through the trait, and its
 tests), `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
-takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`) and
+takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
 `snailbox-proto` (the `snailbox.v1` gRPC contract of ADR 0003, its `.proto` under `proto/`,
 the client and server code generated from it, and the hand-written conversions between
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
-status, which is why it depends on `snailbox`).
+status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
+implements the trait over the `snailbox.v1` client on tonic's transport, running each call on a
+tokio runtime of its own; so far only `create` and `show` reach the server) and
+`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values and
+records each request, listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]`
+only).
 
 `snailbox-proto`'s build script generates its client and server code from the `.proto` at
 compile time, into Cargo's build folder rather than the repo, so building the workspace, or any

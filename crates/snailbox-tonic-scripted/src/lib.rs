@@ -1,0 +1,212 @@
+//! A snailbox.v1 service for tests, built from the generated server stubs: it answers each call
+//! with the answer a test scripted for it and records every request it receives, keeping no
+//! Messages of its own. It listens on a port of 127.0.0.1 the system picks, so a test reaches it
+//! at `address()` from its own process or from a `snailbox` command it runs. A crate takes this
+//! one in its `[dev-dependencies]` only, so nothing here reaches a build that is not a test.
+
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use snailbox_proto::v1::store_server::{Store, StoreServer};
+use snailbox_proto::v1::{
+    CreateRequest, CreateResponse, InboxListRequest, InboxListResponse, InboxMarkRequest,
+    InboxMarkResponse, ListRequest, ListResponse, ShowRequest, ShowResponse,
+};
+use tokio::sync::oneshot;
+use tonic::metadata::MetadataMap;
+use tonic::transport::server::TcpIncoming;
+use tonic::transport::Server;
+use tonic::{Request, Response, Status};
+
+/// A request as the service received it: its metadata, where credentials would travel, and its
+/// message.
+#[derive(Debug, Clone)]
+pub struct Received<T> {
+    pub metadata: MetadataMap,
+    pub message: T,
+}
+
+/// The answer a call gives every time it is made until the test scripts another, or `None`
+/// when the test scripted none.
+struct Scripted<Req, Resp> {
+    answer: Mutex<Option<Result<Resp, Status>>>,
+    received: Mutex<Vec<Received<Req>>>,
+}
+
+impl<Req, Resp> Default for Scripted<Req, Resp> {
+    fn default() -> Self {
+        Self {
+            answer: Mutex::new(None),
+            received: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl<Req: Clone, Resp: Clone> Scripted<Req, Resp> {
+    fn answer_with(&self, answer: Result<Resp, Status>) {
+        *self
+            .answer
+            .lock()
+            .expect("no thread panicked holding the answer") = Some(answer);
+    }
+
+    fn received(&self) -> Vec<Received<Req>> {
+        self.received
+            .lock()
+            .expect("no thread panicked holding the requests")
+            .clone()
+    }
+
+    fn answer(&self, request: Request<Req>) -> Result<Response<Resp>, Status> {
+        let (metadata, _, message) = request.into_parts();
+        self.received
+            .lock()
+            .expect("no thread panicked holding the requests")
+            .push(Received { metadata, message });
+        self.answer
+            .lock()
+            .expect("no thread panicked holding the answer")
+            .clone()
+            .unwrap_or_else(|| Err(Status::unimplemented("the test scripted no answer")))
+            .map(Response::new)
+    }
+}
+
+#[derive(Default)]
+struct Script {
+    create: Scripted<CreateRequest, CreateResponse>,
+    show: Scripted<ShowRequest, ShowResponse>,
+}
+
+#[tonic::async_trait]
+impl Store for Script {
+    async fn create(
+        &self,
+        request: Request<CreateRequest>,
+    ) -> Result<Response<CreateResponse>, Status> {
+        self.create.answer(request)
+    }
+
+    async fn show(&self, request: Request<ShowRequest>) -> Result<Response<ShowResponse>, Status> {
+        self.show.answer(request)
+    }
+
+    async fn list(&self, _: Request<ListRequest>) -> Result<Response<ListResponse>, Status> {
+        Err(Status::unimplemented(
+            "the scripted service answers no list",
+        ))
+    }
+
+    async fn inbox_list(
+        &self,
+        _: Request<InboxListRequest>,
+    ) -> Result<Response<InboxListResponse>, Status> {
+        Err(Status::unimplemented(
+            "the scripted service answers no inbox list",
+        ))
+    }
+
+    async fn inbox_mark(
+        &self,
+        _: Request<InboxMarkRequest>,
+    ) -> Result<Response<InboxMarkResponse>, Status> {
+        Err(Status::unimplemented(
+            "the scripted service answers no inbox mark",
+        ))
+    }
+}
+
+/// The running service. Dropping it stops the service and waits for its thread to end.
+pub struct ScriptedService {
+    address: String,
+    script: Arc<Script>,
+    stop: Option<oneshot::Sender<()>>,
+    serving: Option<JoinHandle<()>>,
+}
+
+impl ScriptedService {
+    /// Starts the service on its own thread. It accepts connections as soon as this returns,
+    /// because the port is bound before the thread starts.
+    pub fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port of 127.0.0.1 is free");
+        listener
+            .set_nonblocking(true)
+            .expect("the listener can be made non-blocking");
+        let address = format!(
+            "http://{}",
+            listener
+                .local_addr()
+                .expect("a bound listener has an address")
+        );
+        let script = Arc::new(Script::default());
+        let served = Arc::clone(&script);
+        let (stop, stopped) = oneshot::channel();
+        let serving = std::thread::spawn(move || serve(listener, served, stopped));
+        Self {
+            address,
+            script,
+            stop: Some(stop),
+            serving: Some(serving),
+        }
+    }
+
+    /// The service's address, `http://127.0.0.1:<port>`.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// Makes every Create answer with `answer` from now on.
+    pub fn answer_create(&self, answer: Result<CreateResponse, Status>) {
+        self.script.create.answer_with(answer);
+    }
+
+    /// Makes every Show answer with `answer` from now on.
+    pub fn answer_show(&self, answer: Result<ShowResponse, Status>) {
+        self.script.show.answer_with(answer);
+    }
+
+    /// Each Create request received so far, oldest first.
+    pub fn creates_received(&self) -> Vec<Received<CreateRequest>> {
+        self.script.create.received()
+    }
+
+    /// Each Show request received so far, oldest first.
+    pub fn shows_received(&self) -> Vec<Received<ShowRequest>> {
+        self.script.show.received()
+    }
+}
+
+impl Drop for ScriptedService {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            // The serving thread may have ended already, dropping the receiver; then there is
+            // nothing to stop.
+            let _ = stop.send(());
+        }
+        if let Some(serving) = self.serving.take() {
+            let _ = serving.join();
+        }
+    }
+}
+
+fn serve(listener: TcpListener, script: Arc<Script>, stopped: oneshot::Receiver<()>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a current-thread runtime builds");
+    let listener = {
+        let _inside = runtime.enter();
+        tokio::net::TcpListener::from_std(listener).expect("the bound listener is handed to tokio")
+    };
+    runtime.spawn(
+        Server::builder()
+            .serve_with_incoming(StoreServer::from_arc(script), TcpIncoming::from(listener)),
+    );
+    // Stopping drops the runtime with the server and its connections still on it, rather than
+    // shutting down gracefully: a graceful shutdown waits for each client to close its
+    // connection, and a client still open when the service is dropped would never be answered.
+    runtime.block_on(async {
+        let _ = stopped.await;
+    });
+}
