@@ -76,9 +76,8 @@ pub fn store_error_from(
 
 /// The data-bearing failure `status` carries in its details, or `None` when they hold none
 /// this client can read.
-// A function: `Status` and `StoreError` are both foreign, so the orphan rule allows no
-// `TryFrom<&Status> for StoreError` impl, and a `NoMessage` needs `argument_for`, which no impl
-// could take anyway.
+// A function rather than a `TryFrom<&Status>` impl, for the reasons in the note above
+// `status_from`.
 fn rebuilt(
     status: &Status,
     argument_for: impl FnOnce(&IdPrefix) -> IdArgument,

@@ -79,7 +79,8 @@ where
     texts.iter().map(|text| parse(field, text)).collect()
 }
 
-// A function: `[T]` and `Vec<String>` are both foreign, so the orphan rule allows no impl.
+// A function: `[T]` and `Vec<String>` are foreign whatever `T` is, so the orphan rule allows no
+// impl between them.
 fn texts<T: ToString>(values: &[T]) -> Vec<String> {
     values.iter().map(T::to_string).collect()
 }
@@ -293,7 +294,8 @@ impl TryFrom<v1::ShowResponse> for ShownMessage {
 }
 
 /// Each core value the messages hold, in order.
-// A function: `Vec<M>` and `Vec<T>` are both foreign, so the orphan rule allows no impl.
+// A function: `Vec<M>` and `Vec<T>` are foreign whatever `M` and `T` are, so the orphan rule
+// allows no impl between them.
 fn try_each<T, M>(messages: Vec<M>) -> Result<Vec<T>, FromWireError>
 where
     T: TryFrom<M, Error = FromWireError>,
