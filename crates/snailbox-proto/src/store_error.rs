@@ -16,7 +16,8 @@ use crate::v1::{
 
 // Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
-// `From` impls. `IdArgument`'s conversion below has a `From` impl because its target is ours.
+// `From` impls. `id_argument` is a function rather than a conversion trait impl because it
+// takes prost's raw `i32` field and folds `ID_ARGUMENT_UNSPECIFIED` into `None`.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
@@ -76,6 +77,7 @@ fn rebuilt(status: &Status) -> Option<StoreError> {
             argument: id_argument(argument)?,
             prefix: prefix.parse().ok()?,
         }),
+        Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => None,
         Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
             Some(StoreError::SeveralMessages {
                 prefix: prefix.parse().ok()?,
@@ -97,33 +99,28 @@ fn rebuilt(status: &Status) -> Option<StoreError> {
     }
 }
 
-impl From<IdArgument> for v1::IdArgument {
-    fn from(argument: IdArgument) -> Self {
-        match argument {
-            IdArgument::After => Self::After,
-            IdArgument::Before => Self::Before,
-            IdArgument::Upthread => Self::Upthread,
-            IdArgument::Downthread => Self::Downthread,
-            IdArgument::Thread => Self::Thread,
-            IdArgument::Show => Self::Show,
-            IdArgument::Mark => Self::Mark,
-            IdArgument::ReplyTo => Self::ReplyTo,
+/// Pairs each `IdArgument` with the contract value of the same name, in both directions, from
+/// the one list of variants it is given; both matches stay exhaustive, so a variant added on
+/// either side fails to compile until the list names it.
+macro_rules! id_argument_conversions {
+    ($($variant:ident),+ $(,)?) => {
+        impl From<IdArgument> for v1::IdArgument {
+            fn from(argument: IdArgument) -> Self {
+                match argument {
+                    $(IdArgument::$variant => Self::$variant,)+
+                }
+            }
         }
-    }
+
+        /// The argument the contract's `argument` field names, or `None` for one it does not
+        /// know or for `ID_ARGUMENT_UNSPECIFIED`, which names none.
+        fn id_argument(argument: i32) -> Option<IdArgument> {
+            match v1::IdArgument::try_from(argument).ok()? {
+                v1::IdArgument::Unspecified => None,
+                $(v1::IdArgument::$variant => Some(IdArgument::$variant),)+
+            }
+        }
+    };
 }
 
-/// The argument the contract's `argument` field names, or `None` for one it does not know or
-/// for `ID_ARGUMENT_UNSPECIFIED`, which names none.
-fn id_argument(argument: i32) -> Option<IdArgument> {
-    match v1::IdArgument::try_from(argument).ok()? {
-        v1::IdArgument::Unspecified => None,
-        v1::IdArgument::After => Some(IdArgument::After),
-        v1::IdArgument::Before => Some(IdArgument::Before),
-        v1::IdArgument::Upthread => Some(IdArgument::Upthread),
-        v1::IdArgument::Downthread => Some(IdArgument::Downthread),
-        v1::IdArgument::Thread => Some(IdArgument::Thread),
-        v1::IdArgument::Show => Some(IdArgument::Show),
-        v1::IdArgument::Mark => Some(IdArgument::Mark),
-        v1::IdArgument::ReplyTo => Some(IdArgument::ReplyTo),
-    }
-}
+id_argument_conversions!(After, Before, Upthread, Downthread, Thread, Show, Mark, ReplyTo);

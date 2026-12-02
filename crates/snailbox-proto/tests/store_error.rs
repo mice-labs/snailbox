@@ -162,12 +162,13 @@ fn no_message_names_each_argument_by_its_contract_value_and_comes_back_with_it()
 }
 
 #[test]
-fn an_unavailable_store_crosses_with_no_details_and_comes_back_unavailable() {
+fn an_unavailable_store_crosses_with_no_details_nor_its_cause_and_comes_back_unavailable() {
     let status = status_from(StoreError::Unavailable {
         cause: "the disk is full".into(),
     });
 
     assert_eq!(status.code(), Code::Unavailable);
+    assert_eq!(status.message(), "cannot reach, read or write the Store");
     assert!(status.details().is_empty(), "no details: {status:?}");
     assert!(matches!(
         store_error_from(status),
@@ -219,6 +220,13 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
             failure(Failure::NoMessage(NoMessage {
                 argument: v1::IdArgument::Show.into(),
                 prefix: String::new(),
+            })),
+        ),
+        (
+            "several Messages with no ids",
+            failure(Failure::SeveralMessages(SeveralMessages {
+                prefix: "0b".to_owned(),
+                ids: Vec::new(),
             })),
         ),
         (
