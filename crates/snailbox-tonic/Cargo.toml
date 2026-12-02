@@ -10,7 +10,7 @@ snailbox.workspace = true
 snailbox-proto.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
-tonic = { workspace = true, features = ["channel"] }
+tonic = { workspace = true, features = ["channel", "tls-ring", "tls-webpki-roots"] }
 
 [dev-dependencies]
 chrono.workspace = true

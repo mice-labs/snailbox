@@ -109,8 +109,10 @@ the letter case it was typed. They never take a date or time: ids are random UUI
 or time matches no Message, and the no-match error adds that the argument or flag takes a
 Message id, not a date or time, and to run `snailbox list` to find one. The exception is an
 all-digit value such as `20261126`, which is also a valid id prefix: it is read as one, and
-matches a Message only when that Message's id happens to start with it. There is no daemon:
-`create`, `show`, `list` and `inbox` each open the Store directly.
+matches a Message only when that Message's id happens to start with it. The commands run no
+daemon of their own: `create`, `show`, `list` and `inbox` each reach the Store at its Store
+location, opening the database file directly for a folder, or calling the server that keeps the
+Store for an address (below).
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's
@@ -154,17 +156,25 @@ out `left_out` is 0 and `next` is null, so the object has one shape either way. 
 limit combine with `--to` and `--from`, which narrow the matches before the limit applies, as do
 the thread filters.
 
-The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names when it is
-set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/` when
-`HOME` is set and non-empty. An empty variable counts as unset, so with `SNAILBOX_STORE`,
-`XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with `snailbox: cannot find the
-Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. `SNAILBOX_STORE` takes a folder path only: a value starting with `http://` or
-`https://` is refused, as a server address is not yet supported, and `./https:/x` names a
-folder. `create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
-by its owner only; a folder that already exists keeps its permissions. The database file
-`store.sqlite3`, when snailbox creates it, is readable and writable by its owner only whatever
-the folder's permissions, so other users cannot read the Messages even in a folder they can
-list; a database file that already exists keeps its permissions.
+A `SNAILBOX_STORE` value starting with `http://` or `https://` is the address of a server that
+keeps the Store, and the command reaches it over gRPC, sending no credentials; an `https://`
+address is reached over TLS, trusting only the webpki root certificates, so a server whose
+certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
+setting adds a CA. Any other value is a folder
+path, so `./https:/x` names a folder. When the server answers, a command run against an address
+leaves the working folder alone and prints what it prints against a folder. When the server
+cannot be reached, the command exits 1 with an error on standard error, and does not retry yet.
+Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
+With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
+names when it is set, else `$XDG_DATA_HOME/snailbox/` when that is set, else
+`~/.local/share/snailbox/` when `HOME` is set and non-empty. An empty variable counts as unset,
+so with `SNAILBOX_STORE`, `XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with
+`snailbox: cannot find the Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`.
+The rest of this paragraph is about a folder: `create`, `show`, `list` and `inbox` each create
+a missing folder, readable and writable by its owner only; a folder that already exists keeps
+its permissions. The database file `store.sqlite3`, when snailbox creates it, is readable and
+writable by its owner only whatever the folder's permissions, so other users cannot read the
+Messages even in a folder they can list; a database file that already exists keeps its permissions.
 
 Several processes can run `create` against one Store at once: SQLite lets one write at a
 time, and the others wait for it, up to 30 seconds each, before failing with "database is
@@ -185,10 +195,10 @@ the client and server code generated from it, and the hand-written conversions b
 status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
 implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
 the one tokio runtime the RPC Store owns, and sending a call again, with exponential backoff for
-about 30 seconds, only while no answer arrives) and
-`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values,
-drops connections and delays on cue, and records each request, listening on `127.0.0.1`, which a
-crate takes in its `[dev-dependencies]` only).
+about 30 seconds, only while no answer arrives; `create`, `show`, `list` and `inbox` all reach
+the server through it) and `snailbox-tonic-scripted` (a `snailbox.v1` service for tests that
+answers with canned values, drops connections and delays on cue, and records each request,
+listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]` only).
 
 `snailbox-proto`'s build script generates its client and server code from the `.proto` at
 compile time, into Cargo's build folder rather than the repo, so building the workspace, or any

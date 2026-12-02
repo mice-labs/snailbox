@@ -7,7 +7,9 @@ status: accepted
 Agents on different machines exchange Messages through one authoritative Store. A command
 finds it through its Store location, the `SNAILBOX_STORE` variable: a folder path opens the
 SQLite Store on that machine, and an `http://` or `https://` address reaches a server that
-keeps the Store, over gRPC. Both are implementations of one `Store` trait, so every command
+keeps the Store, over gRPC (an `https://` address over TLS, verifying the server's certificate
+against the webpki roots only: a server whose certificate none of them signs, self-signed or
+from a private CA, cannot be reached, and no setting adds a CA). Both are implementations of one `Store` trait, so every command
 behaves the same against either. The server is a separate tool, `snailbox-server`; this repo
 holds the trait, the SQLite Store, the gRPC client and the `.proto` contract
 (`snailbox.v1`) that both sides build from.

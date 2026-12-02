@@ -19,7 +19,7 @@ use snailbox_proto::store_error::store_error_from;
 use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
 use tokio::runtime::Runtime;
-use tonic::transport::{Channel, Endpoint};
+use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 use tonic::{Response, Status};
 
 use retry::NoAnswer;
@@ -27,11 +27,11 @@ pub use retry::Retry;
 
 /// A Store reached at a server address. It opens no connection until its first call. A call no
 /// answer arrives for, because the connection is refused or dropped or the attempt's deadline
-/// passes, is sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When the
-/// retry limit passes with no answer, `create` fails as `StoreError::OutcomeUnknown` and every
-/// other operation as `StoreError::Unavailable`. An answer ends the call, an error status
-/// included, even an Unavailable one: the server sent it. An answer that holds no core value
-/// fails as `StoreError::Unavailable`.
+/// passes, is sent again as its `Retry` says; a `create` sends the same Idempotency key each
+/// time. When the retry limit passes with no answer, `create` fails as
+/// `StoreError::OutcomeUnknown` and every other operation as `StoreError::Unavailable`. An
+/// answer ends the call, an error status included, even an Unavailable one: the server sent it.
+/// An answer that holds no core value fails as `StoreError::Unavailable`.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
@@ -48,6 +48,13 @@ pub enum OpenError {
         #[source]
         cause: tonic::transport::Error,
     },
+    /// The TLS settings of an `https://` address could not be applied.
+    #[error("cannot set up TLS for {address}")]
+    Tls {
+        address: String,
+        #[source]
+        cause: tonic::transport::Error,
+    },
     /// The runtime the calls run on could not be built.
     #[error("cannot start the runtime that reaches the Store")]
     Runtime(#[source] std::io::Error),
@@ -60,14 +67,24 @@ impl RpcStore {
         Self::with_retry(address, Retry::default())
     }
 
-    /// An RPC Store for the server at `address` that retries as `retry` says.
+    /// An RPC Store for the server at `address` that retries as `retry` says. An `https://`
+    /// address is reached over TLS, verifying the server's certificate against the webpki roots.
     pub fn with_retry(address: &str, retry: Retry) -> Result<Self, OpenError> {
-        let endpoint = Endpoint::from_shared(address.to_owned()).map_err(|cause| {
+        let mut endpoint = Endpoint::from_shared(address.to_owned()).map_err(|cause| {
             OpenError::InvalidAddress {
                 address: address.to_owned(),
                 cause,
             }
         })?;
+        if address.starts_with("https://") {
+            // Trusts the webpki root certificates and sends no client certificate (ADR 0003).
+            endpoint = endpoint
+                .tls_config(ClientTlsConfig::new().with_webpki_roots())
+                .map_err(|cause| OpenError::Tls {
+                    address: address.to_owned(),
+                    cause,
+                })?;
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
