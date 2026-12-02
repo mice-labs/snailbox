@@ -163,7 +163,8 @@ certificate none of them signs (self-signed, or from a private CA) cannot be rea
 setting adds a CA. Any other value is a folder
 path, so `./https:/x` names a folder. When the server answers, a command run against an address
 leaves the working folder alone and prints what it prints against a folder. When no answer
-arrives (the connection is refused or dropped, or an attempt goes unanswered for 10 seconds),
+arrives (any transport failure before the server answers, such as a refused or dropped
+connection or a failed TLS handshake, or an attempt left unanswered for 10 seconds),
 the command sends the call again, waiting twice as long before each attempt, for about 30
 seconds in all, the time a command given a folder waits for SQLite's write lock; if no attempt
 is answered by then, it exits 1 with an error on standard error. A `create` resends the same

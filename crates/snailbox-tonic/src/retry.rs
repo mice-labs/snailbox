@@ -39,8 +39,8 @@ impl Default for Retry {
 #[error("no answer came from the server in {retry_limit:?}")]
 pub struct NoAnswer {
     retry_limit: Duration,
-    /// Why the last attempt got no answer: the client's own status for a connection refused or
-    /// dropped, or the deadline that passed.
+    /// Why the last attempt got no answer: the client's own status for a transport failure (a
+    /// connection refused or dropped, or a failed TLS handshake), or the deadline that passed.
     #[source]
     last: Box<dyn std::error::Error + Send + Sync>,
 }
@@ -78,8 +78,8 @@ impl Retry {
 }
 
 /// Whether `status` is the client's own account of a call no answer arrived for. tonic gives a
-/// status it makes from a transport failure (a connection refused, reset or closed) that
-/// failure as its source; a status the server sent, decoded from the answer's trailers or HTTP
+/// status it makes from any transport failure before the server answers (a connection refused,
+/// reset or closed, or a failed TLS handshake) that failure as its source, so each is retried; a status the server sent, decoded from the answer's trailers or HTTP
 /// status, has none. That rests on tonic 0.14's `Status::from_error`; a tonic that gave a
 /// server's status a source would make such a status retried, which the retry tests catch.
 fn is_no_answer(status: &Status) -> bool {

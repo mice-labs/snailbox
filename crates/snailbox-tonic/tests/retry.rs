@@ -10,6 +10,7 @@
 
 mod common;
 
+use std::error::Error;
 use std::time::{Duration, Instant};
 
 use common::{
@@ -152,9 +153,23 @@ fn a_create_no_service_answers_by_the_retry_limit_fails_as_an_unknown_outcome() 
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
     assert_eq!(cause.to_string(), "no answer came from the server in 300ms");
+    assert_the_last_attempt_was_refused(cause.as_ref());
     assert!(
         took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
         "the create gave up after {took:?}"
+    );
+}
+
+/// A refused attempt ends at once, so a last attempt that ended refused, not at the attempt's
+/// deadline, shows attempts kept being made until the retry limit passed.
+fn assert_the_last_attempt_was_refused(cause: &(dyn Error + 'static)) {
+    let last = cause
+        .source()
+        .expect("the cause names the last attempt's failure");
+    assert!(
+        last.downcast_ref::<tonic::Status>()
+            .is_some_and(|status| status.source().is_some()),
+        "the last attempt ended as {last:?}, not as a refused connection"
     );
 }
 
@@ -215,4 +230,5 @@ fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_
         panic!("the call failed as {error:?}, not as Unavailable");
     };
     assert_eq!(cause.to_string(), "no answer came from the server in 300ms");
+    assert_the_last_attempt_was_refused(cause.as_ref());
 }

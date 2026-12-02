@@ -5,8 +5,10 @@
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
 //! reached over TLS: against a port nothing listens on the command fails with the refused
 //! connection and creates no folder, and against the scripted service, which speaks plaintext,
-//! the TLS handshake starts and fails with rustls's InvalidContentType. No test here completes a TLS handshake, as that needs a
-//! server certificate the webpki roots trust.
+//! the TLS handshake starts and fails with rustls's InvalidContentType. Neither failure is
+//! immediate: the CLI's RPC Store retries each for its default 30-second retry limit before the
+//! command fails, so those two tests take about 30 seconds each. No test here completes a TLS
+//! handshake, as that needs a server certificate the webpki roots trust.
 
 mod common;
 
