@@ -1,7 +1,8 @@
 //! Which folder holds the Store, and that `create`, `show`, `list` and `inbox` each create it on
 //! first use for its owner only. A Message created under one setting is shown again with
 //! `SNAILBOX_STORE` pointing at the folder that setting should have chosen, and with none of the
-//! location variables set the command fails saying it cannot find the Store folder. Other tests
+//! location variables set, or with `HOME` empty and the other two unset, the command fails saying
+//! it cannot find the Store folder. Other tests
 //! read modes: a folder snailbox creates is 700 and holds the Store's database file, which is 600,
 //! and in a folder that already exists with mode 755 the database file snailbox creates is
 //! 600 while the folder keeps 755. A `create` refused as a usage error, a repeated `--to`, exits
@@ -153,6 +154,22 @@ fn a_fresh_home_gets_the_store_database_file_for_its_owner_only() {
 fn with_no_location_variable_set_the_command_says_it_cannot_find_the_store_folder() {
     let output = bare_command()
         .env_remove("HOME")
+        .args(["list"])
+        .output()
+        .expect("the snailbox binary runs");
+
+    assert!(!output.status.success(), "list succeeded");
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert_eq!(
+        stderr(&output),
+        "snailbox: cannot find the Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset\n"
+    );
+}
+
+#[test]
+fn an_empty_home_counts_as_unset_and_the_command_says_it_cannot_find_the_store_folder() {
+    let output = bare_command()
+        .env("HOME", "")
         .args(["list"])
         .output()
         .expect("the snailbox binary runs");

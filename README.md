@@ -158,7 +158,7 @@ The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names
 set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/` when
 `HOME` is set and non-empty. An empty variable counts as unset, so with `SNAILBOX_STORE`,
 `XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with `snailbox: cannot find the
-Store folder`. `SNAILBOX_STORE` takes a folder path only: a value starting with `http://` or
+Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. `SNAILBOX_STORE` takes a folder path only: a value starting with `http://` or
 `https://` is refused, as a server address is not yet supported, and `./https:/x` names a
 folder. `create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
 by its owner only; a folder that already exists keeps its permissions. The database file

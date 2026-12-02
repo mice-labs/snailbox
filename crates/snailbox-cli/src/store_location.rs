@@ -20,8 +20,9 @@ pub enum StoreLocationError {
 }
 
 /// The Store folder: the path `SNAILBOX_STORE` holds when set, else `$XDG_DATA_HOME/snailbox`
-/// when that is set, else `~/.local/share/snailbox`. An empty variable counts as unset, as the
-/// XDG Base Directory specification has it. A `SNAILBOX_STORE` value starting with `http://` or
+/// when that is set, else `~/.local/share/snailbox` when `HOME` is set, else
+/// [`StoreLocationError::NoFolder`]. An empty variable counts as unset, as the XDG Base Directory
+/// specification has it, so `HOME` must be set and non-empty for the last fallback. A `SNAILBOX_STORE` value starting with `http://` or
 /// `https://` is an address and is refused; any other value is a folder path, so `./https:/x`
 /// names a folder.
 pub fn store_folder() -> Result<PathBuf, StoreLocationError> {
