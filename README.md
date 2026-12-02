@@ -156,21 +156,23 @@ out `left_out` is 0 and `next` is null, so the object has one shape either way. 
 limit combine with `--to` and `--from`, which narrow the matches before the limit applies, as do
 the thread filters.
 
-The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names when it is
-set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/` when
-`HOME` is set and non-empty. An empty variable counts as unset, so with `SNAILBOX_STORE`,
-`XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with `snailbox: cannot find the
-Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. A `SNAILBOX_STORE` value
-starting with `http://` or `https://` is instead the address of a server that keeps the Store,
-and the command reaches it over gRPC, sending no credentials; any other value is a folder path,
-so `./https:/x` names a folder. A command run against an address leaves the working folder
-alone and prints what it prints against a folder. Only `SNAILBOX_STORE` can name an address;
-`XDG_DATA_HOME` and `HOME` only choose a folder. The rest of this paragraph is about a folder:
-`create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
-by its owner only; a folder that already exists keeps its permissions. The database file
-`store.sqlite3`, when snailbox creates it, is readable and writable by its owner only whatever
-the folder's permissions, so other users cannot read the Messages even in a folder they can
-list; a database file that already exists keeps its permissions.
+A `SNAILBOX_STORE` value starting with `http://` or `https://` is the address of a server that
+keeps the Store, and the command reaches it over gRPC, sending no credentials; an `https://`
+address is reached over TLS, trusting the webpki root certificates. Any other value is a folder
+path, so `./https:/x` names a folder. When the server answers, a command run against an address
+leaves the working folder alone and prints what it prints against a folder. When the server
+cannot be reached, the command exits 1 with an error on standard error, and does not retry yet.
+Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
+With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
+names when it is set, else `$XDG_DATA_HOME/snailbox/` when that is set, else
+`~/.local/share/snailbox/` when `HOME` is set and non-empty. An empty variable counts as unset,
+so with `SNAILBOX_STORE`, `XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with
+`snailbox: cannot find the Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`.
+The rest of this paragraph is about a folder: `create`, `show`, `list` and `inbox` each create
+a missing folder, readable and writable by its owner only; a folder that already exists keeps
+its permissions. The database file `store.sqlite3`, when snailbox creates it, is readable and
+writable by its owner only whatever the folder's permissions, so other users cannot read the
+Messages even in a folder they can list; a database file that already exists keeps its permissions.
 
 Several processes can run `create` against one Store at once: SQLite lets one write at a
 time, and the others wait for it, up to 30 seconds each, before failing with "database is
@@ -190,10 +192,10 @@ the client and server code generated from it, and the hand-written conversions b
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
 status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
 implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
-the one tokio runtime the RPC Store owns; so far only `create` and `show` reach the server) and
-`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values and
-records each request, listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]`
-only).
+the one tokio runtime the RPC Store owns; `create`, `show`, `list` and `inbox` all reach the
+server through it) and `snailbox-tonic-scripted` (a `snailbox.v1` service for tests that
+answers with canned values and records each request, listening on `127.0.0.1`, which a crate
+takes in its `[dev-dependencies]` only).
 
 `snailbox-proto`'s build script generates its client and server code from the `.proto` at
 compile time, into Cargo's build folder rather than the repo, so building the workspace, or any

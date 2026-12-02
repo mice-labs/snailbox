@@ -14,7 +14,7 @@ use snailbox_proto::store_error::store_error_from;
 use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
 use tokio::runtime::Runtime;
-use tonic::transport::{Channel, Endpoint};
+use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 
 /// A Store reached at a server address. It opens no connection until its first call. A call
 /// that cannot reach the server, or whose answer holds no core value, fails as
@@ -43,14 +43,20 @@ pub enum OpenError {
 }
 
 impl RpcStore {
-    /// An RPC Store for the server at `address`, such as `http://127.0.0.1:50051`.
+    /// An RPC Store for the server at `address`, such as `http://127.0.0.1:50051`. An `https://`
+    /// address is reached over TLS, verifying the server's certificate against the webpki roots.
     pub fn new(address: &str) -> Result<Self, OpenError> {
-        let endpoint = Endpoint::from_shared(address.to_owned()).map_err(|cause| {
-            OpenError::InvalidAddress {
-                address: address.to_owned(),
-                cause,
-            }
-        })?;
+        let invalid = |cause| OpenError::InvalidAddress {
+            address: address.to_owned(),
+            cause,
+        };
+        let mut endpoint = Endpoint::from_shared(address.to_owned()).map_err(invalid)?;
+        if address.starts_with("https://") {
+            // Trusts the webpki root certificates and sends no client certificate (ADR 0003).
+            endpoint = endpoint
+                .tls_config(ClientTlsConfig::new().with_webpki_roots())
+                .map_err(invalid)?;
+        }
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

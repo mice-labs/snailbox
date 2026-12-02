@@ -21,6 +21,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
+prost-types.workspace = true
 rusqlite.workspace = true
 snailbox-proto.workspace = true
 snailbox-tonic-scripted.workspace = true
