@@ -9,7 +9,7 @@ publish.workspace = true
 snailbox.workspace = true
 snailbox-proto.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "time"] }
 tonic = { workspace = true, features = ["channel"] }
 
 [dev-dependencies]

@@ -84,6 +84,11 @@ is refused. It is not the Message's id, names no Message in any other
 command, and is never shown with the Message.
 _Avoid_: nonce, request id, token, Message id (for the key)
 
+**Unknown outcome**:
+How a create ends when no answer came from the Store, so whether it stored the Message cannot
+be told. Creating again with the same Idempotency key stores the Message at most once.
+_Avoid_: timeout, lost create, failed create
+
 **Limit**:
 The most Messages `list` or `inbox list` returns, set by `--limit`. It is 50 when not given and
 at least 1; 0 is refused, so there is no unlimited listing.

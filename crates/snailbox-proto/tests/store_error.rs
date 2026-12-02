@@ -173,6 +173,24 @@ fn an_unavailable_store_crosses_with_no_details_nor_its_cause_and_comes_back_una
     ));
 }
 
+#[test]
+fn an_unknown_outcome_crosses_with_its_message_and_comes_back_unavailable() {
+    let status = status_from(StoreError::OutcomeUnknown {
+        cause: "the connection dropped".into(),
+    });
+
+    assert_eq!(status.code(), Code::Unavailable);
+    assert_eq!(
+        status.message(),
+        "no answer came from the Store, so whether the Message was stored is unknown"
+    );
+    assert!(status.details().is_empty(), "no details: {status:?}");
+    assert!(matches!(
+        read_by_client(status),
+        StoreError::Unavailable { .. }
+    ));
+}
+
 /// The StoreError a client reads from `status`, naming `show` as the argument of a NoMessage.
 fn read_by_client(status: Status) -> StoreError {
     store_error_from(status, |_| IdArgument::Show)

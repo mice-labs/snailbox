@@ -1,12 +1,9 @@
-//! When the RPC Store gets no answer it can read from the scripted snailbox.v1 service, the call
+//! When the scripted snailbox.v1 service answers with nothing the RPC Store can read, the call
 //! fails as `StoreError::Unavailable`: the service answers with a value that is no core value,
-//! or fails the call with an Unavailable or internal status, or no service listens at the
-//! address. Each call crosses a real connection to 127.0.0.1, or
-//! is refused there.
+//! or fails the call with an Unavailable or internal status. Each call crosses a real
+//! connection to 127.0.0.1. A call that gets no answer at all is in `retry.rs`.
 
 mod common;
-
-use std::net::{TcpListener, TcpStream};
 
 use common::{key, name, new_message, prefix, store_of, STORED_ID};
 use snailbox::listing::Limit;
@@ -14,7 +11,6 @@ use snailbox::message::DeliveryState;
 use snailbox::store::{ListFilter, Store, StoreError};
 use snailbox_proto::store_error::status_from;
 use snailbox_proto::v1;
-use snailbox_tonic::RpcStore;
 use snailbox_tonic_scripted::ScriptedService;
 
 fn cause_of(error: StoreError) -> String {
@@ -159,37 +155,4 @@ fn an_inbox_list_answered_with_a_message_with_no_created_at_fails_as_unavailable
         .expect_err("a Message with no created_at cannot be read");
 
     assert_eq!(cause_of(error), "the created_at field is missing");
-}
-
-#[test]
-fn a_call_to_an_address_no_service_listens_at_fails_as_unavailable() {
-    let (address, _held) = an_address_no_service_listens_at();
-    let mut store = RpcStore::new(&address).expect("the address is valid");
-
-    let error = store
-        .create(&key("retry-1"), &new_message())
-        .expect_err("no service answers");
-
-    assert!(
-        matches!(error, StoreError::Unavailable { .. }),
-        "the call failed as {error:?}, not as Unavailable"
-    );
-}
-
-/// An address on 127.0.0.1 whose port stays bound, by the client end of a connection, for as
-/// long as the returned sockets live, with nothing listening on it: a connection to it is
-/// refused, and no service started meanwhile can bind it. A port merely freed by a stopped
-/// service could be bound again by a ScriptedService another test starts.
-fn an_address_no_service_listens_at() -> (String, (TcpListener, TcpStream)) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a port of 127.0.0.1 is free");
-    let client = TcpStream::connect(
-        listener
-            .local_addr()
-            .expect("a bound listener has an address"),
-    )
-    .expect("the listener accepts the connection");
-    let held = client
-        .local_addr()
-        .expect("a connected socket has an address");
-    (format!("http://{held}"), (listener, client))
 }

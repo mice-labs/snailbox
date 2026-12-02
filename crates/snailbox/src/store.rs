@@ -143,6 +143,15 @@ pub enum StoreError {
         #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// `create` ended without an answer from the Store, so whether it stored the Message is
+    /// unknown; `cause` says why no answer came. Creating again with the same Idempotency key
+    /// stores the Message at most once. The caller holds that key, so the error does not carry
+    /// it.
+    #[error("no answer came from the Store, so whether the Message was stored is unknown")]
+    OutcomeUnknown {
+        #[source]
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 /// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
@@ -193,5 +202,17 @@ mod tests {
         };
 
         assert_eq!(error.to_string(), "cannot reach, read or write the Store");
+    }
+
+    #[test]
+    fn an_unknown_outcome_says_the_message_may_or_may_not_be_stored() {
+        let error = StoreError::OutcomeUnknown {
+            cause: "the connection dropped".into(),
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "no answer came from the Store, so whether the Message was stored is unknown"
+        );
     }
 }

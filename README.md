@@ -184,10 +184,11 @@ the client and server code generated from it, and the hand-written conversions b
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
 status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
 implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
-the one tokio runtime the RPC Store owns; so far only `create` and `show` reach the server) and
-`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values and
-records each request, listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]`
-only).
+the one tokio runtime the RPC Store owns, and sending a call again, with exponential backoff for
+about 30 seconds, only while no answer arrives) and
+`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values,
+drops connections and delays on cue, and records each request, listening on `127.0.0.1`, which a
+crate takes in its `[dev-dependencies]` only).
 
 `snailbox-proto`'s build script generates its client and server code from the `.proto` at
 compile time, into Cargo's build folder rather than the repo, so building the workspace, or any

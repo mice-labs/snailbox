@@ -3,15 +3,48 @@
 
 #![allow(dead_code)] // each test file uses only some of these
 
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::message::{IdPrefix, Name, NewMessage};
-use snailbox_tonic::RpcStore;
+use snailbox_tonic::{Retry, RpcStore};
 use snailbox_tonic_scripted::ScriptedService;
 
 pub const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 
+/// How long the RPC Store's tests retry: long enough for a few attempts on 127.0.0.1, short
+/// enough that a test reaching the limit ends quickly.
+pub const SHORT_RETRY: Retry = Retry {
+    first_delay: Duration::from_millis(10),
+    limit: Duration::from_millis(300),
+};
+
 pub fn store_of(service: &ScriptedService) -> RpcStore {
-    RpcStore::new(service.address()).expect("the address is valid")
+    store_at(service.address())
+}
+
+/// An RPC Store for `address` that retries for `SHORT_RETRY`.
+pub fn store_at(address: &str) -> RpcStore {
+    RpcStore::with_retry(address, SHORT_RETRY).expect("the address is valid")
+}
+
+/// An address on 127.0.0.1 whose port stays bound, by the client end of a connection, for as
+/// long as the returned sockets live, with nothing listening on it: a connection to it is
+/// refused, and no service started meanwhile can bind it. A port merely freed by a stopped
+/// service could be bound again by a ScriptedService another test starts.
+pub fn an_address_no_service_listens_at() -> (String, (TcpListener, TcpStream)) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port of 127.0.0.1 is free");
+    let client = TcpStream::connect(
+        listener
+            .local_addr()
+            .expect("a bound listener has an address"),
+    )
+    .expect("the listener accepts the connection");
+    let held = client
+        .local_addr()
+        .expect("a connected socket has an address");
+    (format!("http://{held}"), (listener, client))
 }
 
 pub fn name(text: &str) -> Name {

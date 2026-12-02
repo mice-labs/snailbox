@@ -1,7 +1,12 @@
 //! The RPC Store: a Store kept by a server at an address and reached over gRPC with the
 //! snailbox.v1 client (ADR 0003). Each call runs on a tokio runtime the RPC Store owns and
-//! blocks until the answer arrives, so the `Store` trait stays synchronous for its callers. The
-//! client sends no credentials: who may reach the server is left to the network it listens on.
+//! blocks until the answer arrives or the retry limit passes, so the `Store` trait stays
+//! synchronous for its callers. The client sends no credentials: who may reach the server is
+//! left to the network it listens on.
+
+mod retry;
+
+use std::future::Future;
 
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Listing;
@@ -15,16 +20,22 @@ use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
 use tokio::runtime::Runtime;
 use tonic::transport::{Channel, Endpoint};
+use tonic::{Response, Status};
 
-/// A Store reached at a server address. It opens no connection until its first call. A call
-/// that cannot reach the server, or whose answer holds no core value, fails as
-/// `StoreError::Unavailable` and is not retried yet (snailbox-8qt.3.3). A refused connection
-/// fails at once; the `Endpoint` sets no `connect_timeout` or `timeout`, so a connection the
-/// network never answers waits for the operating system's TCP connect timeout, and a server
-/// that accepts the connection and never answers holds the call until it does.
+use retry::NoAnswer;
+pub use retry::Retry;
+
+/// A Store reached at a server address. It opens no connection until its first call. A call no
+/// answer arrives for, because the connection is refused or dropped or the answer is late, is
+/// sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When the
+/// retry limit passes with no answer, `create` fails as `StoreError::OutcomeUnknown` and every
+/// other operation as `StoreError::Unavailable`. An answer ends the call, an error status
+/// included, even an Unavailable one: the server sent it. An answer that holds no core value
+/// fails as `StoreError::Unavailable`.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
+    retry: Retry,
 }
 
 /// Why an RPC Store could not be made.
@@ -43,8 +54,14 @@ pub enum OpenError {
 }
 
 impl RpcStore {
-    /// An RPC Store for the server at `address`, such as `http://127.0.0.1:50051`.
+    /// An RPC Store for the server at `address`, such as `http://127.0.0.1:50051`, retrying as
+    /// `Retry::default()` says.
     pub fn new(address: &str) -> Result<Self, OpenError> {
+        Self::with_retry(address, Retry::default())
+    }
+
+    /// An RPC Store for the server at `address` that retries as `retry` says.
+    pub fn with_retry(address: &str, retry: Retry) -> Result<Self, OpenError> {
         let endpoint = Endpoint::from_shared(address.to_owned()).map_err(|cause| {
             OpenError::InvalidAddress {
                 address: address.to_owned(),
@@ -64,7 +81,23 @@ impl RpcStore {
         Ok(Self {
             runtime,
             client: StoreClient::new(channel),
+            retry,
         })
+    }
+
+    /// The server's answer to the call `attempt` makes with a client of its own, made again
+    /// while no answer arrives, or `NoAnswer` once the retry limit passes.
+    // Each attempt gets a client of its own over the same channel: the generated client's calls
+    // take it mutably, and each attempt's future holds it.
+    fn call<T, Attempt>(
+        &self,
+        mut attempt: impl FnMut(StoreClient<Channel>) -> Attempt,
+    ) -> Result<Result<Response<T>, Status>, NoAnswer>
+    where
+        Attempt: Future<Output = Result<Response<T>, Status>>,
+    {
+        self.runtime
+            .block_on(self.retry.call(|| attempt(self.client.clone())))
     }
 }
 
@@ -78,31 +111,48 @@ fn read_answer<T>(answer: Result<T, FromWireError>) -> Result<T, StoreError> {
     })
 }
 
+/// A Store that could not be reached, for an operation other than `create`.
+fn unreachable(no_answer: NoAnswer) -> StoreError {
+    StoreError::Unavailable {
+        cause: Box::new(no_answer),
+    }
+}
+
 impl Store for RpcStore {
     fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId, StoreError> {
+        let request = v1::CreateRequest::from((key, new));
         let response = self
-            .runtime
-            .block_on(self.client.create(v1::CreateRequest::from((key, new))))
+            .call(|mut client| {
+                let request = request.clone();
+                async move { client.create(request).await }
+            })
+            .map_err(|no_answer| StoreError::OutcomeUnknown {
+                cause: Box::new(no_answer),
+            })?
             .map_err(|status| store_error_from(status, |_| IdArgument::ReplyTo))?;
         read_answer(response.into_inner().try_into())
     }
 
     fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage, StoreError> {
-        // The generated client's calls take it mutably and `show`, `list` and `inbox_list` have
-        // the Store shared, so each call gets a client of its own over the same channel.
-        let mut client = self.client.clone();
+        let request = v1::ShowRequest::from(prefix);
         let response = self
-            .runtime
-            .block_on(client.show(v1::ShowRequest::from(prefix)))
+            .call(|mut client| {
+                let request = request.clone();
+                async move { client.show(request).await }
+            })
+            .map_err(unreachable)?
             .map_err(|status| store_error_from(status, |_| IdArgument::Show))?;
         read_answer(response.into_inner().try_into())
     }
 
     fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing, StoreError> {
-        let mut client = self.client.clone();
+        let request = v1::ListRequest::from((to, filter));
         let response = self
-            .runtime
-            .block_on(client.list(v1::ListRequest::from((to, filter))))
+            .call(|mut client| {
+                let request = request.clone();
+                async move { client.list(request).await }
+            })
+            .map_err(unreachable)?
             .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
         read_answer(response.into_inner().try_into())
     }
@@ -113,10 +163,13 @@ impl Store for RpcStore {
         states: &[DeliveryState],
         filter: &ListFilter,
     ) -> Result<Listing<InboxEntry>, StoreError> {
-        let mut client = self.client.clone();
+        let request = v1::InboxListRequest::from((receiver, states, filter));
         let response = self
-            .runtime
-            .block_on(client.inbox_list(v1::InboxListRequest::from((receiver, states, filter))))
+            .call(|mut client| {
+                let request = request.clone();
+                async move { client.inbox_list(request).await }
+            })
+            .map_err(unreachable)?
             .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
         read_answer(response.into_inner().try_into())
     }
@@ -127,12 +180,13 @@ impl Store for RpcStore {
         state: DeliveryState,
         prefixes: &[IdPrefix],
     ) -> Result<(), StoreError> {
-        self.runtime
-            .block_on(
-                self.client
-                    .inbox_mark(v1::InboxMarkRequest::from((receiver, state, prefixes))),
-            )
-            .map_err(|status| store_error_from(status, |_| IdArgument::Mark))?;
+        let request = v1::InboxMarkRequest::from((receiver, state, prefixes));
+        self.call(|mut client| {
+            let request = request.clone();
+            async move { client.inbox_mark(request).await }
+        })
+        .map_err(unreachable)?
+        .map_err(|status| store_error_from(status, |_| IdArgument::Mark))?;
         Ok(())
     }
 }

@@ -4,8 +4,10 @@
 //! reached, read or written. A `NoMessage` crosses with only its prefix: the client knows which
 //! argument of the request it sent gave that prefix, and names it when it rebuilds the error.
 //! An unreachable Store crosses as a status with no details, and its cause stays with the
-//! server. A create whose answer never reached the client is no `StoreError` the server can
-//! hold, so it has no status here.
+//! server. An unknown outcome is the client's own finding, a create whose answer never reached
+//! it; a server whose Store found one, such as a server that itself reaches its Store over gRPC,
+//! answers as for an unreachable Store, with the unknown outcome's message, and its client reads
+//! an unreachable Store.
 
 use prost::Message as _;
 use snailbox::message::IdPrefix;
@@ -51,7 +53,9 @@ pub fn status_from(error: StoreError) -> Status {
                 idempotency_key: key.to_string(),
             }),
         ),
-        StoreError::Unavailable { .. } => return Status::new(Code::Unavailable, message),
+        StoreError::Unavailable { .. } | StoreError::OutcomeUnknown { .. } => {
+            return Status::new(Code::Unavailable, message)
+        }
     };
     let details = StoreFailure {
         failure: Some(failure),
