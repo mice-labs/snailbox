@@ -168,19 +168,19 @@ fn an_unavailable_store_crosses_with_no_details_nor_its_cause_and_comes_back_una
     assert_eq!(status.message(), "cannot reach, read or write the Store");
     assert!(status.details().is_empty(), "no details: {status:?}");
     assert!(matches!(
-        across_the_wire_from(status),
+        read_by_client(status),
         StoreError::Unavailable { .. }
     ));
 }
 
 /// The StoreError a client reads from `status`, naming `show` as the argument of a NoMessage.
-fn across_the_wire_from(status: Status) -> StoreError {
+fn read_by_client(status: Status) -> StoreError {
     store_error_from(status, |_| IdArgument::Show)
 }
 
 /// The StoreError a client reads from a status whose details are `details`.
 fn read_from_details(details: Vec<u8>) -> StoreError {
-    across_the_wire_from(Status::with_details(
+    read_by_client(Status::with_details(
         Code::NotFound,
         "the server failed",
         details.into(),
