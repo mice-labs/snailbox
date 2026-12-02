@@ -18,9 +18,19 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
+      # The protoc that regenerates the committed gRPC code in the staleness check below; bump it
+      # together with a `make proto` run, since another protoc may generate different code.
+      PROTOC_VERSION: "36.2"
     steps:
       - uses: actions/checkout@v4.2.2
       - name: Install Rust with rustfmt and clippy
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Install protoc
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          echo "PROTOC=$RUNNER_TEMP/protoc/bin/protoc" >> "$GITHUB_ENV"
       - name: make check
         run: make check
+      - name: Check the generated code is current
+        run: make proto-check

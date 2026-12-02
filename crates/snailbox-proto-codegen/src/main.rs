@@ -2,15 +2,47 @@
 //! into its `src/generated/`, which is committed so that building snailbox-proto needs no
 //! `protoc`. Running this does: prost-build calls the `protoc` the `PROTOC` variable names, or
 //! else the one on the `PATH`. `make proto` runs it.
+//!
+//! With `--check` it writes nothing to `src/generated/`: it generates into the workspace's
+//! `.tmp/` and exits non-zero, naming the files, when the committed code differs from what the
+//! `.proto` generates. CI runs `make proto-check`; it fails there, not on a machine without
+//! `protoc`, which `make check` never asks to run it.
 
-use std::path::Path;
+use std::process::ExitCode;
 
-fn main() -> std::io::Result<()> {
-    let proto_crate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../snailbox-proto");
-    let include = proto_crate.join("proto");
-    tonic_prost_build::configure()
-        // Run outside a build script, so there is no cargo to read rerun directives.
-        .emit_rerun_if_changed(false)
-        .out_dir(proto_crate.join("src/generated"))
-        .compile_protos(&[include.join("snailbox/v1/snailbox.proto")], &[include])
+use snailbox_proto_codegen::{check, committed_dir, generate, scratch_dir};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => report(generate(&committed_dir())),
+        ["--check"] => {
+            let scratch = scratch_dir(&format!("proto-check-{}", std::process::id()));
+            match check(&committed_dir(), &scratch, generate) {
+                Ok(stale) if stale.is_empty() => ExitCode::SUCCESS,
+                Ok(stale) => {
+                    eprintln!(
+                        "generated code is stale: {}; run `make proto` and commit the result",
+                        stale.join(", ")
+                    );
+                    ExitCode::FAILURE
+                }
+                Err(e) => report(Err(e)),
+            }
+        }
+        _ => {
+            eprintln!("usage: snailbox-proto-codegen [--check]");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn report(result: std::io::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("snailbox-proto-codegen: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
