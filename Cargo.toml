@@ -33,6 +33,9 @@ tokio = "1"
 # only the generated code's support.
 tonic = { version = "0.14", default-features = false, features = ["codegen"] }
 tonic-prost = "0.14"
+# Without the default transport feature the generated client has no connect() over tonic's
+# transport, which runs on tokio, so snailbox-proto stays runtime-agnostic: a caller brings its
+# own channel.
 tonic-prost-build = { version = "0.14", default-features = false }
 uuid = { version = "1", features = ["v4"] }
 

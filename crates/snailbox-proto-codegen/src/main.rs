@@ -9,9 +9,6 @@ fn main() -> std::io::Result<()> {
     let proto_crate = Path::new(env!("CARGO_MANIFEST_DIR")).join("../snailbox-proto");
     let include = proto_crate.join("proto");
     tonic_prost_build::configure()
-        // tonic's transport runs on tokio, and snailbox-proto stays runtime-agnostic: a caller
-        // brings its own channel.
-        .build_transport(false)
         // Run outside a build script, so there is no cargo to read rerun directives.
         .emit_rerun_if_changed(false)
         .out_dir(proto_crate.join("src/generated"))

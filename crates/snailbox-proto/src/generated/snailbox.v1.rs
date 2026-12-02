@@ -102,14 +102,19 @@ pub struct ListFilter {
     /// Matches a Message whose Sender is this name.
     #[prost(string, optional, tag = "1")]
     pub from: ::core::option::Option<::prost::alloc::string::String>,
+    /// Matches only Messages the Store stored after the Message with this id.
     #[prost(string, optional, tag = "2")]
     pub after: ::core::option::Option<::prost::alloc::string::String>,
+    /// Matches only Messages the Store stored before the Message with this id.
     #[prost(string, optional, tag = "3")]
     pub before: ::core::option::Option<::prost::alloc::string::String>,
+    /// Matches only the Message with this id and the Messages it replies to, at any depth.
     #[prost(string, optional, tag = "4")]
     pub upthread: ::core::option::Option<::prost::alloc::string::String>,
+    /// Matches only the Message with this id and the Replies beneath it, at any depth.
     #[prost(string, optional, tag = "5")]
     pub downthread: ::core::option::Option<::prost::alloc::string::String>,
+    /// Matches only the Message with this id with everything upthread and downthread of it.
     #[prost(string, optional, tag = "6")]
     pub thread: ::core::option::Option<::prost::alloc::string::String>,
     /// The most Messages to return; at least 1, so 0 is refused.

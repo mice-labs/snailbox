@@ -96,10 +96,15 @@ message ListedMessage {
 message ListFilter {
   // Matches a Message whose Sender is this name.
   optional string from = 1;
+  // Matches only Messages the Store stored after the Message with this id.
   optional string after = 2;
+  // Matches only Messages the Store stored before the Message with this id.
   optional string before = 3;
+  // Matches only the Message with this id and the Messages it replies to, at any depth.
   optional string upthread = 4;
+  // Matches only the Message with this id and the Replies beneath it, at any depth.
   optional string downthread = 5;
+  // Matches only the Message with this id with everything upthread and downthread of it.
   optional string thread = 6;
   // The most Messages to return; at least 1, so 0 is refused.
   uint64 limit = 7;
