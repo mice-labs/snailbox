@@ -39,7 +39,8 @@ pub enum FromWireError {
     InvalidTime { field: &'static str },
     #[error("the limit field holds no valid Limit")]
     InvalidLimit(#[source] InvalidLimit),
-    /// The field's count does not fit in this machine's `usize`.
+    /// The field's count does not fit in this machine's `usize`, which only a target whose
+    /// `usize` is narrower than 64 bits can meet.
     #[error("the {field} field holds {count}, more than this machine can count")]
     TooLarge { field: &'static str, count: u64 },
 }
@@ -73,16 +74,24 @@ fn texts<T: ToString>(values: &[T]) -> Vec<String> {
     values.iter().map(T::to_string).collect()
 }
 
-fn timestamp(time: DateTime<Utc>) -> Timestamp {
+/// The wire timestamp of a core time. chrono writes a leap second as nanoseconds of a second or
+/// more, which this passes through unchanged, so such a time gives a timestamp outside protobuf's
+/// range that `core_time` refuses with `InvalidTime`. The times snailbox makes come from
+/// `Utc::now`, whose sub-second part, read from `SystemTime`, is always under a second, so a leap
+/// second reaches here only in a time built or parsed some other way.
+fn wire_time(time: DateTime<Utc>) -> Timestamp {
     Timestamp {
         seconds: time.timestamp(),
         nanos: i32::try_from(time.timestamp_subsec_nanos())
-            .expect("chrono's nanoseconds within a second fit in an i32"),
+            .expect("chrono's nanoseconds, under two seconds' worth, fit in an i32"),
     }
 }
 
 /// The time `field` holds, which every core value that has the field needs.
-fn time(field: &'static str, timestamp: Option<Timestamp>) -> Result<DateTime<Utc>, FromWireError> {
+fn core_time(
+    field: &'static str,
+    timestamp: Option<Timestamp>,
+) -> Result<DateTime<Utc>, FromWireError> {
     let timestamp = timestamp.ok_or(FromWireError::MissingField(field))?;
     u32::try_from(timestamp.nanos)
         .ok()
@@ -95,7 +104,7 @@ fn wire_count(count: usize) -> u64 {
     u64::try_from(count).expect("a usize fits in a u64 on every platform Rust supports")
 }
 
-fn count(field: &'static str, count: u64) -> Result<usize, FromWireError> {
+fn core_count(field: &'static str, count: u64) -> Result<usize, FromWireError> {
     usize::try_from(count).map_err(|_| FromWireError::TooLarge { field, count })
 }
 
@@ -124,7 +133,7 @@ impl TryFrom<v1::ListFilter> for ListFilter {
             upthread: parse_optional("upthread", filter.upthread.as_deref())?,
             downthread: parse_optional("downthread", filter.downthread.as_deref())?,
             thread: parse_optional("thread", filter.thread.as_deref())?,
-            limit: Limit::try_from(count("limit", filter.limit)?)
+            limit: Limit::try_from(core_count("limit", filter.limit)?)
                 .map_err(FromWireError::InvalidLimit)?,
         })
     }
@@ -193,7 +202,7 @@ impl From<&Delivery> for v1::Delivery {
         Self {
             receiver: delivery.receiver.to_string(),
             state: v1::DeliveryState::from(delivery.state).into(),
-            state_changed_at: Some(timestamp(delivery.state_changed_at)),
+            state_changed_at: Some(wire_time(delivery.state_changed_at)),
         }
     }
 }
@@ -205,7 +214,7 @@ impl TryFrom<v1::Delivery> for Delivery {
         Ok(Self {
             receiver: parse("receiver", &delivery.receiver)?,
             state: delivery_state(delivery.state)?,
-            state_changed_at: time("state_changed_at", delivery.state_changed_at)?,
+            state_changed_at: core_time("state_changed_at", delivery.state_changed_at)?,
         })
     }
 }
@@ -223,7 +232,7 @@ impl From<ShownMessage> for v1::ShownMessage {
             subject: message.subject.to_string(),
             body: message.body,
             parent: message.parent.as_ref().map(MessageId::to_string),
-            created_at: Some(timestamp(message.created_at)),
+            created_at: Some(wire_time(message.created_at)),
         }
     }
 }
@@ -239,7 +248,7 @@ impl TryFrom<v1::ShownMessage> for ShownMessage {
             subject: parse("subject", &message.subject)?,
             body: message.body,
             parent: parse_optional("parent", message.parent.as_deref())?,
-            created_at: time("created_at", message.created_at)?,
+            created_at: core_time("created_at", message.created_at)?,
         })
     }
 }
@@ -280,7 +289,7 @@ impl From<ListedMessage> for v1::ListedMessage {
             subject: message.subject.to_string(),
             body: message.body,
             parent: message.parent.as_ref().map(MessageId::to_string),
-            created_at: Some(timestamp(message.created_at)),
+            created_at: Some(wire_time(message.created_at)),
         }
     }
 }
@@ -296,7 +305,7 @@ impl TryFrom<v1::ListedMessage> for ListedMessage {
             subject: parse("subject", &message.subject)?,
             body: message.body,
             parent: parse_optional("parent", message.parent.as_deref())?,
-            created_at: time("created_at", message.created_at)?,
+            created_at: core_time("created_at", message.created_at)?,
         })
     }
 }
@@ -351,7 +360,7 @@ impl TryFrom<v1::LeftOut> for LeftOut {
             v1::left_out::Cursor::After(id) => Cursor::After(parse("after", &id)?),
         };
         Ok(Self {
-            count: count("count", left_out.count)?,
+            count: core_count("count", left_out.count)?,
             cursor,
         })
     }

@@ -1,6 +1,8 @@
 //! The conversions between snailbox's core types and the generated snailbox.v1 messages: each
 //! request and response of the five calls goes from a core value to its generated message and
-//! back to an equal value, and a generated value no core type holds fails with a named error.
+//! back to an equal value, and each case below of a generated value a core type refuses fails
+//! with its named error, one case per test. `TooLarge` has no case: on a 64-bit target every
+//! wire count fits in a `usize`.
 
 use chrono::{DateTime, TimeZone, Utc};
 use snailbox::idempotency_key::IdempotencyKey;
@@ -356,4 +358,195 @@ fn an_unknown_delivery_state_is_refused_with_its_number() {
 
     assert!(matches!(error, FromWireError::UnknownDeliveryState(9)));
     assert_eq!(error.to_string(), "9 is not a Delivery state");
+}
+
+#[test]
+fn an_unspecified_delivery_state_is_refused_with_its_number() {
+    let mut request = InboxMarkRequest::from((&name("bob"), DeliveryState::Read, &[][..]));
+    request.state = v1::DeliveryState::Unspecified as i32;
+
+    let error = <(Name, DeliveryState, Vec<IdPrefix>)>::try_from(request)
+        .expect_err("DELIVERY_STATE_UNSPECIFIED is no Delivery state");
+
+    assert!(matches!(error, FromWireError::UnknownDeliveryState(0)));
+    assert_eq!(error.to_string(), "0 is not a Delivery state");
+}
+
+fn create_request() -> CreateRequest {
+    CreateRequest::from((&"retry-1".parse().expect("the key is not blank"), &lunch()))
+}
+
+#[test]
+fn a_blank_idempotency_key_is_refused() {
+    let mut request = create_request();
+    request.idempotency_key = "  ".to_owned();
+
+    let error =
+        <(IdempotencyKey, NewMessage)>::try_from(request).expect_err("a blank key is refused");
+
+    assert!(matches!(error, FromWireError::InvalidKey(_)));
+    assert_eq!(
+        error.to_string(),
+        "the idempotency_key field holds no valid Idempotency key"
+    );
+}
+
+#[test]
+fn a_receiver_named_twice_is_refused_naming_the_receivers_field() {
+    let mut request = create_request();
+    request
+        .message
+        .as_mut()
+        .expect("the message is set")
+        .receivers = vec!["bob".to_owned(), "bob".to_owned()];
+
+    let error = <(IdempotencyKey, NewMessage)>::try_from(request)
+        .expect_err("a repeated Receiver is refused");
+
+    assert!(matches!(
+        &error,
+        FromWireError::InvalidValue {
+            field: "receivers",
+            cause: InvalidValue::RepeatedReceiver(name)
+        } if name.as_str() == "bob"
+    ));
+    assert_eq!(
+        error.to_string(),
+        "the receivers field holds no valid value"
+    );
+}
+
+#[test]
+fn a_create_request_without_its_message_is_refused() {
+    let mut request = create_request();
+    request.message = None;
+
+    let error = <(IdempotencyKey, NewMessage)>::try_from(request)
+        .expect_err("a request with no message is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("message")));
+    assert_eq!(error.to_string(), "the message field is missing");
+}
+
+#[test]
+fn a_list_request_without_its_filter_is_refused() {
+    let mut request = ListRequest::from((None, &full_filter()));
+    request.filter = None;
+
+    let error = <(Option<Name>, ListFilter)>::try_from(request)
+        .expect_err("a request with no filter is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("filter")));
+    assert_eq!(error.to_string(), "the filter field is missing");
+}
+
+#[test]
+fn a_show_response_without_its_message_is_refused() {
+    let error = ShownMessage::try_from(ShowResponse { message: None })
+        .expect_err("a response with no message is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("message")));
+    assert_eq!(error.to_string(), "the message field is missing");
+}
+
+#[test]
+fn a_message_without_its_creation_time_is_refused() {
+    let mut response = ShowResponse::from(shown_lunch());
+    response
+        .message
+        .as_mut()
+        .expect("the message is set")
+        .created_at = None;
+
+    let error = ShownMessage::try_from(response).expect_err("a message with no time is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("created_at")));
+    assert_eq!(error.to_string(), "the created_at field is missing");
+}
+
+fn inbox_list_response() -> InboxListResponse {
+    InboxListResponse::from(Listing {
+        entries: vec![InboxEntry {
+            message: listed_lunch(),
+            delivery: Delivery {
+                receiver: name("bob"),
+                state: DeliveryState::Unread,
+                state_changed_at: state_changed_at(),
+            },
+        }],
+        left_out: Some(LeftOut {
+            count: 2,
+            cursor: Cursor::After(id(STORED_ID)),
+        }),
+    })
+}
+
+#[test]
+fn an_inbox_entry_without_its_message_is_refused() {
+    let mut response = inbox_list_response();
+    response.entries[0].message = None;
+
+    let error =
+        Listing::<InboxEntry>::try_from(response).expect_err("an entry with no message is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("message")));
+    assert_eq!(error.to_string(), "the message field is missing");
+}
+
+#[test]
+fn an_inbox_entry_without_its_delivery_is_refused() {
+    let mut response = inbox_list_response();
+    response.entries[0].delivery = None;
+
+    let error = Listing::<InboxEntry>::try_from(response)
+        .expect_err("an entry with no delivery is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("delivery")));
+    assert_eq!(error.to_string(), "the delivery field is missing");
+}
+
+#[test]
+fn what_was_left_out_without_its_cursor_is_refused() {
+    let mut response = inbox_list_response();
+    response
+        .left_out
+        .as_mut()
+        .expect("something is left out")
+        .cursor = None;
+
+    let error = Listing::<InboxEntry>::try_from(response)
+        .expect_err("what was left out with no cursor is refused");
+
+    assert!(matches!(error, FromWireError::MissingField("cursor")));
+    assert_eq!(error.to_string(), "the cursor field is missing");
+}
+
+/// The time is 11:59:59, the one second of a minute where chrono itself takes a second of
+/// nanoseconds as a leap second, so only the conversion's own check refuses it.
+#[test]
+fn a_time_with_a_second_or_more_of_nanoseconds_is_refused_naming_its_field() {
+    let mut response = ShowResponse::from(shown_lunch());
+    let time = response
+        .message
+        .as_mut()
+        .expect("the message is set")
+        .created_at
+        .as_mut()
+        .expect("the time is set");
+    time.seconds -= 1;
+    time.nanos = 1_000_000_000;
+
+    let error =
+        ShownMessage::try_from(response).expect_err("a second of nanoseconds is no valid time");
+
+    assert!(matches!(
+        error,
+        FromWireError::InvalidTime {
+            field: "created_at"
+        }
+    ));
+    assert_eq!(
+        error.to_string(),
+        "the created_at field holds no valid time"
+    );
 }

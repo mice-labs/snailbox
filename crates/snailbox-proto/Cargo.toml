@@ -6,11 +6,11 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-chrono.workspace = true
 snailbox.workspace = true
-thiserror.workspace = true
+chrono.workspace = true
 prost.workspace = true
 prost-types.workspace = true
+thiserror.workspace = true
 tonic.workspace = true
 tonic-prost.workspace = true
 
