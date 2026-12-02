@@ -196,8 +196,7 @@ pub fn showing_an_id_no_message_starts_with_is_refused(store: &mut dyn Store) {
     // A UUID has no `z`, so no id starts with it.
     let error = store
         .show(&prefix("z"))
-        .err()
-        .expect("no Message starts with z");
+        .expect_err("no Message starts with z");
 
     assert_no_message(error, |a| matches!(a, IdArgument::Show), "show");
 }
@@ -241,7 +240,7 @@ fn assert_several_messages(error: StoreError, expected: &[String]) {
 pub fn showing_a_prefix_several_messages_start_with_is_refused(store: &mut dyn Store) {
     let (shared, expected) = a_prefix_several_messages_start_with(store);
 
-    let error = store.show(&shared).err().expect("the prefix is shared");
+    let error = store.show(&shared).expect_err("the prefix is shared");
 
     assert_several_messages(error, &expected);
 }
@@ -260,10 +259,7 @@ pub fn list_refuses_a_filter_prefix_several_messages_start_with(store: &mut dyn 
         let mut filter = unfiltered(Limit::default());
         set(&mut filter, shared.clone());
 
-        let error = store
-            .list(None, &filter)
-            .err()
-            .expect("the prefix is shared");
+        let error = store.list(None, &filter).expect_err("the prefix is shared");
 
         assert_several_messages(error, &expected);
     }
@@ -376,8 +372,7 @@ pub fn list_refuses_a_filter_prefix_no_message_starts_with(store: &mut dyn Store
 
         let error = store
             .list(None, &filter)
-            .err()
-            .expect("no Message starts with z");
+            .expect_err("no Message starts with z");
 
         assert_no_message(error, is_expected, "list");
     }

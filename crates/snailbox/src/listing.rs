@@ -16,7 +16,7 @@ pub const BEFORE_FLAG: &str = "--before";
 
 /// The most Messages a `list` or `inbox list` returns: 50 unless the caller says otherwise, and never fewer
 /// than 1; there is no unlimited listing.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limit(NonZeroUsize);
 
 impl Limit {
@@ -55,6 +55,14 @@ impl std::str::FromStr for Limit {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let count: usize = text.parse().map_err(InvalidLimit::NotANumber)?;
+        count.try_into()
+    }
+}
+
+impl TryFrom<usize> for Limit {
+    type Error = InvalidLimit;
+
+    fn try_from(count: usize) -> Result<Self, Self::Error> {
         NonZeroUsize::new(count).map(Self).ok_or(InvalidLimit::Zero)
     }
 }
@@ -66,6 +74,7 @@ impl std::str::FromStr for Limit {
 pub trait ListEntry: Display + Serialize + AsRef<MessageId> {}
 
 /// What a listing found: the entries returned, oldest first, and what the limit cut.
+#[derive(Debug, PartialEq)]
 pub struct Listing<E = ListedMessage> {
     pub entries: Vec<E>,
     /// `None` when the limit cut nothing.
@@ -73,12 +82,14 @@ pub struct Listing<E = ListedMessage> {
 }
 
 /// The Messages a limit cut from a listing, and the cursor that continues from the ones kept.
+#[derive(Debug, PartialEq)]
 pub struct LeftOut {
     pub count: usize,
     pub cursor: Cursor,
 }
 
 /// Where the Messages a limit cut lie, named by the kept Message next to them.
+#[derive(Debug, PartialEq)]
 pub enum Cursor {
     /// They were stored before the first Message returned, whose id this is.
     Before(MessageId),

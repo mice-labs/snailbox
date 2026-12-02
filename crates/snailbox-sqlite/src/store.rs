@@ -919,12 +919,10 @@ mod rule_tests {
 
             let shown = store
                 .show(&stored_id[..8].parse().expect("a prefix"))
-                .err()
-                .expect("show refuses");
+                .expect_err("show refuses");
             let listed = store
                 .list(None, &unfiltered(Limit::default()))
-                .err()
-                .expect("list refuses");
+                .expect_err("list refuses");
 
             for (command, error) in [("show", shown), ("list", listed)] {
                 let StoreError::Unavailable { cause } = &error else {

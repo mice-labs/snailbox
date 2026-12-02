@@ -1,0 +1,548 @@
+//! Conversions between snailbox's core types and the generated snailbox.v1 messages: `From` from
+//! a core value to its message, and `TryFrom` back, which fails with a `FromWireError` when the
+//! message holds what no core value can.
+
+use chrono::{DateTime, Utc};
+use prost_types::Timestamp;
+use snailbox::idempotency_key::{BlankKey, IdempotencyKey};
+use snailbox::listing::{Cursor, InvalidLimit, LeftOut, Limit, Listing};
+use snailbox::message::{
+    Delivery, DeliveryState, IdPrefix, InboxEntry, InvalidValue, ListedMessage, MessageId, Name,
+    NewMessage, Receivers, ShownMessage,
+};
+use snailbox::store::ListFilter;
+
+use crate::v1;
+
+/// Why a generated message is not a core value.
+#[derive(Debug, thiserror::Error)]
+pub enum FromWireError {
+    /// The field's text or list is not the core value it carries; the core type's refusal is
+    /// the cause.
+    #[error("the {field} field holds no valid value")]
+    InvalidValue {
+        field: &'static str,
+        #[source]
+        cause: InvalidValue,
+    },
+    #[error("the idempotency_key field holds no valid Idempotency key")]
+    InvalidKey(#[source] BlankKey),
+    /// A message field every core value needs was left unset.
+    #[error("the {0} field is missing")]
+    MissingField(&'static str),
+    /// The number is no Delivery state snailbox knows, `DELIVERY_STATE_UNSPECIFIED` included.
+    #[error("{0} is not a Delivery state")]
+    UnknownDeliveryState(i32),
+    /// The field's timestamp is outside the times a core value holds, or its nanoseconds are
+    /// negative or a second or more.
+    #[error("the {field} field holds no valid time")]
+    InvalidTime { field: &'static str },
+    #[error("the limit field holds no valid Limit")]
+    InvalidLimit(#[source] InvalidLimit),
+    /// The field's count does not fit in this machine's `usize`.
+    #[error("the {field} field holds {count}, more than this machine can count")]
+    TooLarge { field: &'static str, count: u64 },
+}
+
+/// The core value `field` holds, parsed by the core type's `FromStr`.
+fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
+where
+    T: std::str::FromStr<Err = InvalidValue>,
+{
+    text.parse()
+        .map_err(|cause| FromWireError::InvalidValue { field, cause })
+}
+
+/// The core value `field` holds when it is set.
+fn parse_optional<T>(field: &'static str, text: Option<&str>) -> Result<Option<T>, FromWireError>
+where
+    T: std::str::FromStr<Err = InvalidValue>,
+{
+    text.map(|text| parse(field, text)).transpose()
+}
+
+/// Each core value the texts of `field` hold, in order.
+fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
+where
+    T: std::str::FromStr<Err = InvalidValue>,
+{
+    texts.iter().map(|text| parse(field, text)).collect()
+}
+
+fn texts<T: ToString>(values: &[T]) -> Vec<String> {
+    values.iter().map(T::to_string).collect()
+}
+
+fn timestamp(time: DateTime<Utc>) -> Timestamp {
+    Timestamp {
+        seconds: time.timestamp(),
+        nanos: i32::try_from(time.timestamp_subsec_nanos())
+            .expect("chrono's nanoseconds within a second fit in an i32"),
+    }
+}
+
+/// The time `field` holds, which every core value that has the field needs.
+fn time(field: &'static str, timestamp: Option<Timestamp>) -> Result<DateTime<Utc>, FromWireError> {
+    let timestamp = timestamp.ok_or(FromWireError::MissingField(field))?;
+    u32::try_from(timestamp.nanos)
+        .ok()
+        .filter(|nanos| *nanos < 1_000_000_000)
+        .and_then(|nanos| DateTime::from_timestamp(timestamp.seconds, nanos))
+        .ok_or(FromWireError::InvalidTime { field })
+}
+
+fn wire_count(count: usize) -> u64 {
+    u64::try_from(count).expect("a usize fits in a u64 on every platform Rust supports")
+}
+
+fn count(field: &'static str, count: u64) -> Result<usize, FromWireError> {
+    usize::try_from(count).map_err(|_| FromWireError::TooLarge { field, count })
+}
+
+impl From<&ListFilter> for v1::ListFilter {
+    fn from(filter: &ListFilter) -> Self {
+        Self {
+            from: filter.from.as_ref().map(Name::to_string),
+            after: filter.after.as_ref().map(IdPrefix::to_string),
+            before: filter.before.as_ref().map(IdPrefix::to_string),
+            upthread: filter.upthread.as_ref().map(IdPrefix::to_string),
+            downthread: filter.downthread.as_ref().map(IdPrefix::to_string),
+            thread: filter.thread.as_ref().map(IdPrefix::to_string),
+            limit: wire_count(filter.limit.count()),
+        }
+    }
+}
+
+impl TryFrom<v1::ListFilter> for ListFilter {
+    type Error = FromWireError;
+
+    fn try_from(filter: v1::ListFilter) -> Result<Self, Self::Error> {
+        Ok(Self {
+            from: parse_optional("from", filter.from.as_deref())?,
+            after: parse_optional("after", filter.after.as_deref())?,
+            before: parse_optional("before", filter.before.as_deref())?,
+            upthread: parse_optional("upthread", filter.upthread.as_deref())?,
+            downthread: parse_optional("downthread", filter.downthread.as_deref())?,
+            thread: parse_optional("thread", filter.thread.as_deref())?,
+            limit: Limit::try_from(count("limit", filter.limit)?)
+                .map_err(FromWireError::InvalidLimit)?,
+        })
+    }
+}
+
+/// The filter a list request needs.
+fn filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWireError> {
+    filter
+        .ok_or(FromWireError::MissingField("filter"))?
+        .try_into()
+}
+
+impl From<(Option<&Name>, &ListFilter)> for v1::ListRequest {
+    fn from((to, filter): (Option<&Name>, &ListFilter)) -> Self {
+        Self {
+            to: to.map(Name::to_string),
+            filter: Some(filter.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::ListRequest> for (Option<Name>, ListFilter) {
+    type Error = FromWireError;
+
+    fn try_from(request: v1::ListRequest) -> Result<Self, Self::Error> {
+        Ok((
+            parse_optional("to", request.to.as_deref())?,
+            filter(request.filter)?,
+        ))
+    }
+}
+
+fn delivery_state(number: i32) -> Result<DeliveryState, FromWireError> {
+    v1::DeliveryState::try_from(number)
+        .map_err(|_| FromWireError::UnknownDeliveryState(number))?
+        .try_into()
+}
+
+impl From<DeliveryState> for v1::DeliveryState {
+    fn from(state: DeliveryState) -> Self {
+        match state {
+            DeliveryState::Unread => Self::Unread,
+            DeliveryState::Read => Self::Read,
+            DeliveryState::Archived => Self::Archived,
+        }
+    }
+}
+
+impl TryFrom<v1::DeliveryState> for DeliveryState {
+    type Error = FromWireError;
+
+    fn try_from(state: v1::DeliveryState) -> Result<Self, Self::Error> {
+        match state {
+            v1::DeliveryState::Unspecified => {
+                Err(FromWireError::UnknownDeliveryState(state.into()))
+            }
+            v1::DeliveryState::Unread => Ok(Self::Unread),
+            v1::DeliveryState::Read => Ok(Self::Read),
+            v1::DeliveryState::Archived => Ok(Self::Archived),
+        }
+    }
+}
+
+impl From<&Delivery> for v1::Delivery {
+    fn from(delivery: &Delivery) -> Self {
+        Self {
+            receiver: delivery.receiver.to_string(),
+            state: v1::DeliveryState::from(delivery.state).into(),
+            state_changed_at: Some(timestamp(delivery.state_changed_at)),
+        }
+    }
+}
+
+impl TryFrom<v1::Delivery> for Delivery {
+    type Error = FromWireError;
+
+    fn try_from(delivery: v1::Delivery) -> Result<Self, Self::Error> {
+        Ok(Self {
+            receiver: parse("receiver", &delivery.receiver)?,
+            state: delivery_state(delivery.state)?,
+            state_changed_at: time("state_changed_at", delivery.state_changed_at)?,
+        })
+    }
+}
+
+impl From<ShownMessage> for v1::ShownMessage {
+    fn from(message: ShownMessage) -> Self {
+        Self {
+            id: message.id.to_string(),
+            sender: message.sender.to_string(),
+            deliveries: message
+                .per_receiver
+                .iter()
+                .map(v1::Delivery::from)
+                .collect(),
+            subject: message.subject.to_string(),
+            body: message.body,
+            parent: message.parent.as_ref().map(MessageId::to_string),
+            created_at: Some(timestamp(message.created_at)),
+        }
+    }
+}
+
+impl TryFrom<v1::ShownMessage> for ShownMessage {
+    type Error = FromWireError;
+
+    fn try_from(message: v1::ShownMessage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: parse("id", &message.id)?,
+            sender: parse("sender", &message.sender)?,
+            per_receiver: try_each(message.deliveries)?,
+            subject: parse("subject", &message.subject)?,
+            body: message.body,
+            parent: parse_optional("parent", message.parent.as_deref())?,
+            created_at: time("created_at", message.created_at)?,
+        })
+    }
+}
+
+impl From<ShownMessage> for v1::ShowResponse {
+    fn from(message: ShownMessage) -> Self {
+        Self {
+            message: Some(message.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::ShowResponse> for ShownMessage {
+    type Error = FromWireError;
+
+    fn try_from(response: v1::ShowResponse) -> Result<Self, Self::Error> {
+        response
+            .message
+            .ok_or(FromWireError::MissingField("message"))?
+            .try_into()
+    }
+}
+
+/// Each core value the messages hold, in order.
+fn try_each<T, M>(messages: Vec<M>) -> Result<Vec<T>, FromWireError>
+where
+    T: TryFrom<M, Error = FromWireError>,
+{
+    messages.into_iter().map(T::try_from).collect()
+}
+
+impl From<ListedMessage> for v1::ListedMessage {
+    fn from(message: ListedMessage) -> Self {
+        Self {
+            id: message.id.to_string(),
+            sender: message.sender.to_string(),
+            receivers: texts(&message.per_receiver),
+            subject: message.subject.to_string(),
+            body: message.body,
+            parent: message.parent.as_ref().map(MessageId::to_string),
+            created_at: Some(timestamp(message.created_at)),
+        }
+    }
+}
+
+impl TryFrom<v1::ListedMessage> for ListedMessage {
+    type Error = FromWireError;
+
+    fn try_from(message: v1::ListedMessage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: parse("id", &message.id)?,
+            sender: parse("sender", &message.sender)?,
+            per_receiver: parse_each("receivers", &message.receivers)?,
+            subject: parse("subject", &message.subject)?,
+            body: message.body,
+            parent: parse_optional("parent", message.parent.as_deref())?,
+            created_at: time("created_at", message.created_at)?,
+        })
+    }
+}
+
+impl From<InboxEntry> for v1::InboxEntry {
+    fn from(entry: InboxEntry) -> Self {
+        Self {
+            delivery: Some((&entry.delivery).into()),
+            message: Some(entry.message.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::InboxEntry> for InboxEntry {
+    type Error = FromWireError;
+
+    fn try_from(entry: v1::InboxEntry) -> Result<Self, Self::Error> {
+        Ok(Self {
+            message: entry
+                .message
+                .ok_or(FromWireError::MissingField("message"))?
+                .try_into()?,
+            delivery: entry
+                .delivery
+                .ok_or(FromWireError::MissingField("delivery"))?
+                .try_into()?,
+        })
+    }
+}
+
+impl From<LeftOut> for v1::LeftOut {
+    fn from(left_out: LeftOut) -> Self {
+        Self {
+            count: wire_count(left_out.count),
+            cursor: Some(match left_out.cursor {
+                Cursor::Before(id) => v1::left_out::Cursor::Before(id.to_string()),
+                Cursor::After(id) => v1::left_out::Cursor::After(id.to_string()),
+            }),
+        }
+    }
+}
+
+impl TryFrom<v1::LeftOut> for LeftOut {
+    type Error = FromWireError;
+
+    fn try_from(left_out: v1::LeftOut) -> Result<Self, Self::Error> {
+        let cursor = match left_out
+            .cursor
+            .ok_or(FromWireError::MissingField("cursor"))?
+        {
+            v1::left_out::Cursor::Before(id) => Cursor::Before(parse("before", &id)?),
+            v1::left_out::Cursor::After(id) => Cursor::After(parse("after", &id)?),
+        };
+        Ok(Self {
+            count: count("count", left_out.count)?,
+            cursor,
+        })
+    }
+}
+
+fn left_out(left_out: Option<v1::LeftOut>) -> Result<Option<LeftOut>, FromWireError> {
+    left_out.map(LeftOut::try_from).transpose()
+}
+
+impl From<Listing> for v1::ListResponse {
+    fn from(listing: Listing) -> Self {
+        Self {
+            messages: listing.entries.into_iter().map(Into::into).collect(),
+            left_out: listing.left_out.map(Into::into),
+        }
+    }
+}
+
+impl TryFrom<v1::ListResponse> for Listing {
+    type Error = FromWireError;
+
+    fn try_from(response: v1::ListResponse) -> Result<Self, Self::Error> {
+        Ok(Self {
+            entries: try_each(response.messages)?,
+            left_out: left_out(response.left_out)?,
+        })
+    }
+}
+
+impl From<(&Name, &[DeliveryState], &ListFilter)> for v1::InboxListRequest {
+    fn from((receiver, states, filter): (&Name, &[DeliveryState], &ListFilter)) -> Self {
+        Self {
+            receiver: receiver.to_string(),
+            states: states
+                .iter()
+                .map(|state| v1::DeliveryState::from(*state).into())
+                .collect(),
+            filter: Some(filter.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::InboxListRequest> for (Name, Vec<DeliveryState>, ListFilter) {
+    type Error = FromWireError;
+
+    fn try_from(request: v1::InboxListRequest) -> Result<Self, Self::Error> {
+        Ok((
+            parse("receiver", &request.receiver)?,
+            request
+                .states
+                .into_iter()
+                .map(delivery_state)
+                .collect::<Result<_, _>>()?,
+            filter(request.filter)?,
+        ))
+    }
+}
+
+impl From<Listing<InboxEntry>> for v1::InboxListResponse {
+    fn from(listing: Listing<InboxEntry>) -> Self {
+        Self {
+            entries: listing.entries.into_iter().map(Into::into).collect(),
+            left_out: listing.left_out.map(Into::into),
+        }
+    }
+}
+
+impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
+    type Error = FromWireError;
+
+    fn try_from(response: v1::InboxListResponse) -> Result<Self, Self::Error> {
+        Ok(Self {
+            entries: try_each(response.entries)?,
+            left_out: left_out(response.left_out)?,
+        })
+    }
+}
+
+impl From<(&Name, DeliveryState, &[IdPrefix])> for v1::InboxMarkRequest {
+    fn from((receiver, state, prefixes): (&Name, DeliveryState, &[IdPrefix])) -> Self {
+        Self {
+            receiver: receiver.to_string(),
+            state: v1::DeliveryState::from(state).into(),
+            prefixes: texts(prefixes),
+        }
+    }
+}
+
+impl TryFrom<v1::InboxMarkRequest> for (Name, DeliveryState, Vec<IdPrefix>) {
+    type Error = FromWireError;
+
+    fn try_from(request: v1::InboxMarkRequest) -> Result<Self, Self::Error> {
+        Ok((
+            parse("receiver", &request.receiver)?,
+            delivery_state(request.state)?,
+            parse_each("prefixes", &request.prefixes)?,
+        ))
+    }
+}
+
+impl From<()> for v1::InboxMarkResponse {
+    fn from((): ()) -> Self {
+        Self {}
+    }
+}
+
+impl From<v1::InboxMarkResponse> for () {
+    fn from(_: v1::InboxMarkResponse) -> Self {}
+}
+
+impl From<MessageId> for v1::CreateResponse {
+    fn from(id: MessageId) -> Self {
+        Self { id: id.to_string() }
+    }
+}
+
+impl TryFrom<v1::CreateResponse> for MessageId {
+    type Error = FromWireError;
+
+    fn try_from(response: v1::CreateResponse) -> Result<Self, Self::Error> {
+        parse("id", &response.id)
+    }
+}
+
+impl From<&IdPrefix> for v1::ShowRequest {
+    fn from(prefix: &IdPrefix) -> Self {
+        Self {
+            prefix: prefix.to_string(),
+        }
+    }
+}
+
+impl TryFrom<v1::ShowRequest> for IdPrefix {
+    type Error = FromWireError;
+
+    fn try_from(request: v1::ShowRequest) -> Result<Self, Self::Error> {
+        parse("prefix", &request.prefix)
+    }
+}
+
+impl From<&NewMessage> for v1::NewMessage {
+    fn from(new: &NewMessage) -> Self {
+        Self {
+            sender: new.sender.to_string(),
+            receivers: texts(new.receivers.as_slice()),
+            subject: new.subject.to_string(),
+            body: new.body.clone(),
+            reply_to: new.reply_to.as_ref().map(IdPrefix::to_string),
+        }
+    }
+}
+
+impl TryFrom<v1::NewMessage> for NewMessage {
+    type Error = FromWireError;
+
+    fn try_from(new: v1::NewMessage) -> Result<Self, Self::Error> {
+        let receivers = Receivers::try_from(parse_each::<Name>("receivers", &new.receivers)?)
+            .map_err(|cause| FromWireError::InvalidValue {
+                field: "receivers",
+                cause,
+            })?;
+        Ok(Self {
+            sender: parse("sender", &new.sender)?,
+            receivers,
+            subject: parse("subject", &new.subject)?,
+            body: new.body,
+            reply_to: parse_optional("reply_to", new.reply_to.as_deref())?,
+        })
+    }
+}
+
+impl From<(&IdempotencyKey, &NewMessage)> for v1::CreateRequest {
+    fn from((key, new): (&IdempotencyKey, &NewMessage)) -> Self {
+        Self {
+            idempotency_key: key.to_string(),
+            message: Some(new.into()),
+        }
+    }
+}
+
+impl TryFrom<v1::CreateRequest> for (IdempotencyKey, NewMessage) {
+    type Error = FromWireError;
+
+    fn try_from(request: v1::CreateRequest) -> Result<Self, Self::Error> {
+        let key = request
+            .idempotency_key
+            .parse()
+            .map_err(FromWireError::InvalidKey)?;
+        let new = request
+            .message
+            .ok_or(FromWireError::MissingField("message"))?;
+        Ok((key, new.try_into()?))
+    }
+}

@@ -13,7 +13,7 @@ pub struct BlankKey;
 
 /// An Idempotency key: any text holding something other than whitespace, kept and compared
 /// exactly as given.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct IdempotencyKey(String);
 
 impl IdempotencyKey {

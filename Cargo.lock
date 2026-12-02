@@ -871,8 +871,11 @@ dependencies = [
 name = "snailbox-proto"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "prost",
  "prost-types",
+ "snailbox",
+ "thiserror",
  "tokio",
  "tonic",
  "tonic-prost",
