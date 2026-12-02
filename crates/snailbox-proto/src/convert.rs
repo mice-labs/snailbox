@@ -48,7 +48,8 @@ pub enum FromWireError {
 }
 
 /// The core value `field` holds, parsed by the core type's `FromStr`.
-// A function: `&str` and `T` are both foreign, so the orphan rule allows no impl.
+// A function: the error names `field`, which no `TryFrom` impl can take, and `T` is an uncovered
+// type parameter, so the orphan rule allows no `TryFrom<&str> for T` impl either.
 fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
@@ -58,7 +59,9 @@ where
 }
 
 /// The core value `field` holds when it is set.
-// A function: `Option<&str>` and `Option<T>` are both foreign, so the orphan rule allows no impl.
+// A function: the error names `field`, which no `TryFrom` impl can take, and `Option` is not
+// `#[fundamental]`, so `Option<&str>` and `Option<T>` are foreign whatever `T` is and the orphan
+// rule allows no impl between them either.
 fn parse_optional<T>(field: &'static str, text: Option<&str>) -> Result<Option<T>, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
@@ -67,7 +70,8 @@ where
 }
 
 /// Each core value the texts of `field` hold, in order.
-// A function: `[String]` and `Vec<T>` are both foreign, so the orphan rule allows no impl.
+// A function: the error names `field`, which no `TryFrom` impl can take, and `[String]` and
+// `Vec<T>` are foreign whatever `T` is, so the orphan rule allows no impl between them either.
 fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
@@ -95,8 +99,8 @@ fn wire_time(time: DateTime<Utc>) -> Timestamp {
 }
 
 /// The time `field` holds, which every core value that has the field needs.
-// A function: `Option<Timestamp>` and `DateTime<Utc>` are both foreign, so the orphan rule
-// allows no impl.
+// A function: the error names `field`, which no `TryFrom` impl can take, and `Option<Timestamp>`
+// and `DateTime<Utc>` are both foreign, so the orphan rule allows no impl between them either.
 fn core_time(
     field: &'static str,
     timestamp: Option<Timestamp>,
@@ -114,7 +118,8 @@ fn wire_count(count: usize) -> u64 {
     u64::try_from(count).expect("a usize fits in a u64 on every platform Rust supports")
 }
 
-// A function: `u64` and `usize` are both foreign, so the orphan rule allows no impl.
+// A function: the error names `field`, which no `TryFrom` impl can take, and `u64` and `usize`
+// are both foreign, so the orphan rule allows no impl between them either.
 fn core_count(field: &'static str, count: u64) -> Result<usize, FromWireError> {
     usize::try_from(count).map_err(|_| FromWireError::TooLarge { field, count })
 }
@@ -151,8 +156,9 @@ impl TryFrom<v1::ListFilter> for ListFilter {
 }
 
 /// The filter a list request needs.
-// A function: `Option<v1::ListFilter>` and `ListFilter` are both foreign, so the orphan rule
-// allows no impl.
+// A function: `Option` is not `#[fundamental]`, so `Option<v1::ListFilter>` is foreign though
+// `v1::ListFilter` is this crate's, and with `ListFilter` foreign too the orphan rule allows no
+// impl.
 fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWireError> {
     filter
         .ok_or(FromWireError::MissingField("filter"))?

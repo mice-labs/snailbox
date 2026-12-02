@@ -17,7 +17,9 @@ use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, 
 
 // Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
-// `From` impls.
+// `From` impls. The matches inside them between `StoreError` and `Failure` stay matches too,
+// though `Failure` is this crate's: an `Unavailable` has no `Failure` and each arm also picks the
+// status code, and a `NoMessage` read back needs `argument_for`, which no impl can take.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
@@ -74,8 +76,9 @@ pub fn store_error_from(
 
 /// The data-bearing failure `status` carries in its details, or `None` when they hold none
 /// this client can read.
-// A function: `Option<StoreError>` is foreign, and a `NoMessage` needs `argument_for`, which no
-// `From` or `TryFrom` impl can take.
+// A function: `Status` and `StoreError` are both foreign, so the orphan rule allows no
+// `TryFrom<&Status> for StoreError` impl, and a `NoMessage` needs `argument_for`, which no impl
+// could take anyway.
 fn rebuilt(
     status: &Status,
     argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
