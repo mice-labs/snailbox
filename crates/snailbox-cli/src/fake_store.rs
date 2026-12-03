@@ -2,7 +2,7 @@
 //! no Message: every id prefix names none, a listing is empty and `create` hands back a new id
 //! whatever its Idempotency key, except in `unreachable`, where every operation fails as a Store
 //! that cannot be reached does, and in `outcome_unknown_on_create`, where `create` ends without
-//! an answer.
+//! an answer. It records the key of each `create` it receives in `created_with`.
 
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Listing;
@@ -13,24 +13,32 @@ use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
+/// How the fake Store answers.
+enum Mode {
+    Reachable,
+    Unreachable,
+    CreateGetsNoAnswer,
+}
+
 pub struct FakeStore {
-    reachable: bool,
-    create_gets_no_answer: bool,
+    mode: Mode,
+    /// The Idempotency key of each `create` the Store received, in order.
+    pub created_with: Vec<String>,
 }
 
 impl FakeStore {
     /// A Store holding no Message.
     pub fn empty() -> Self {
         Self {
-            reachable: true,
-            create_gets_no_answer: false,
+            mode: Mode::Reachable,
+            created_with: Vec::new(),
         }
     }
 
     /// A Store that fails every operation as one that could not be reached.
     pub fn unreachable() -> Self {
         Self {
-            reachable: false,
+            mode: Mode::Unreachable,
             ..Self::empty()
         }
     }
@@ -39,18 +47,17 @@ impl FakeStore {
     /// operation behaves as in `empty`.
     pub fn outcome_unknown_on_create() -> Self {
         Self {
-            create_gets_no_answer: true,
+            mode: Mode::CreateGetsNoAnswer,
             ..Self::empty()
         }
     }
 
     fn check_reachable(&self) -> Result<()> {
-        if self.reachable {
-            Ok(())
-        } else {
-            Err(StoreError::Unavailable {
+        match self.mode {
+            Mode::Unreachable => Err(StoreError::Unavailable {
                 cause: "the fake Store is unreachable".into(),
-            })
+            }),
+            Mode::Reachable | Mode::CreateGetsNoAnswer => Ok(()),
         }
     }
 }
@@ -63,9 +70,10 @@ fn no_message(argument: IdArgument, prefix: &IdPrefix) -> StoreError {
 }
 
 impl Store for FakeStore {
-    fn create(&mut self, _key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
+    fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
         self.check_reachable()?;
-        if self.create_gets_no_answer {
+        self.created_with.push(key.to_string());
+        if matches!(self.mode, Mode::CreateGetsNoAnswer) {
             return Err(StoreError::OutcomeUnknown {
                 cause: "the fake Store gave no answer".into(),
             });

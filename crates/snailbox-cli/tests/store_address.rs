@@ -8,7 +8,9 @@
 //! the TLS handshake starts and fails with rustls's InvalidContentType. Neither failure is
 //! immediate: the CLI's RPC Store retries each for its default 30-second retry limit before the
 //! command fails, so those two tests take about 30 seconds each. No test here completes a TLS
-//! handshake, as that needs a server certificate the webpki roots trust.
+//! handshake, as that needs a server certificate the webpki roots trust. The refused `https://`
+//! `list` also pins the could-not-reach message, and a `create` against a refused `http://` port
+//! pins the outcome-unknown message and its `--key=<KEY>` rerun, so that test waits 30 seconds too.
 
 mod common;
 
@@ -307,10 +309,55 @@ fn an_https_address_is_an_address_not_a_folder() {
         "stderr was {}",
         stderr(&output)
     );
+    assert!(
+        stderr(&output).contains("could not reach the Store"),
+        "stderr was {}",
+        stderr(&output)
+    );
     let created: Vec<_> = std::fs::read_dir(scratch.path())
         .expect("the scratch folder can be read")
         .collect();
     assert!(created.is_empty(), "created {created:?}");
+}
+
+#[test]
+fn a_create_that_gets_no_answer_says_its_outcome_is_unknown_and_shows_the_key_rerun() {
+    let scratch = TempFolder::new("address-unknown-outcome");
+
+    // Port 1 on 127.0.0.1 refuses connections (see the https test above), so every attempt gets
+    // no answer until the 30-second retry limit.
+    let output = against(
+        "http://127.0.0.1:1",
+        &scratch,
+        &[
+            "create",
+            "--from",
+            "alice",
+            "--to",
+            "bob",
+            "--subject",
+            "lunch",
+            "--key",
+            "deploy-1",
+        ],
+    );
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr was {}",
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    let error = stderr(&output);
+    assert!(
+        error.contains("whether the Message was stored is unknown"),
+        "stderr was {error}"
+    );
+    assert!(
+        error.contains("run the same command again with --key=deploy-1 to store it at most once"),
+        "stderr was {error}"
+    );
 }
 
 #[test]

@@ -97,9 +97,11 @@ clap refuses a blank `--key` with exit status 2 and stores nothing.
 
 Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, so
 that whether the Message was stored is unknown. It then exits 1 and says so on standard error,
-followed by the key it used, the one given with `--key` or the random one, and the rerun: the
-same command again with `--key <KEY>`, which stores the Message at most once. That hint is the
-only place `create` shows a key. A command given a folder never ends this way.
+and the message gives the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
+key it used, the one given with `--key` or the random one, which stores the Message at most once.
+The rerun spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
+read as a flag, and a key a POSIX shell would not read literally is in single quotes. That hint is
+the only place `create` shows a key. A command given a folder never ends this way.
 
 ```sh
 snailbox create --from alice --to bob --subject 'deploy done' --key deploy-2026-11-30
@@ -175,8 +177,8 @@ the command sends the call again, waiting twice as long before each attempt, for
 seconds in all, the time a command given a folder waits for SQLite's write lock; if no attempt
 is answered by then, it exits 1 with an error on standard error: `create` says its outcome is
 unknown and shows the `--key` rerun (see `create` above), and every other command says it could
-not reach the Store. A `create` resends the same Idempotency key each time. An error the server answers with ends the command at once, with no
-retry. No setting changes these times.
+not reach the Store. A `create` resends the same Idempotency key each time. An error the server
+answers with ends the command at once, with no retry. No setting changes these times.
 Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
 With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
 names when it is set, else `$XDG_DATA_HOME/snailbox/` when that is set, else
