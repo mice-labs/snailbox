@@ -325,17 +325,17 @@ fn shell_word(key: &IdempotencyKey) -> String {
 
 impl CliError {
     /// A `create` that ended without an answer: says the outcome is unknown and shows `key`, the
-    /// one the command used, in the rerun that stores the Message at most once. This is the only
-    /// place the CLI prints a key. The rerun spells `--key=<KEY>`, because clap takes a key
-    /// starting with `-` as a flag when it follows `--key` after a space.
-    fn outcome_unknown(
-        key: &IdempotencyKey,
-        cause: Box<dyn std::error::Error + Send + Sync>,
-    ) -> Self {
+    /// one the command used, in the rerun that stores the Message at most once. Only this hint
+    /// and the refusal of a key reused for other content (`StoreError::KeyUsedForOtherContent`)
+    /// print a key. The rerun spells `--key=<KEY>`, because clap takes a key starting with `-`
+    /// as a flag when it follows `--key` after a space. `unknown` is the Store's
+    /// `StoreError::OutcomeUnknown`, whose own text and cause open the message.
+    fn outcome_unknown(key: &IdempotencyKey, unknown: StoreError) -> Self {
+        let cause = std::error::Error::source(&unknown)
+            .map(|cause| format!(" ({cause})"))
+            .unwrap_or_default();
         Self::Failure(anyhow::anyhow!(
-            "no answer came from the Store, so whether the Message was stored is unknown \
-             ({:#}); run the same command again with --key={} to store it at most once",
-            anyhow::Error::from_boxed(cause),
+            "{unknown}{cause}; run the same command again with --key={} to store it at most once",
             shell_word(key)
         ))
     }
@@ -492,8 +492,8 @@ fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliErr
     match command {
         PreparedCommand::Create { key, message } => match store.create(&key, &message) {
             Ok(id) => println!("{id}"),
-            Err(StoreError::OutcomeUnknown { cause }) => {
-                return Err(CliError::outcome_unknown(&key, cause))
+            Err(unknown @ StoreError::OutcomeUnknown { .. }) => {
+                return Err(CliError::outcome_unknown(&key, unknown))
             }
             Err(other) => return Err(other.into()),
         },

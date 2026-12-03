@@ -4,9 +4,9 @@
 // repeated `--to`, comes from `prepare` alone; the printed failures, a missing Message, an
 // unreachable Store and a create whose outcome is unknown, come from `execute`. The unknown
 // outcome's hint is pinned to show, as `--key=<KEY>` (shell-quoted when it needs quotes), the
-// key the Store received, given or random, once. They run `prepare`, then `execute` on a hand-written
-// fake Store, so they open no SQLite database; what a real Store returns is the Store behaviour
-// tests' concern, and that `run` opens no Store for a usage error is pinned in
+// key the Store received, given or random, once. They run `prepare`, then `execute` on a
+// hand-written fake Store, so they open no SQLite database; what a real Store returns is the
+// Store behaviour tests' concern, and that `run` opens no Store for a usage error is pinned in
 // tests/store_folder.rs.
 
 use clap::Parser;
@@ -148,6 +148,10 @@ const CREATE: [&str; 7] = [
     "hi",
 ];
 
+fn key(text: &str) -> IdempotencyKey {
+    text.parse().expect("a valid Idempotency key")
+}
+
 fn create_with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
     CREATE.iter().chain(extra).copied().collect()
 }
@@ -165,7 +169,7 @@ fn a_create_with_an_unknown_outcome_says_so_and_shows_the_key_given_with_the_rer
          fake Store gave no answer); run the same command again with --key=deploy-1 to store it \
          at most once"
     );
-    assert_eq!(store.created_with, ["deploy-1"]);
+    assert_eq!(store.created_with, [key("deploy-1")]);
 }
 
 #[test]
@@ -178,10 +182,7 @@ fn a_create_with_an_unknown_outcome_shows_the_random_key_it_sent_to_the_store_on
     let [sent] = store.created_with.as_slice() else {
         panic!("the Store received {:?}", store.created_with);
     };
-    assert!(
-        sent.parse::<IdempotencyKey>().is_ok(),
-        "the key was {sent:?}"
-    );
+    let sent = sent.to_string();
     assert_eq!(
         text.matches(sent.as_str()).count(),
         1,
@@ -199,22 +200,17 @@ fn a_key_that_starts_with_a_dash_is_given_to_the_rerun_with_an_equals_sign() {
 
     let text = failure_text(run_on(FakeStore::outcome_unknown_on_create(), &args));
 
-    assert!(text.contains(" --key=-foo to store"), "the hint was {text}");
-    assert!(
-        Cli::try_parse_from([
-            "snailbox",
-            "create",
-            "--from",
-            "a",
-            "--to",
-            "b",
-            "--subject",
-            "s",
-            "--key=-foo"
-        ])
-        .is_ok(),
-        "clap refuses the rerun"
-    );
+    let rerun_flag = text
+        .rsplit_once(" again with ")
+        .and_then(|(_, tail)| tail.split_once(" to store"))
+        .map(|(flag, _)| flag)
+        .unwrap_or_else(|| panic!("the hint was {text}"));
+    assert_eq!(rerun_flag, "--key=-foo");
+    let rerun = create_with(&[rerun_flag]);
+    let mut store = FakeStore::empty();
+    let reran = run_keeping(&mut store, &rerun);
+    assert!(reran.is_ok(), "the rerun in the hint failed");
+    assert_eq!(store.created_with, [key("-foo")]);
 }
 
 #[test]

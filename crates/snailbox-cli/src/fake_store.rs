@@ -23,7 +23,7 @@ enum Mode {
 pub struct FakeStore {
     mode: Mode,
     /// The Idempotency key of each `create` the Store received, in order.
-    pub created_with: Vec<String>,
+    pub created_with: Vec<IdempotencyKey>,
 }
 
 impl FakeStore {
@@ -72,7 +72,7 @@ fn no_message(argument: IdArgument, prefix: &IdPrefix) -> StoreError {
 impl Store for FakeStore {
     fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
         self.check_reachable()?;
-        self.created_with.push(key.to_string());
+        self.created_with.push(key.clone());
         if matches!(self.mode, Mode::CreateGetsNoAnswer) {
             return Err(StoreError::OutcomeUnknown {
                 cause: "the fake Store gave no answer".into(),
