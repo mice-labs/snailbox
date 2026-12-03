@@ -330,8 +330,8 @@ impl CliError {
     /// print a key. The rerun spells `--key=<KEY>`, because clap takes a key starting with `-`
     /// as a flag when it follows `--key` after a space. `unknown` is the Store's
     /// `StoreError::OutcomeUnknown`, whose own text and cause open the message.
-    fn outcome_unknown(key: &IdempotencyKey, unknown: StoreError) -> Self {
-        let cause = std::error::Error::source(&unknown)
+    fn outcome_unknown(key: &IdempotencyKey, unknown: &StoreError) -> Self {
+        let cause = std::error::Error::source(unknown)
             .map(|cause| format!(" ({cause})"))
             .unwrap_or_default();
         Self::Failure(anyhow::anyhow!(
@@ -493,7 +493,7 @@ fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliErr
         PreparedCommand::Create { key, message } => match store.create(&key, &message) {
             Ok(id) => println!("{id}"),
             Err(unknown @ StoreError::OutcomeUnknown { .. }) => {
-                return Err(CliError::outcome_unknown(&key, unknown))
+                return Err(CliError::outcome_unknown(&key, &unknown))
             }
             Err(other) => return Err(other.into()),
         },
