@@ -98,8 +98,9 @@ clap refuses a blank `--key` with exit status 2 and stores nothing.
 Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, or
 with only `UNAVAILABLE` answers, so that whether the Message was stored is unknown. It then
 exits 1 and says so on standard error, and the message gives the causes of the last attempt
-(such as a refused connection, a TLS error or an `UNAVAILABLE` status), then the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
-key it used, the one given with `--key` or the random one. The rerun stores the Message at most
+(such as a refused connection, a TLS error or an `UNAVAILABLE` status), then the rerun: the
+same command again with `--key=<KEY>`, where `<KEY>` is the key it used, the one given with
+`--key` or the random one. The rerun stores the Message at most
 once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
 read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from
 the refusal of a key already used for other content, that hint is the only place `create` shows a
@@ -215,10 +216,10 @@ the client and server code generated from it, and the hand-written conversions b
 status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
 implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
 the one tokio runtime the RPC Store owns, and sending a call again, with jittered exponential
-backoff from `backon` for about 30 seconds, only while no answer or an `UNAVAILABLE` one arrives;
-`create`, `show`, `list` and `inbox` all reach
-the server through it) and `snailbox-tonic-scripted` (a `snailbox.v1` service for tests that
-answers with canned values, drops connections and delays on cue, and records each request,
+backoff from `backon` for about 30 seconds, only while no answer or an `UNAVAILABLE` one
+arrives; `create`, `show`, `list` and `inbox` all reach the server through it) and
+`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values,
+drops connections, delays and answers `UNAVAILABLE` on cue, and records each request,
 listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]` only).
 
 `snailbox-proto`'s build script generates its client and server code from the `.proto` at

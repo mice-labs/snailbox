@@ -6,9 +6,8 @@
 
 mod common;
 
-use common::{key, name, new_message, prefix, store_of, STORED_ID};
-use snailbox::listing::Limit;
-use snailbox::store::{ListFilter, Store, StoreError};
+use common::{key, name, new_message, no_filter, prefix, store_of, STORED_ID};
+use snailbox::store::{Store, StoreError};
 use snailbox_proto::v1;
 use snailbox_tonic_scripted::ScriptedService;
 
@@ -43,18 +42,6 @@ fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_unavailable() {
         .expect_err("an id that is no UUID cannot be read");
 
     assert_eq!(cause_of(error), "the id field holds no valid value");
-}
-
-fn no_filter() -> ListFilter {
-    ListFilter {
-        from: None,
-        after: None,
-        before: None,
-        upthread: None,
-        downthread: None,
-        thread: None,
-        limit: Limit::default(),
-    }
 }
 
 fn listed_message_with_no_created_at() -> v1::ListedMessage {

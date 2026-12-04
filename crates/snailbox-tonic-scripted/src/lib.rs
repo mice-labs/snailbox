@@ -3,8 +3,9 @@
 //! records every request it receives, keeping no Messages of its own. A test can cue it to drop
 //! the connection a call arrives on instead of answering, to wait before answering, or to answer
 //! one call with an Unavailable status. It listens on a port of 127.0.0.1 the system picks, so a
-//! test reaches it at `address()` from its own process or from a `snailbox` command it runs. A crate takes this
-//! one in its `[dev-dependencies]` only, so nothing here reaches a build that is not a test.
+//! test reaches it at `address()` from its own process or from a `snailbox` command it runs. A
+//! crate takes this one in its `[dev-dependencies]` only, so nothing here reaches a build that is
+//! not a test.
 
 mod connection;
 

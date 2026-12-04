@@ -143,11 +143,15 @@ pub enum StoreError {
         #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// `create` ended without an answer from the Store, so whether it stored the Message is
-    /// unknown; `cause` says why no answer came. Creating again with the same Idempotency key
-    /// stores the Message at most once. The caller holds that key, so the error does not carry
-    /// it.
-    #[error("no answer came from the Store, so whether the Message was stored is unknown")]
+    /// `create` ended with no answer from the Store, or with only `UNAVAILABLE` answers that a
+    /// proxy may have sent after forwarding the call, so whether it stored the Message is
+    /// unknown; `cause` names the last attempt's failure. Creating again with the same
+    /// Idempotency key stores the Message at most once. The caller holds that key, so the error
+    /// does not carry it.
+    #[error(
+        "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
+         is unknown"
+    )]
     OutcomeUnknown {
         #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
@@ -212,7 +216,8 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "no answer came from the Store, so whether the Message was stored is unknown"
+            "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was \
+             stored is unknown"
         );
     }
 }

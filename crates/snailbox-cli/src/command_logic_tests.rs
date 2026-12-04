@@ -165,9 +165,9 @@ fn a_create_with_an_unknown_outcome_says_so_and_shows_the_key_given_with_the_rer
 
     assert_eq!(
         text,
-        "no answer came from the Store, so whether the Message was stored is unknown: \
-         the fake Store gave no answer; run the same command again with --key=deploy-1 to store it \
-         at most once"
+        "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
+         is unknown: the fake Store gave no answer; run the same command again with \
+         --key=deploy-1 to store it at most once"
     );
     assert_eq!(store.created_with, [key("deploy-1")]);
 }

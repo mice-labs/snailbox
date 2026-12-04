@@ -10,10 +10,10 @@ use backon::{BackoffBuilder as _, ExponentialBuilder};
 use tokio::time::Instant;
 use tonic::{Code, Status};
 
-/// How long the RPC Store keeps sending a call that got no answer or an Unavailable one. Before
-/// the second attempt it waits `first_delay`, and before each attempt after it twice the wait
-/// before the last, up to `max_delay`; each wait then gains a random part of up to that much
-/// again, so clients that failed together do not all come back together. An attempt still
+/// How long the RPC Store keeps sending a call that got no answer or an Unavailable one. Each
+/// wait has a base and a random part: the base is `first_delay` before the second attempt and
+/// doubles before each attempt after it, up to `max_delay`, and the random part adds up to that
+/// base again, so clients that failed together do not all come back together. An attempt still
 /// unanswered `attempt_deadline` after it began is given up and the call sent again. When
 /// `retry_limit` has passed since the first attempt began, an attempt still unanswered or a wait
 /// still running is cut short and no other attempt starts, so such a call ends about

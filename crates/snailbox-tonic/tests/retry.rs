@@ -16,9 +16,10 @@ use std::error::Error;
 use std::time::{Duration, Instant};
 
 use common::{
-    an_address_no_service_listens_at, key, new_message, prefix, store_at, store_of, SHORT_RETRY,
-    STORED_ID,
+    an_address_no_service_listens_at, key, name, new_message, no_filter, prefix, store_at,
+    store_of, SHORT_RETRY, STORED_ID,
 };
+use snailbox::message::DeliveryState;
 use snailbox::store::{Store, StoreError};
 use snailbox_proto::store_error::status_from;
 use snailbox_proto::v1;
@@ -137,10 +138,12 @@ fn the_wait_before_each_attempt_doubles_before_its_random_part() {
 }
 
 #[test]
-fn the_waits_are_jittered() {
-    // Without the random part each gap would be the 100ms wait plus a handshake of a few
-    // milliseconds on 127.0.0.1. With it, each wait falls evenly between 100ms and 200ms, so a
-    // gap stays under 130ms with odds of 0.3 and all eight do with odds under one in 15,000.
+fn the_waits_are_jittered_and_their_base_stops_growing_at_max_delay() {
+    // `max_delay` equals `first_delay`, so the base stays at 100ms: were it to keep doubling, the
+    // later gaps would pass 250ms. Without the random part each gap would be the 100ms wait plus
+    // a handshake of a few milliseconds on 127.0.0.1. With it, each wait falls evenly between
+    // 100ms and 200ms, so a gap stays under 130ms with odds of 0.3 and all eight do with odds
+    // under one in 15,000.
     let retry = Retry {
         first_delay: Duration::from_millis(100),
         max_delay: Duration::from_millis(100),
@@ -233,6 +236,70 @@ fn a_show_whose_server_cannot_reach_its_store_until_the_retry_limit_fails_as_a_s
         .show(&prefix("0b6f"))
         .expect_err("every attempt is answered Unavailable");
 
+    assert_could_not_reach_the_store_after_the_unavailable_answer(
+        error,
+        "cannot reach, read or write the Store",
+    );
+    assert!(
+        service.shows_received().len() > 1,
+        "an Unavailable answer was not sent again"
+    );
+}
+
+#[test]
+fn a_list_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
+) {
+    let service = ScriptedService::start();
+    service.answer_list(Err(tonic::Status::unavailable("busy")));
+
+    let error = store_of(&service)
+        .list(None, &no_filter())
+        .expect_err("every attempt is answered Unavailable");
+
+    assert_could_not_reach_the_store_after_the_unavailable_answer(error, "busy");
+    assert!(
+        service.lists_received().len() > 1,
+        "an Unavailable answer was not sent again"
+    );
+}
+
+#[test]
+fn an_inbox_list_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
+) {
+    let service = ScriptedService::start();
+    service.answer_inbox_list(Err(tonic::Status::unavailable("busy")));
+
+    let error = store_of(&service)
+        .inbox_list(&name("bob"), &[], &no_filter())
+        .expect_err("every attempt is answered Unavailable");
+
+    assert_could_not_reach_the_store_after_the_unavailable_answer(error, "busy");
+    assert!(
+        service.inbox_lists_received().len() > 1,
+        "an Unavailable answer was not sent again"
+    );
+}
+
+#[test]
+fn an_inbox_mark_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
+) {
+    let service = ScriptedService::start();
+    service.answer_inbox_mark(Err(tonic::Status::unavailable("busy")));
+
+    let error = store_of(&service)
+        .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
+        .expect_err("every attempt is answered Unavailable");
+
+    assert_could_not_reach_the_store_after_the_unavailable_answer(error, "busy");
+    assert!(
+        service.inbox_marks_received().len() > 1,
+        "an Unavailable answer was not sent again"
+    );
+}
+
+/// `error` is a Store that could not be reached once the retry limit passed, whose cause chain
+/// ends in the service's own Unavailable answer, carrying `message`, to the last attempt.
+fn assert_could_not_reach_the_store_after_the_unavailable_answer(error: StoreError, message: &str) {
     let StoreError::Unavailable { cause } = error else {
         panic!("the call failed as {error:?}, not as Unavailable");
     };
@@ -242,9 +309,14 @@ fn a_show_whose_server_cannot_reach_its_store_until_the_retry_limit_fails_as_a_s
         gave_up.to_string(),
         "the Store stayed unavailable for 300ms"
     );
+    let last = gave_up
+        .source()
+        .expect("the cause names the last attempt's failure");
     assert!(
-        service.shows_received().len() > 1,
-        "an Unavailable answer was not sent again"
+        last.downcast_ref::<tonic::Status>().is_some_and(|status| {
+            status.code() == tonic::Code::Unavailable && status.message() == message
+        }),
+        "the last attempt ended as {last:?}, not as the service's Unavailable answer {message:?}"
     );
 }
 

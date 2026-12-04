@@ -7,7 +7,9 @@ use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
 use snailbox::idempotency_key::IdempotencyKey;
+use snailbox::listing::Limit;
 use snailbox::message::{IdPrefix, Name, NewMessage};
+use snailbox::store::ListFilter;
 use snailbox_tonic::{Retry, RpcStore};
 use snailbox_tonic_scripted::ScriptedService;
 
@@ -60,6 +62,19 @@ pub fn prefix(text: &str) -> IdPrefix {
 
 pub fn key(text: &str) -> IdempotencyKey {
     text.parse().expect("the key is not blank")
+}
+
+/// A filter that narrows nothing, with the default limit.
+pub fn no_filter() -> ListFilter {
+    ListFilter {
+        from: None,
+        after: None,
+        before: None,
+        upthread: None,
+        downthread: None,
+        thread: None,
+        limit: Limit::default(),
+    }
 }
 
 /// From alice to bob and carol, replying to the Message `7c1d` names.
