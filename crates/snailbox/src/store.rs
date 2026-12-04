@@ -210,9 +210,8 @@ mod tests {
 
     #[test]
     fn a_store_can_be_held_as_a_trait_object() {
-        let no_store: Option<&dyn Store> = None;
-
-        assert!(no_store.is_none());
+        // A compile-time check: this fails to build if Store stops being dyn-compatible.
+        let _: Option<&dyn Store> = None;
     }
 
     #[test]
