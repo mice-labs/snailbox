@@ -97,7 +97,8 @@ clap refuses a blank `--key` with exit status 2 and stores nothing.
 
 Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, so
 that whether the Message was stored is unknown. It then exits 1 and says so on standard error,
-and the message gives the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
+and the message gives the causes of the last attempt (such as a refused connection or a TLS
+error), then the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
 key it used, the one given with `--key` or the random one, which stores the Message at most once.
 The rerun spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
 read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from

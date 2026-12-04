@@ -359,6 +359,10 @@ fn a_create_that_gets_no_answer_says_its_outcome_is_unknown_and_shows_the_key_re
         "stderr was {error}"
     );
     assert_eq!(error.matches("deploy-1").count(), 1, "stderr was {error}");
+    assert!(
+        error.contains("Connection refused"),
+        "the transport cause is missing, stderr was {error}"
+    );
 }
 
 #[test]

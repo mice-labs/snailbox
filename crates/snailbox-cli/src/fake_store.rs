@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 enum Mode {
     Reachable,
     Unreachable,
-    CreateGetsNoAnswer,
+    OutcomeUnknownOnCreate,
 }
 
 pub struct FakeStore {
@@ -47,7 +47,7 @@ impl FakeStore {
     /// operation behaves as in `empty`.
     pub fn outcome_unknown_on_create() -> Self {
         Self {
-            mode: Mode::CreateGetsNoAnswer,
+            mode: Mode::OutcomeUnknownOnCreate,
             ..Self::empty()
         }
     }
@@ -57,7 +57,7 @@ impl FakeStore {
             Mode::Unreachable => Err(StoreError::Unavailable {
                 cause: "the fake Store is unreachable".into(),
             }),
-            Mode::Reachable | Mode::CreateGetsNoAnswer => Ok(()),
+            Mode::Reachable | Mode::OutcomeUnknownOnCreate => Ok(()),
         }
     }
 }
@@ -73,7 +73,7 @@ impl Store for FakeStore {
     fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId> {
         self.check_reachable()?;
         self.created_with.push(key.clone());
-        if matches!(self.mode, Mode::CreateGetsNoAnswer) {
+        if matches!(self.mode, Mode::OutcomeUnknownOnCreate) {
             return Err(StoreError::OutcomeUnknown {
                 cause: "the fake Store gave no answer".into(),
             });
