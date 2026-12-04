@@ -112,7 +112,7 @@ fn is_no_answer(status: &Status) -> bool {
 /// Whether `status` is Unavailable, made by the client or sent by a server or a proxy before it.
 /// gRPC defines that code as a condition that may pass and that retrying can correct (gRFC A6),
 /// so the Store behind several instances or a load balancer is tried again. A proxy may have
-/// forwarded the call before answering so, which is why a `create` resends its Idempotency key
+/// forwarded the call before answering Unavailable, which is why a `create` resends its Idempotency key
 /// and one that ends this way has an unknown outcome.
 fn is_unavailable(status: &Status) -> bool {
     status.code() == Code::Unavailable
@@ -130,5 +130,10 @@ mod tests {
     #[test]
     fn by_default_an_attempt_is_given_up_after_10_seconds() {
         assert_eq!(Retry::default().attempt_deadline, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn by_default_the_base_of_a_wait_grows_to_no_more_than_5_seconds() {
+        assert_eq!(Retry::default().max_delay, Duration::from_secs(5));
     }
 }

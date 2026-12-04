@@ -1,14 +1,14 @@
 //! When no answer arrives, because the connection is refused or dropped or the attempt's
 //! deadline passes, or the answer is an Unavailable status, the RPC Store sends the call again,
-//! doubling the base of each wait and adding a random part of up to that base, until another
-//! answer arrives or the retry limit passes, which also cuts short a wait still running. A
-//! create resends its Idempotency key and, at the retry limit, fails as an unknown outcome; any
-//! other call fails as a Store that could not be reached. Any other answer, an error status
-//! included, ends the call. The tests set the retry figures in code, mostly to `SHORT_RETRY`,
-//! against the scripted snailbox.v1 service on 127.0.0.1, so each call crosses a real
-//! connection or is refused there. Waits are checked against the clock, within a slack that a
-//! heavily loaded machine could exceed; the jitter test also fails, about once in 15,000 runs,
-//! when every random part falls short by chance.
+//! doubling the base of each wait up to `max_delay` and adding a random part of up to that base,
+//! until another answer arrives or the retry limit passes, which also cuts short a wait still
+//! running. A create resends its Idempotency key and, at the retry limit, fails as an unknown
+//! outcome; any other call fails as a Store that could not be reached. Any other answer, an
+//! error status included, ends the call. The tests set the retry figures in code, mostly to
+//! `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each call crosses a
+//! real connection or is refused there. Waits are checked against the clock, within a slack
+//! that a heavily loaded machine could exceed; the jitter test also fails, about once in 15,000
+//! runs, when every random part falls short by chance.
 
 mod common;
 
@@ -205,10 +205,7 @@ fn a_create_the_service_answers_unavailable_until_the_retry_limit_fails_as_an_un
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    assert_eq!(cause.to_string(), "the Store stayed unavailable for 300ms");
-    let last = cause
-        .source()
-        .expect("the cause names the last attempt's failure");
+    let last = last_attempt_once_the_retry_limit_passed(cause.as_ref());
     assert!(
         last.downcast_ref::<tonic::Status>()
             .is_some_and(|status| status.message() == "busy"),
@@ -300,24 +297,38 @@ fn an_inbox_mark_the_service_answers_unavailable_until_the_retry_limit_fails_as_
 /// `error` is a Store that could not be reached once the retry limit passed, whose cause chain
 /// ends in the service's own Unavailable answer, carrying `message`, to the last attempt.
 fn assert_could_not_reach_the_store_after_the_unavailable_answer(error: StoreError, message: &str) {
-    let StoreError::Unavailable { cause } = error else {
-        panic!("the call failed as {error:?}, not as Unavailable");
-    };
-    assert_eq!(cause.to_string(), "could not reach the Store");
-    let gave_up = cause.source().expect("the cause names why");
-    assert_eq!(
-        gave_up.to_string(),
-        "the Store stayed unavailable for 300ms"
-    );
-    let last = gave_up
-        .source()
-        .expect("the cause names the last attempt's failure");
+    let cause = cause_of_a_store_that_could_not_be_reached(error);
+    let last =
+        last_attempt_once_the_retry_limit_passed(cause.source().expect("the cause names why"));
     assert!(
         last.downcast_ref::<tonic::Status>().is_some_and(|status| {
             status.code() == tonic::Code::Unavailable && status.message() == message
         }),
         "the last attempt ended as {last:?}, not as the service's Unavailable answer {message:?}"
     );
+}
+
+/// The cause `error` carries, once it is checked to be a Store that could not be reached.
+fn cause_of_a_store_that_could_not_be_reached(error: StoreError) -> Box<dyn Error + Send + Sync> {
+    let StoreError::Unavailable { cause } = error else {
+        panic!("the call failed as {error:?}, not as Unavailable");
+    };
+    assert_eq!(cause.to_string(), "could not reach the Store");
+    cause
+}
+
+/// How the last attempt failed, once `gave_up` is checked to be `SHORT_RETRY`'s retry limit
+/// passing.
+fn last_attempt_once_the_retry_limit_passed<'a>(
+    gave_up: &'a (dyn Error + 'static),
+) -> &'a (dyn Error + 'static) {
+    assert_eq!(
+        gave_up.to_string(),
+        "the Store stayed unavailable for 300ms"
+    );
+    gave_up
+        .source()
+        .expect("the cause names the last attempt's failure")
 }
 
 #[test]
@@ -361,8 +372,7 @@ fn a_create_no_service_answers_by_the_retry_limit_fails_as_an_unknown_outcome() 
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    assert_eq!(cause.to_string(), "the Store stayed unavailable for 300ms");
-    assert_the_last_attempt_was_refused(cause.as_ref());
+    assert_the_last_attempt_was_refused(last_attempt_once_the_retry_limit_passed(cause.as_ref()));
     assert!(
         took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
         "the create gave up after {took:?}"
@@ -393,10 +403,7 @@ fn a_wait_still_running_at_the_retry_limit_is_cut_short() {
 
 /// A refused attempt ends at once, so a last attempt that ended refused, not at the attempt's
 /// deadline, shows attempts kept being made until the retry limit passed.
-fn assert_the_last_attempt_was_refused(cause: &(dyn Error + 'static)) {
-    let last = cause
-        .source()
-        .expect("the cause names the last attempt's failure");
+fn assert_the_last_attempt_was_refused(last: &(dyn Error + 'static)) {
     assert!(
         last.downcast_ref::<tonic::Status>()
             .is_some_and(|status| status.source().is_some()),
@@ -457,14 +464,8 @@ fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_
         .show(&prefix("0b6f"))
         .expect_err("no service answers");
 
-    let StoreError::Unavailable { cause } = error else {
-        panic!("the call failed as {error:?}, not as Unavailable");
-    };
-    assert_eq!(cause.to_string(), "could not reach the Store");
-    let gave_up = cause.source().expect("the cause names why");
-    assert_eq!(
-        gave_up.to_string(),
-        "the Store stayed unavailable for 300ms"
-    );
-    assert_the_last_attempt_was_refused(gave_up);
+    let cause = cause_of_a_store_that_could_not_be_reached(error);
+    assert_the_last_attempt_was_refused(last_attempt_once_the_retry_limit_passed(
+        cause.source().expect("the cause names why"),
+    ));
 }
