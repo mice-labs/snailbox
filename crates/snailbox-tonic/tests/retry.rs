@@ -1,12 +1,14 @@
 //! When no answer arrives, because the connection is refused or dropped or the attempt's
-//! deadline passes, the RPC Store sends the call again, waiting twice as long before each
-//! attempt as before the last, until an answer arrives or the retry limit passes. A create
-//! resends its Idempotency key and, at the retry limit, fails as an unknown outcome; any other
-//! call fails as a Store that could not be reached. An answer, an error status included, ends
-//! the call. The tests set the retry limit and the attempt's deadline in code, to `SHORT_RETRY`,
+//! deadline passes, or the answer is an Unavailable status, the RPC Store sends the call again,
+//! doubling the base of each wait and adding a random part of up to that base, until another
+//! answer arrives or the retry limit passes, which also cuts short a wait still running. A
+//! create resends its Idempotency key and, at the retry limit, fails as an unknown outcome; any
+//! other call fails as a Store that could not be reached. Any other answer, an error status
+//! included, ends the call. The tests set the retry figures in code, mostly to `SHORT_RETRY`,
 //! against the scripted snailbox.v1 service on 127.0.0.1, so each call crosses a real
 //! connection or is refused there. Waits are checked against the clock, within a slack that a
-//! heavily loaded machine could exceed.
+//! heavily loaded machine could exceed; the jitter test also fails, about once in 15,000 runs,
+//! when every random part falls short by chance.
 
 mod common;
 
@@ -18,6 +20,7 @@ use common::{
     STORED_ID,
 };
 use snailbox::store::{Store, StoreError};
+use snailbox_proto::store_error::status_from;
 use snailbox_proto::v1;
 use snailbox_tonic::{Retry, RpcStore};
 use snailbox_tonic_scripted::{Cue, ScriptedService};
@@ -86,14 +89,29 @@ fn a_show_whose_connection_drops_is_sent_again_until_answered() {
     assert_eq!(service.shows_received().len(), 2);
 }
 
+/// The time between each attempt `service` received for a create and the one before it.
+fn gaps_between_creates(service: &ScriptedService) -> Vec<Duration> {
+    let arrivals: Vec<Instant> = service
+        .creates_received()
+        .into_iter()
+        .map(|received| received.received_at)
+        .collect();
+    arrivals
+        .iter()
+        .zip(&arrivals[1..])
+        .map(|(earlier, later)| *later - *earlier)
+        .collect()
+}
+
 #[test]
-fn the_wait_before_each_attempt_doubles() {
-    // Each gap is the wait plus a new TCP connection and HTTP/2 handshake on 127.0.0.1, so its
-    // upper bound grows with the wait: half a wait, at least 100ms, absorbs that and a busy
-    // machine's scheduling while still falling short of the next doubled wait.
+fn the_wait_before_each_attempt_doubles_before_its_random_part() {
+    // A wait is its doubled base plus a random part of up to that base again. Each gap is also a
+    // new TCP connection and HTTP/2 handshake on 127.0.0.1, so its upper bound adds half a base,
+    // at least 100ms, for that and a busy machine's scheduling.
     let retry = Retry {
         first_delay: Duration::from_millis(200),
-        retry_limit: Duration::from_secs(3),
+        max_delay: Duration::from_secs(10),
+        retry_limit: Duration::from_secs(10),
         ..SHORT_RETRY
     };
     let service = answering_create_with_an_id();
@@ -106,27 +124,134 @@ fn the_wait_before_each_attempt_doubles() {
         .create(&key("retry-1"), &new_message())
         .expect("the fourth attempt is answered");
 
-    let arrivals: Vec<Instant> = service
-        .creates_received()
-        .into_iter()
-        .map(|received| received.received_at)
-        .collect();
-    assert_eq!(arrivals.len(), 4);
-    for (gap, (earlier, later)) in arrivals.iter().zip(&arrivals[1..]).enumerate() {
-        let scheduled = retry.first_delay * 2u32.pow(gap as u32);
-        let waited = *later - *earlier;
+    let gaps = gaps_between_creates(&service);
+    assert_eq!(gaps.len(), 3);
+    for (gap, waited) in gaps.into_iter().enumerate() {
+        let base = retry.first_delay * 2u32.pow(gap as u32);
         assert!(
-            waited >= scheduled && waited < scheduled + scheduled / 2,
-            "attempt {} came {waited:?} after the one before, not {scheduled:?}",
+            waited >= base && waited < base * 2 + base / 2,
+            "attempt {} came {waited:?} after the one before, not between {base:?} and twice that",
             gap + 2
         );
     }
 }
 
 #[test]
-fn a_create_the_service_fails_with_an_unavailable_status_is_not_sent_again() {
+fn the_waits_are_jittered() {
+    // Without the random part each gap would be the 100ms wait plus a handshake of a few
+    // milliseconds on 127.0.0.1. With it, each wait falls evenly between 100ms and 200ms, so a
+    // gap stays under 130ms with odds of 0.3 and all eight do with odds under one in 15,000.
+    let retry = Retry {
+        first_delay: Duration::from_millis(100),
+        max_delay: Duration::from_millis(100),
+        retry_limit: Duration::from_secs(10),
+        ..SHORT_RETRY
+    };
+    let service = answering_create_with_an_id();
+    for _ in 0..8 {
+        service.cue_create(Cue::DropConnection);
+    }
+
+    RpcStore::with_retry(service.address(), retry)
+        .expect("the address is valid")
+        .create(&key("retry-1"), &new_message())
+        .expect("the ninth attempt is answered");
+
+    let gaps = gaps_between_creates(&service);
+    assert_eq!(gaps.len(), 8);
+    assert!(
+        gaps.iter().any(|gap| *gap >= Duration::from_millis(130)),
+        "every wait was close to the 100ms base: {gaps:?}"
+    );
+    assert!(
+        gaps.iter().all(|gap| *gap < Duration::from_millis(250)),
+        "a wait was longer than twice the base allows: {gaps:?}"
+    );
+}
+
+#[test]
+fn a_create_the_service_answers_unavailable_is_sent_again_with_the_same_key_until_answered() {
+    let service = answering_create_with_an_id();
+    service.cue_create(Cue::Unavailable);
+    service.cue_create(Cue::Unavailable);
+
+    let id = store_of(&service)
+        .create(&key("retry-1"), &new_message())
+        .expect("the third attempt is answered");
+
+    assert_eq!(id.to_string(), STORED_ID);
+    let keys: Vec<_> = service
+        .creates_received()
+        .into_iter()
+        .map(|received| received.message.idempotency_key)
+        .collect();
+    assert_eq!(keys, ["retry-1", "retry-1", "retry-1"]);
+}
+
+#[test]
+fn a_create_the_service_answers_unavailable_until_the_retry_limit_fails_as_an_unknown_outcome() {
     let service = ScriptedService::start();
     service.answer_create(Err(tonic::Status::unavailable("busy")));
+    let started = Instant::now();
+
+    let error = store_of(&service)
+        .create(&key("retry-1"), &new_message())
+        .expect_err("every attempt is answered Unavailable");
+
+    let took = started.elapsed();
+    let StoreError::OutcomeUnknown { cause } = error else {
+        panic!("the call failed as {error:?}, not as an unknown outcome");
+    };
+    assert_eq!(cause.to_string(), "the Store stayed unavailable for 300ms");
+    let last = cause
+        .source()
+        .expect("the cause names the last attempt's failure");
+    assert!(
+        last.downcast_ref::<tonic::Status>()
+            .is_some_and(|status| status.message() == "busy"),
+        "the last attempt ended as {last:?}, not as the service's Unavailable answer"
+    );
+    assert!(
+        took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
+        "the create gave up after {took:?}"
+    );
+    assert!(
+        service.creates_received().len() > 1,
+        "an Unavailable answer was not sent again"
+    );
+}
+
+#[test]
+fn a_show_whose_server_cannot_reach_its_store_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
+) {
+    let service = ScriptedService::start();
+    service.answer_show(Err(status_from(StoreError::Unavailable {
+        cause: "disk gone".into(),
+    })));
+
+    let error = store_of(&service)
+        .show(&prefix("0b6f"))
+        .expect_err("every attempt is answered Unavailable");
+
+    let StoreError::Unavailable { cause } = error else {
+        panic!("the call failed as {error:?}, not as Unavailable");
+    };
+    assert_eq!(cause.to_string(), "could not reach the Store");
+    let gave_up = cause.source().expect("the cause names why");
+    assert_eq!(
+        gave_up.to_string(),
+        "the Store stayed unavailable for 300ms"
+    );
+    assert!(
+        service.shows_received().len() > 1,
+        "an Unavailable answer was not sent again"
+    );
+}
+
+#[test]
+fn a_create_the_service_answers_with_another_error_status_is_not_sent_again() {
+    let service = ScriptedService::start();
+    service.answer_create(Err(tonic::Status::invalid_argument("bad")));
 
     let error = store_of(&service)
         .create(&key("retry-1"), &new_message())
@@ -137,6 +262,18 @@ fn a_create_the_service_fails_with_an_unavailable_status_is_not_sent_again() {
         "the call failed as {error:?}, not as Unavailable"
     );
     assert_eq!(service.creates_received().len(), 1);
+}
+
+#[test]
+fn a_show_the_service_answers_not_found_is_not_sent_again() {
+    let service = ScriptedService::start();
+    service.answer_show(Err(tonic::Status::not_found("gone")));
+
+    store_of(&service)
+        .show(&prefix("0b6f"))
+        .expect_err("the service failed the Show");
+
+    assert_eq!(service.shows_received().len(), 1);
 }
 
 #[test]
@@ -152,8 +289,30 @@ fn a_create_no_service_answers_by_the_retry_limit_fails_as_an_unknown_outcome() 
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    assert_eq!(cause.to_string(), "no answer came from the server in 300ms");
+    assert_eq!(cause.to_string(), "the Store stayed unavailable for 300ms");
     assert_the_last_attempt_was_refused(cause.as_ref());
+    assert!(
+        took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
+        "the create gave up after {took:?}"
+    );
+}
+
+#[test]
+fn a_wait_still_running_at_the_retry_limit_is_cut_short() {
+    let (address, _held) = an_address_no_service_listens_at();
+    let retry = Retry {
+        first_delay: PROMPTLY * 4,
+        max_delay: PROMPTLY * 4,
+        ..SHORT_RETRY
+    };
+    let started = Instant::now();
+
+    RpcStore::with_retry(&address, retry)
+        .expect("the address is valid")
+        .create(&key("retry-1"), &new_message())
+        .expect_err("no service answers");
+
+    let took = started.elapsed();
     assert!(
         took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
         "the create gave up after {took:?}"
@@ -230,10 +389,10 @@ fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_
         panic!("the call failed as {error:?}, not as Unavailable");
     };
     assert_eq!(cause.to_string(), "could not reach the Store");
-    let no_answer = cause.source().expect("the cause names the missing answer");
+    let gave_up = cause.source().expect("the cause names why");
     assert_eq!(
-        no_answer.to_string(),
-        "no answer came from the server in 300ms"
+        gave_up.to_string(),
+        "the Store stayed unavailable for 300ms"
     );
-    assert_the_last_attempt_was_refused(no_answer);
+    assert_the_last_attempt_was_refused(gave_up);
 }

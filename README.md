@@ -95,10 +95,10 @@ Without `--key`, `create` uses a random key, so each run stores a new Message. S
 Message's id: no other command takes it, and `show`, `list` and `inbox list` never print it.
 clap refuses a blank `--key` with exit status 2 and stores nothing.
 
-Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, so
-that whether the Message was stored is unknown. It then exits 1 and says so on standard error,
-and the message gives the causes of the last attempt (such as a refused connection or a TLS
-error), then the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
+Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, or
+with only `UNAVAILABLE` answers, so that whether the Message was stored is unknown. It then
+exits 1 and says so on standard error, and the message gives the causes of the last attempt
+(such as a refused connection, a TLS error or an `UNAVAILABLE` status), then the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
 key it used, the one given with `--key` or the random one. The rerun stores the Message at most
 once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
 read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from
@@ -172,15 +172,18 @@ address is reached over TLS, trusting only the webpki root certificates, so a se
 certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
 setting adds a CA. Any other value is a folder path, so `./https:/x` names a folder. When the
 server answers, a command run against an address leaves the working folder alone and prints
-what it prints against a folder. When no answer arrives (any transport failure before
-the server answers, such as a refused or dropped connection or a failed TLS handshake,
-or an attempt left unanswered for 10 seconds), the command sends the call again, waiting
-twice as long before each attempt, for about 30 seconds in all, the time a command given
-a folder waits for SQLite's write lock; if no attempt is answered by then, it exits
-1 with an error on standard error: `create` says its outcome is unknown and shows the
-`--key` rerun (see `create` above), and every other command says it could not reach
-the Store. A `create` resends the same Idempotency key each time. An error the server
-answers with ends the command at once, with no retry. No setting changes these times.
+what it prints against a folder. When no answer arrives (any transport failure before the
+server answers, such as a refused or dropped connection or a failed TLS handshake, or an attempt
+left unanswered for 10 seconds), or the answer is an `UNAVAILABLE` status, from the server or a
+proxy or load balancer before it, as gRPC's retry design reads that code, the command sends the
+call again. Before each attempt it waits a delay that starts at 100 ms and doubles up to 5
+seconds, plus a random part of up to that delay again, for about 30 seconds in all, the time a
+command given a folder waits for SQLite's write lock; an attempt or wait still running then is
+cut short. If every attempt by then went unanswered or answered `UNAVAILABLE`, it exits 1 with
+an error on standard error: `create` says its outcome is unknown and shows the `--key` rerun
+(see `create` above), and every other command says it could not reach the Store. A `create`
+resends the same Idempotency key each time. Any other error the server answers with ends the
+command at once, with no retry. No setting changes these times.
 Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
 With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
 names when it is set, else `$XDG_DATA_HOME/snailbox/` when that is set, else
@@ -211,8 +214,9 @@ the client and server code generated from it, and the hand-written conversions b
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
 status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
 implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
-the one tokio runtime the RPC Store owns, and sending a call again, with exponential backoff for
-about 30 seconds, only while no answer arrives; `create`, `show`, `list` and `inbox` all reach
+the one tokio runtime the RPC Store owns, and sending a call again, with jittered exponential
+backoff from `backon` for about 30 seconds, only while no answer or an `UNAVAILABLE` one arrives;
+`create`, `show`, `list` and `inbox` all reach
 the server through it) and `snailbox-tonic-scripted` (a `snailbox.v1` service for tests that
 answers with canned values, drops connections and delays on cue, and records each request,
 listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]` only).

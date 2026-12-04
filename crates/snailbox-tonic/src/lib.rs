@@ -22,16 +22,16 @@ use tokio::runtime::Runtime;
 use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 use tonic::{Response, Status};
 
-use retry::NoAnswer;
 pub use retry::Retry;
+use retry::StayedUnavailable;
 
 /// A Store reached at a server address. It opens no connection until its first call. A call no
 /// answer arrives for, because the connection is refused or dropped or the attempt's deadline
-/// passes, is sent again as its `Retry` says; a `create` sends the same Idempotency key each
-/// time. When the retry limit passes with no answer, `create` fails as
-/// `StoreError::OutcomeUnknown` and every other operation as `StoreError::Unavailable`. An
-/// answer ends the call, an error status included, even an Unavailable one: the server sent it.
-/// An answer that holds no core value fails as `StoreError::Unavailable`.
+/// passes, or that is answered with an Unavailable status, by the server or a proxy before it,
+/// is sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When
+/// the retry limit passes that way, `create` fails as `StoreError::OutcomeUnknown` and every
+/// other operation as `StoreError::Unavailable`. Any other answer ends the call, an error status
+/// included. An answer that holds no core value fails as `StoreError::Unavailable`.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
@@ -103,13 +103,14 @@ impl RpcStore {
     }
 
     /// The server's answer to the call `attempt` makes with a client of its own, made again
-    /// while no answer arrives, or `NoAnswer` once the retry limit passes.
+    /// while it gets no answer or an Unavailable one, or `StayedUnavailable` once the retry
+    /// limit passes.
     // Each attempt gets a client of its own over the same channel: the generated client's calls
     // take it mutably, and each attempt's future holds it.
     fn call<T, Attempt>(
         &self,
         mut attempt: impl FnMut(StoreClient<Channel>) -> Attempt,
-    ) -> Result<Result<Response<T>, Status>, NoAnswer>
+    ) -> Result<Result<Response<T>, Status>, StayedUnavailable>
     where
         Attempt: Future<Output = Result<Response<T>, Status>>,
     {
@@ -128,16 +129,16 @@ fn read_answer<T>(answer: Result<T, FromWireError>) -> Result<T, StoreError> {
     })
 }
 
-/// Why an operation other than `create` failed with no answer: the message the caller prints,
-/// and the missing answer as its source.
+/// Why an operation other than `create` failed at the retry limit: the message the caller
+/// prints, and how the Store stayed unavailable as its source.
 #[derive(Debug, thiserror::Error)]
 #[error("could not reach the Store")]
-struct CouldNotReach(#[source] NoAnswer);
+struct CouldNotReach(#[source] StayedUnavailable);
 
 /// A Store that could not be reached, for an operation other than `create`.
-fn unreachable(no_answer: NoAnswer) -> StoreError {
+fn unreachable(stayed_unavailable: StayedUnavailable) -> StoreError {
     StoreError::Unavailable {
-        cause: Box::new(CouldNotReach(no_answer)),
+        cause: Box::new(CouldNotReach(stayed_unavailable)),
     }
 }
 
@@ -149,8 +150,8 @@ impl Store for RpcStore {
                 let request = request.clone();
                 async move { client.create(request).await }
             })
-            .map_err(|no_answer| StoreError::OutcomeUnknown {
-                cause: Box::new(no_answer),
+            .map_err(|stayed_unavailable| StoreError::OutcomeUnknown {
+                cause: Box::new(stayed_unavailable),
             })?
             .map_err(|status| store_error_from(status, |_| IdArgument::ReplyTo))?;
         read_answer(response.into_inner().try_into())

@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+backon.workspace = true
 snailbox.workspace = true
 snailbox-proto.workspace = true
 thiserror.workspace = true

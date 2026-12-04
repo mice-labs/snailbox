@@ -18,6 +18,7 @@ pub const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 /// for a second attempt before the retry limit passes.
 pub const SHORT_RETRY: Retry = Retry {
     first_delay: Duration::from_millis(10),
+    max_delay: Duration::from_millis(100),
     attempt_deadline: Duration::from_millis(100),
     retry_limit: Duration::from_millis(300),
 };

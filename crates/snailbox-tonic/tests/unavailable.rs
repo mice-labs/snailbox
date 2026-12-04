@@ -1,15 +1,14 @@
 //! When the scripted snailbox.v1 service answers with nothing the RPC Store can read, the call
 //! fails as `StoreError::Unavailable`: the service answers with a value that is no core value,
-//! or fails the call with an Unavailable or internal status. Each call crosses a real
-//! connection to 127.0.0.1. A call that gets no answer at all is in `retry.rs`.
+//! or fails the call with an internal status. Each call crosses a real connection to
+//! 127.0.0.1. A call that gets no answer at all, or an Unavailable status, is sent again; those
+//! are in `retry.rs`.
 
 mod common;
 
 use common::{key, name, new_message, prefix, store_of, STORED_ID};
 use snailbox::listing::Limit;
-use snailbox::message::DeliveryState;
 use snailbox::store::{ListFilter, Store, StoreError};
-use snailbox_proto::store_error::status_from;
 use snailbox_proto::v1;
 use snailbox_tonic_scripted::ScriptedService;
 
@@ -71,23 +70,6 @@ fn listed_message_with_no_created_at() -> v1::ListedMessage {
 }
 
 #[test]
-fn a_list_the_service_failed_as_unavailable_fails_as_unavailable() {
-    let service = ScriptedService::start();
-    service.answer_list(Err(status_from(StoreError::Unavailable {
-        cause: "disk gone".into(),
-    })));
-
-    let error = store_of(&service)
-        .list(None, &no_filter())
-        .expect_err("the service failed the List");
-
-    assert!(
-        matches!(error, StoreError::Unavailable { .. }),
-        "the call failed as {error:?}, not as Unavailable"
-    );
-}
-
-#[test]
 fn an_inbox_list_the_service_failed_with_an_internal_status_fails_as_unavailable() {
     let service = ScriptedService::start();
     service.answer_inbox_list(Err(tonic::Status::internal("boom")));
@@ -95,21 +77,6 @@ fn an_inbox_list_the_service_failed_with_an_internal_status_fails_as_unavailable
     let error = store_of(&service)
         .inbox_list(&name("bob"), &[], &no_filter())
         .expect_err("the service failed the InboxList");
-
-    assert!(
-        matches!(error, StoreError::Unavailable { .. }),
-        "the call failed as {error:?}, not as Unavailable"
-    );
-}
-
-#[test]
-fn an_inbox_mark_the_service_failed_as_unavailable_status_fails_as_unavailable() {
-    let service = ScriptedService::start();
-    service.answer_inbox_mark(Err(tonic::Status::unavailable("busy")));
-
-    let error = store_of(&service)
-        .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
-        .expect_err("the service failed the InboxMark");
 
     assert!(
         matches!(error, StoreError::Unavailable { .. }),

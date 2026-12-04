@@ -1,9 +1,9 @@
 //! A snailbox.v1 service for tests, built from the generated server stubs: it answers each call
 //! with the answer a test scripted for it (an unimplemented status when it scripted none) and
 //! records every request it receives, keeping no Messages of its own. A test can cue it to drop
-//! the connection a call arrives on instead of answering, or to wait before answering. It
-//! listens on a port of 127.0.0.1 the system picks, so a test reaches it
-//! at `address()` from its own process or from a `snailbox` command it runs. A crate takes this
+//! the connection a call arrives on instead of answering, to wait before answering, or to answer
+//! one call with an Unavailable status. It listens on a port of 127.0.0.1 the system picks, so a
+//! test reaches it at `address()` from its own process or from a `snailbox` command it runs. A crate takes this
 //! one in its `[dev-dependencies]` only, so nothing here reaches a build that is not a test.
 
 mod connection;
@@ -43,6 +43,9 @@ pub enum Cue {
     DropConnection,
     /// Wait this long, then answer.
     Delay(Duration),
+    /// Answer with an Unavailable status instead of the scripted answer, as a busy server or a
+    /// proxy with no server to forward to does.
+    Unavailable,
 }
 
 /// The answer a call gives every time it is made until the test scripts another, or `None`
@@ -110,6 +113,7 @@ impl<Req: Clone, Resp: Clone> Scripted<Req, Resp> {
                 std::future::pending::<()>().await;
             }
             Some(Cue::Delay(delay)) => tokio::time::sleep(delay).await,
+            Some(Cue::Unavailable) => return Err(Status::unavailable("the test cued Unavailable")),
             None => {}
         }
         self.answer
