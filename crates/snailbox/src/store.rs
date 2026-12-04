@@ -50,13 +50,16 @@ pub trait Store {
         state: DeliveryState,
         prefixes: &[IdPrefix],
     ) -> Result<()>;
-}
 
-/// Written once on the trait object, so no implementation writes its own; a concrete Store is
-/// coerced to `&dyn Store` or `&mut dyn Store` before calling these.
-impl dyn Store + '_ {
     /// `receiver`'s Inbox in this Store, to list; it borrows the Store shared and writes nothing.
-    pub fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a> {
+    ///
+    /// Implementations do not override this; the handle reaches the Store through `inbox_list`.
+    /// It takes `Self: Sized`, as `Iterator::take` does, so the handle keeps the concrete Store
+    /// type and `Store` stays dyn-compatible; a `dyn Store` has no `inbox`.
+    fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a, Self>
+    where
+        Self: Sized,
+    {
         Inbox {
             store: self,
             receiver,
@@ -65,7 +68,13 @@ impl dyn Store + '_ {
 
     /// `receiver`'s Inbox in this Store, to mark; it borrows the Store mutably because marking
     /// writes.
-    pub fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a> {
+    ///
+    /// Implementations do not override this; the handle reaches the Store through `inbox_mark`.
+    /// It takes `Self: Sized` as `inbox` does, so a `dyn Store` has no `inbox_mut`.
+    fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a, Self>
+    where
+        Self: Sized,
+    {
         InboxMut {
             store: self,
             receiver,
@@ -75,13 +84,13 @@ impl dyn Store + '_ {
 
 /// Of a Receiver: all of that Receiver's Deliveries in the Store.
 ///
-/// `inbox` on a `dyn Store` hands out an Inbox for one Receiver, which only reads.
-pub struct Inbox<'a> {
-    store: &'a dyn Store,
+/// `Store::inbox` hands out an Inbox for one Receiver, which only reads.
+pub struct Inbox<'a, S> {
+    store: &'a S,
     receiver: &'a Name,
 }
 
-impl Inbox<'_> {
+impl<S: Store> Inbox<'_, S> {
     /// This Receiver's Deliveries, as `Store::inbox_list` lists them.
     pub fn list(
         &self,
@@ -93,13 +102,13 @@ impl Inbox<'_> {
 }
 
 /// A Receiver's Inbox held through a mutable borrow of the Store, for marking; it has no list.
-/// `inbox_mut` on a `dyn Store` hands it out.
-pub struct InboxMut<'a> {
-    store: &'a mut dyn Store,
+/// `Store::inbox_mut` hands it out.
+pub struct InboxMut<'a, S> {
+    store: &'a mut S,
     receiver: &'a Name,
 }
 
-impl InboxMut<'_> {
+impl<S: Store> InboxMut<'_, S> {
     /// Marks this Receiver's Deliveries, as `Store::inbox_mark` marks them.
     pub fn mark(&mut self, state: DeliveryState, prefixes: &[IdPrefix]) -> Result<()> {
         self.store.inbox_mark(self.receiver, state, prefixes)
@@ -140,6 +149,19 @@ pub enum StoreError {
     /// error, which says why.
     #[error("cannot reach, read or write the Store")]
     Unavailable {
+        #[source]
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// `create` ended with no answer from the Store, or with only `UNAVAILABLE` answers that a
+    /// proxy may have sent after forwarding the call, so whether it stored the Message is
+    /// unknown; `cause` names the last attempt's failure. Creating again with the same
+    /// Idempotency key stores the Message at most once. The caller holds that key, so the error
+    /// does not carry it.
+    #[error(
+        "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
+         is unknown"
+    )]
+    OutcomeUnknown {
         #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
     },
@@ -187,11 +209,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_store_can_be_held_as_a_trait_object() {
+        // A compile-time check: this fails to build if Store stops being dyn-compatible.
+        let _: Option<&dyn Store> = None;
+    }
+
+    #[test]
     fn an_unavailable_store_says_it_could_not_be_reached_read_or_written() {
         let error = StoreError::Unavailable {
             cause: "the disk is full".into(),
         };
 
         assert_eq!(error.to_string(), "cannot reach, read or write the Store");
+    }
+
+    #[test]
+    fn an_unknown_outcome_says_the_message_may_or_may_not_be_stored() {
+        let error = StoreError::OutcomeUnknown {
+            cause: "the connection dropped".into(),
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was \
+             stored is unknown"
+        );
     }
 }

@@ -19,6 +19,15 @@ server that keeps the Store. Either way it is the same Store; there is no local 
 kind of Store.
 _Avoid_: local Store, remote Store, backend
 
+**SQLite Store**:
+The implementation of the one Store trait in the code that keeps the Store in a database file
+in a folder, for a Store location that is a folder. It names code, not a kind of Store.
+
+**RPC Store**:
+The implementation of the one Store trait in the code that reaches, over gRPC, the Store a
+server keeps at an address, for a Store location that is an address. It names code, not a kind
+of Store.
+
 **Message**:
 A unit of content in the Store, with a subject and an optional body, addressed from one
 Sender to one or more Receivers.
@@ -74,6 +83,13 @@ content gives back the Message already stored, while creating with the key and o
 is refused. It is not the Message's id, names no Message in any other
 command, and is never shown with the Message.
 _Avoid_: nonce, request id, token, Message id (for the key)
+
+**Unknown outcome**:
+How a create ends when no answer came from the Store, or only `UNAVAILABLE` ones that a proxy
+may have sent after forwarding it, so whether it stored the Message cannot be told. Creating
+again with the same Idempotency key stores the Message at most once. The code calls it
+`OutcomeUnknown`, a variant of `StoreError`.
+_Avoid_: timeout, lost create, failed create
 
 **Limit**:
 The most Messages `list` or `inbox list` returns, set by `--limit`. It is 50 when not given and

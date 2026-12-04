@@ -95,6 +95,17 @@ Without `--key`, `create` uses a random key, so each run stores a new Message. S
 Message's id: no other command takes it, and `show`, `list` and `inbox list` never print it.
 clap refuses a blank `--key` with exit status 2 and stores nothing.
 
+Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, or
+with only `UNAVAILABLE` answers, so that whether the Message was stored is unknown. It then
+exits 1 and says so on standard error, and the message gives the causes of the last attempt
+(such as a refused connection, a TLS error or an `UNAVAILABLE` status), then the rerun: the
+same command again with `--key=<KEY>`, where `<KEY>` is the key it used, the one given with
+`--key` or the random one. The rerun stores the Message at most
+once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
+read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from
+the refusal of a key already used for other content, that hint is the only place `create` shows a
+key. A command given a folder never ends this way.
+
 ```sh
 snailbox create --from alice --to bob --subject 'deploy done' --key deploy-2026-11-30
 ```
@@ -109,8 +120,10 @@ the letter case it was typed. They never take a date or time: ids are random UUI
 or time matches no Message, and the no-match error adds that the argument or flag takes a
 Message id, not a date or time, and to run `snailbox list` to find one. The exception is an
 all-digit value such as `20261126`, which is also a valid id prefix: it is read as one, and
-matches a Message only when that Message's id happens to start with it. There is no daemon:
-`create`, `show`, `list` and `inbox` each open the Store directly.
+matches a Message only when that Message's id happens to start with it. The commands run no
+daemon of their own: `create`, `show`, `list` and `inbox` each reach the Store at its Store
+location, opening the database file directly for a folder, or calling the server that keeps the
+Store for an address (below).
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's
@@ -154,17 +167,35 @@ out `left_out` is 0 and `next` is null, so the object has one shape either way. 
 limit combine with `--to` and `--from`, which narrow the matches before the limit applies, as do
 the thread filters.
 
-The Store is kept in a SQLite database file in the folder `SNAILBOX_STORE` names when it is
-set, else `$XDG_DATA_HOME/snailbox/` when that is set, else `~/.local/share/snailbox/` when
-`HOME` is set and non-empty. An empty variable counts as unset, so with `SNAILBOX_STORE`,
-`XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with `snailbox: cannot find the
-Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`. `SNAILBOX_STORE` takes a folder path only: a value starting with `http://` or
-`https://` is refused, as a server address is not yet supported, and `./https:/x` names a
-folder. `create`, `show`, `list` and `inbox` each create a missing folder, readable and writable
-by its owner only; a folder that already exists keeps its permissions. The database file
-`store.sqlite3`, when snailbox creates it, is readable and writable by its owner only whatever
-the folder's permissions, so other users cannot read the Messages even in a folder they can
-list; a database file that already exists keeps its permissions.
+A `SNAILBOX_STORE` value starting with `http://` or `https://` is the address of a server that
+keeps the Store, and the command reaches it over gRPC, sending no credentials; an `https://`
+address is reached over TLS, trusting only the webpki root certificates, so a server whose
+certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
+setting adds a CA. Any other value is a folder path, so `./https:/x` names a folder. When the
+server answers, a command run against an address leaves the working folder alone and prints
+what it prints against a folder. When no answer arrives (any transport failure before the
+server answers, such as a refused or dropped connection or a failed TLS handshake, or an attempt
+left unanswered for 10 seconds), or the answer is an `UNAVAILABLE` status, from the server or a
+proxy or load balancer before it, as gRPC's retry design reads that code, the command sends the
+call again. Before each attempt it waits a delay that starts at 100 ms and doubles up to 5
+seconds, plus a random part of up to that delay again, for about 30 seconds in all, the time a
+command given a folder waits for SQLite's write lock; an attempt or wait still running then is
+cut short. If every attempt by then went unanswered or answered `UNAVAILABLE`, it exits 1 with
+an error on standard error: `create` says its outcome is unknown and shows the `--key` rerun
+(see `create` above), and every other command says it could not reach the Store. A `create`
+resends the same Idempotency key each time. Any other error the server answers with ends the
+command at once, with no retry. No setting changes these times.
+Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
+With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
+names when it is set, else `$XDG_DATA_HOME/snailbox/` when that is set, else
+`~/.local/share/snailbox/` when `HOME` is set and non-empty. An empty variable counts as unset,
+so with `SNAILBOX_STORE`, `XDG_DATA_HOME` and `HOME` all unset or empty, the command fails with
+`snailbox: cannot find the Store folder: SNAILBOX_STORE, XDG_DATA_HOME and HOME are unset`.
+The rest of this paragraph is about a folder: `create`, `show`, `list` and `inbox` each create
+a missing folder, readable and writable by its owner only; a folder that already exists keeps
+its permissions. The database file `store.sqlite3`, when snailbox creates it, is readable and
+writable by its owner only whatever the folder's permissions, so other users cannot read the
+Messages even in a folder they can list; a database file that already exists keeps its permissions.
 
 Several processes can run `create` against one Store at once: SQLite lets one write at a
 time, and the others wait for it, up to 30 seconds each, before failing with "database is
@@ -173,16 +204,23 @@ locked". Every Message they store gets its own place in sequence-number order, s
 
 ## Development
 
-The repo is a Cargo workspace of five crates under `crates/`: `snailbox` (the Message and
+The repo is a Cargo workspace of seven crates under `crates/`: `snailbox` (the Message and
 listing types, and the `Store` trait with its errors and Inbox handles), `snailbox-sqlite` (the
 Store kept in a SQLite database file, implementing that trait, and its folder),
 `snailbox-cli` (the command line, which reaches the Store only through the trait, and its
 tests), `snailbox-store-tests` (the behaviour tests every Store passes, which a Store crate
-takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`) and
+takes in its `[dev-dependencies]` only and runs with `store_behaviour_tests!`),
 `snailbox-proto` (the `snailbox.v1` gRPC contract of ADR 0003, its `.proto` under `proto/`,
 the client and server code generated from it, and the hand-written conversions between
 `snailbox`'s core types and the `snailbox.v1` messages and between its `StoreError` and a gRPC
-status, which is why it depends on `snailbox`).
+status, which is why it depends on `snailbox`), `snailbox-tonic` (the RPC Store, which
+implements the trait over the `snailbox.v1` client on tonic's transport, running every call on
+the one tokio runtime the RPC Store owns, and sending a call again, with jittered exponential
+backoff from `backon` for about 30 seconds, only while no answer or an `UNAVAILABLE` one
+arrives; `create`, `show`, `list` and `inbox` all reach the server through it) and
+`snailbox-tonic-scripted` (a `snailbox.v1` service for tests that answers with canned values,
+drops connections, delays and answers `UNAVAILABLE` on cue, and records each request,
+listening on `127.0.0.1`, which a crate takes in its `[dev-dependencies]` only).
 
 `snailbox-proto`'s build script generates its client and server code from the `.proto` at
 compile time, into Cargo's build folder rather than the repo, so building the workspace, or any

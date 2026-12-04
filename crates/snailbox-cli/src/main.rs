@@ -19,7 +19,8 @@ use snailbox_sqlite::{SqliteStore, SqliteStoreError};
 
 use body_source::{BodySource, BodySourceError};
 use output::Format;
-use store_location::StoreLocationError;
+use snailbox_tonic::{OpenError, RpcStore};
+use store_location::{StoreLocation, StoreLocationError};
 
 // The package is snailbox-cli, so clap's default name, taken from the package, would print
 // snailbox-cli in usage lines and --version; the binary is snailbox.
@@ -285,6 +286,13 @@ impl From<SqliteStoreError> for CliError {
     }
 }
 
+/// The RPC Store could not be made: printed after `snailbox: `, exit status 1.
+impl From<OpenError> for CliError {
+    fn from(error: OpenError) -> Self {
+        Self::Failure(error.into())
+    }
+}
+
 /// A body source that gave no body. A blank file or standard input is reported as clap reports
 /// an empty `--body`, on the `snailbox create` usage line with exit status 2; one that could
 /// not be read is printed after `snailbox: `, exit status 1.
@@ -299,7 +307,46 @@ impl From<BodySourceError> for CliError {
     }
 }
 
+/// Characters a POSIX shell reads literally in a word, so a key made of them needs no quotes.
+fn is_shell_literal(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._:/@%+=-".contains(c)
+}
+
+/// `key` as one word of a POSIX `sh` command line: as it is when such a shell reads it
+/// literally, else in single quotes. Other shells (fish, cmd.exe, PowerShell) quote differently.
+fn shell_word(key: &IdempotencyKey) -> String {
+    let key = key.to_string();
+    if key.chars().all(is_shell_literal) {
+        key
+    } else {
+        format!("'{}'", key.replace('\'', r"'\''"))
+    }
+}
+
 impl CliError {
+    /// A `create` that ended with no answer, or with only `UNAVAILABLE` ones: says the outcome is
+    /// unknown and shows `key`, the one the command used, in the rerun that stores the Message
+    /// at most once. Only this hint and the refusal of a key reused for other content
+    /// (`StoreError::KeyUsedForOtherContent`) print a key. The rerun spells `--key=<KEY>`,
+    /// because clap takes a key starting with `-` as a flag when it follows `--key` after a
+    /// space. `cause` is the failure the Store's `StoreError::OutcomeUnknown` carries; that
+    /// error's own text and every cause down its source chain (the last attempt's refused
+    /// connection, TLS error or `UNAVAILABLE` status included) open the message, formatted
+    /// through anyhow's `{:#}` as the other failures are.
+    fn outcome_unknown(
+        key: &IdempotencyKey,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Self {
+        let chain = format!(
+            "{:#}",
+            anyhow::Error::new(StoreError::OutcomeUnknown { cause })
+        );
+        Self::Failure(anyhow::anyhow!(
+            "{chain}; run the same command again with --key={} to store it at most once",
+            shell_word(key)
+        ))
+    }
+
     /// `message` as clap reports an argument mistake of `subcommand`, a direct subcommand of
     /// `snailbox`, on that subcommand's usage line.
     fn usage(subcommand: &str, message: impl Display) -> Self {
@@ -344,11 +391,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// The SQLite Store in the Store folder.
-fn open_sqlite_store() -> Result<SqliteStore, CliError> {
-    Ok(SqliteStore::open(&store_location::store_folder()?)?)
-}
-
 /// A command `prepare` has readied: its arguments all checked, its body read, its filter built
 /// and, for `create`, its Idempotency key picked, so what is left to do needs only the Store.
 enum PreparedCommand {
@@ -378,13 +420,16 @@ enum PreparedCommand {
     },
 }
 
-/// Runs `command` in three steps: `prepare` readies it, then the SQLite Store is opened, then
-/// `execute` runs the prepared command on it. A usage error or an unreadable body stops `run`
-/// before the Store is opened, so it creates no Store folder or file.
+/// Runs `command` in three steps: `prepare` readies it, then the Store at the Store location is
+/// opened (the SQLite Store for a folder, the RPC Store for an address), then `execute` runs the
+/// prepared command on it. A usage error or an unreadable body stops `run` before the Store is
+/// opened, so it creates no Store folder or file.
 fn run(command: Command) -> Result<(), CliError> {
     let prepared = prepare(command)?;
-    let mut store = open_sqlite_store()?;
-    execute(prepared, &mut store)
+    match store_location::store_location()? {
+        StoreLocation::Folder(folder) => execute(prepared, &mut SqliteStore::open(&folder)?),
+        StoreLocation::Address(address) => execute(prepared, &mut RpcStore::new(&address)?),
+    }
 }
 
 /// Readies `command` for `execute` without the Store: checks its Receivers, reads its body
@@ -445,9 +490,15 @@ fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
 }
 
 /// Runs a `command` that `prepare` readied on the opened `store` and prints what it returns.
-fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliError> {
+fn execute<S: Store>(command: PreparedCommand, store: &mut S) -> Result<(), CliError> {
     match command {
-        PreparedCommand::Create { key, message } => println!("{}", store.create(&key, &message)?),
+        PreparedCommand::Create { key, message } => match store.create(&key, &message) {
+            Ok(id) => println!("{id}"),
+            Err(StoreError::OutcomeUnknown { cause }) => {
+                return Err(CliError::outcome_unknown(&key, cause))
+            }
+            Err(other) => return Err(other.into()),
+        },
         PreparedCommand::List { to, filter, format } => {
             print!("{}", format.render(&store.list(to.as_ref(), &filter)?));
         }
