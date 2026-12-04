@@ -99,8 +99,8 @@ Against a server address (see `SNAILBOX_STORE` below), a `create` can end with n
 that whether the Message was stored is unknown. It then exits 1 and says so on standard error,
 and the message gives the causes of the last attempt (such as a refused connection or a TLS
 error), then the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
-key it used, the one given with `--key` or the random one, which stores the Message at most once.
-The rerun spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
+key it used, the one given with `--key` or the random one. The rerun stores the Message at most
+once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
 read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from
 the refusal of a key already used for other content, that hint is the only place `create` shows a
 key. A command given a folder never ends this way.

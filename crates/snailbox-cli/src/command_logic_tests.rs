@@ -20,12 +20,12 @@ fn parse(args: &[&str]) -> Command {
         .command
 }
 
-fn run_keeping(store: &mut FakeStore, args: &[&str]) -> Result<(), CliError> {
+fn run_on_borrowed_store(store: &mut FakeStore, args: &[&str]) -> Result<(), CliError> {
     execute(prepare(parse(args))?, store)
 }
 
 fn run_on(mut store: FakeStore, args: &[&str]) -> Result<(), CliError> {
-    run_keeping(&mut store, args)
+    run_on_borrowed_store(&mut store, args)
 }
 
 fn failure_text(result: Result<(), CliError>) -> String {
@@ -138,7 +138,7 @@ fn every_command_but_create_prints_the_cause_when_the_store_cannot_be_reached() 
     }
 }
 
-const CREATE: [&str; 7] = [
+const CREATE_WITHOUT_KEY: [&str; 7] = [
     "create",
     "--from",
     "alice",
@@ -153,7 +153,7 @@ fn key(text: &str) -> IdempotencyKey {
 }
 
 fn create_with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
-    CREATE.iter().chain(extra).copied().collect()
+    CREATE_WITHOUT_KEY.iter().chain(extra).copied().collect()
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn a_create_with_an_unknown_outcome_says_so_and_shows_the_key_given_with_the_rer
     let args = create_with(&["--key", "deploy-1"]);
     let mut store = FakeStore::outcome_unknown_on_create();
 
-    let text = failure_text(run_keeping(&mut store, &args));
+    let text = failure_text(run_on_borrowed_store(&mut store, &args));
 
     assert_eq!(
         text,
@@ -177,7 +177,7 @@ fn a_create_with_an_unknown_outcome_shows_the_random_key_it_sent_to_the_store_on
     let args = create_with(&[]);
     let mut store = FakeStore::outcome_unknown_on_create();
 
-    let text = failure_text(run_keeping(&mut store, &args));
+    let text = failure_text(run_on_borrowed_store(&mut store, &args));
 
     let [sent] = store.created_with.as_slice() else {
         panic!("the Store received {:?}", store.created_with);
@@ -208,7 +208,7 @@ fn a_key_that_starts_with_a_dash_is_given_to_the_rerun_with_an_equals_sign() {
     assert_eq!(rerun_flag, "--key=-foo");
     let rerun = create_with(&[rerun_flag]);
     let mut store = FakeStore::empty();
-    let reran = run_keeping(&mut store, &rerun);
+    let reran = run_on_borrowed_store(&mut store, &rerun);
     assert!(reran.is_ok(), "the rerun in the hint failed");
     assert_eq!(store.created_with, [key("-foo")]);
 }

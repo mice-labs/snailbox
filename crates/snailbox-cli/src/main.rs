@@ -329,15 +329,17 @@ impl CliError {
     /// and the refusal of a key reused for other content (`StoreError::KeyUsedForOtherContent`)
     /// print a key. The rerun spells `--key=<KEY>`, because clap takes a key starting with `-`
     /// as a flag when it follows `--key` after a space. `unknown` is the Store's
-    /// `StoreError::OutcomeUnknown`, whose own text and every cause down its source chain (the
-    /// last attempt's refused connection or TLS error included) open the message, joined by `: `.
-    fn outcome_unknown(key: &IdempotencyKey, unknown: &StoreError) -> Self {
-        let mut chain = unknown.to_string();
-        let mut source = std::error::Error::source(unknown);
-        while let Some(cause) = source {
-            chain.push_str(&format!(": {cause}"));
-            source = cause.source();
-        }
+    /// `cause` is the one `StoreError::OutcomeUnknown` carries; the error's own text and every
+    /// cause down its source chain (the last attempt's refused connection or TLS error included)
+    /// open the message, formatted through anyhow's `{:#}` as the other failures are.
+    fn outcome_unknown(
+        key: &IdempotencyKey,
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    ) -> Self {
+        let chain = format!(
+            "{:#}",
+            anyhow::Error::new(StoreError::OutcomeUnknown { cause })
+        );
         Self::Failure(anyhow::anyhow!(
             "{chain}; run the same command again with --key={} to store it at most once",
             shell_word(key)
@@ -496,8 +498,8 @@ fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliErr
     match command {
         PreparedCommand::Create { key, message } => match store.create(&key, &message) {
             Ok(id) => println!("{id}"),
-            Err(unknown @ StoreError::OutcomeUnknown { .. }) => {
-                return Err(CliError::outcome_unknown(&key, &unknown))
+            Err(StoreError::OutcomeUnknown { cause }) => {
+                return Err(CliError::outcome_unknown(&key, cause))
             }
             Err(other) => return Err(other.into()),
         },
