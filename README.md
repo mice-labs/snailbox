@@ -172,14 +172,14 @@ address is reached over TLS, trusting only the webpki root certificates, so a se
 certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
 setting adds a CA. Any other value is a folder path, so `./https:/x` names a folder. When the
 server answers, a command run against an address leaves the working folder alone and prints
-what it prints against a folder. When no answer
-arrives (any transport failure before the server answers, such as a refused or dropped
-connection or a failed TLS handshake, or an attempt left unanswered for 10 seconds),
-the command sends the call again, waiting twice as long before each attempt, for about 30
-seconds in all, the time a command given a folder waits for SQLite's write lock; if no attempt
-is answered by then, it exits 1 with an error on standard error: `create` says its outcome is
-unknown and shows the `--key` rerun (see `create` above), and every other command says it could
-not reach the Store. A `create` resends the same Idempotency key each time. An error the server
+what it prints against a folder. When no answer arrives (any transport failure before
+the server answers, such as a refused or dropped connection or a failed TLS handshake,
+or an attempt left unanswered for 10 seconds), the command sends the call again, waiting
+twice as long before each attempt, for about 30 seconds in all, the time a command given
+a folder waits for SQLite's write lock; if no attempt is answered by then, it exits
+1 with an error on standard error: `create` says its outcome is unknown and shows the
+`--key` rerun (see `create` above), and every other command says it could not reach
+the Store. A `create` resends the same Idempotency key each time. An error the server
 answers with ends the command at once, with no retry. No setting changes these times.
 Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
 With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
