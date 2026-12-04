@@ -50,13 +50,16 @@ pub trait Store {
         state: DeliveryState,
         prefixes: &[IdPrefix],
     ) -> Result<()>;
-}
 
-/// Written once on the trait object, so no implementation writes its own; a concrete Store is
-/// coerced to `&dyn Store` or `&mut dyn Store` before calling these.
-impl dyn Store + '_ {
     /// `receiver`'s Inbox in this Store, to list; it borrows the Store shared and writes nothing.
-    pub fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a> {
+    ///
+    /// Implementations do not override this; the handle reaches the Store through `inbox_list`.
+    /// It takes `Self: Sized`, as `Iterator::take` does, so the handle keeps the concrete Store
+    /// type and `Store` stays dyn-compatible; a `dyn Store` has no `inbox`.
+    fn inbox<'a>(&'a self, receiver: &'a Name) -> Inbox<'a, Self>
+    where
+        Self: Sized,
+    {
         Inbox {
             store: self,
             receiver,
@@ -65,7 +68,13 @@ impl dyn Store + '_ {
 
     /// `receiver`'s Inbox in this Store, to mark; it borrows the Store mutably because marking
     /// writes.
-    pub fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a> {
+    ///
+    /// Implementations do not override this; the handle reaches the Store through `inbox_mark`.
+    /// It takes `Self: Sized` as `inbox` does, so a `dyn Store` has no `inbox_mut`.
+    fn inbox_mut<'a>(&'a mut self, receiver: &'a Name) -> InboxMut<'a, Self>
+    where
+        Self: Sized,
+    {
         InboxMut {
             store: self,
             receiver,
@@ -75,13 +84,13 @@ impl dyn Store + '_ {
 
 /// Of a Receiver: all of that Receiver's Deliveries in the Store.
 ///
-/// `inbox` on a `dyn Store` hands out an Inbox for one Receiver, which only reads.
-pub struct Inbox<'a> {
-    store: &'a dyn Store,
+/// `Store::inbox` hands out an Inbox for one Receiver, which only reads.
+pub struct Inbox<'a, S> {
+    store: &'a S,
     receiver: &'a Name,
 }
 
-impl Inbox<'_> {
+impl<S: Store> Inbox<'_, S> {
     /// This Receiver's Deliveries, as `Store::inbox_list` lists them.
     pub fn list(
         &self,
@@ -93,13 +102,13 @@ impl Inbox<'_> {
 }
 
 /// A Receiver's Inbox held through a mutable borrow of the Store, for marking; it has no list.
-/// `inbox_mut` on a `dyn Store` hands it out.
-pub struct InboxMut<'a> {
-    store: &'a mut dyn Store,
+/// `Store::inbox_mut` hands it out.
+pub struct InboxMut<'a, S> {
+    store: &'a mut S,
     receiver: &'a Name,
 }
 
-impl InboxMut<'_> {
+impl<S: Store> InboxMut<'_, S> {
     /// Marks this Receiver's Deliveries, as `Store::inbox_mark` marks them.
     pub fn mark(&mut self, state: DeliveryState, prefixes: &[IdPrefix]) -> Result<()> {
         self.store.inbox_mark(self.receiver, state, prefixes)
@@ -198,6 +207,13 @@ pub struct ListFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_store_can_be_held_as_a_trait_object() {
+        let no_store: Option<&dyn Store> = None;
+
+        assert!(no_store.is_none());
+    }
 
     #[test]
     fn an_unavailable_store_says_it_could_not_be_reached_read_or_written() {

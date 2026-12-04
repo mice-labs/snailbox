@@ -491,8 +491,6 @@ fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
 
 /// Runs a `command` that `prepare` readied on the opened `store` and prints what it returns.
 fn execute<S: Store>(command: PreparedCommand, store: &mut S) -> Result<(), CliError> {
-    // `inbox` and `inbox_mut` are written once on `dyn Store` in the core crate.
-    let store: &mut dyn Store = store;
     match command {
         PreparedCommand::Create { key, message } => match store.create(&key, &message) {
             Ok(id) => println!("{id}"),
