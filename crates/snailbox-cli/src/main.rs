@@ -390,14 +390,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// The Store at the Store location: the SQLite Store for a folder, the RPC Store for an address.
-fn open_store() -> Result<Box<dyn Store>, CliError> {
-    Ok(match store_location::store_location()? {
-        StoreLocation::Folder(folder) => Box::new(SqliteStore::open(&folder)?),
-        StoreLocation::Address(address) => Box::new(RpcStore::new(&address)?),
-    })
-}
-
 /// A command `prepare` has readied: its arguments all checked, its body read, its filter built
 /// and, for `create`, its Idempotency key picked, so what is left to do needs only the Store.
 enum PreparedCommand {
@@ -427,13 +419,16 @@ enum PreparedCommand {
     },
 }
 
-/// Runs `command` in three steps: `prepare` readies it, then the Store is opened, then
-/// `execute` runs the prepared command on it. A usage error or an unreadable body stops `run`
-/// before the Store is opened, so it creates no Store folder or file.
+/// Runs `command` in three steps: `prepare` readies it, then the Store at the Store location is
+/// opened (the SQLite Store for a folder, the RPC Store for an address), then `execute` runs the
+/// prepared command on it. A usage error or an unreadable body stops `run` before the Store is
+/// opened, so it creates no Store folder or file.
 fn run(command: Command) -> Result<(), CliError> {
     let prepared = prepare(command)?;
-    let mut store = open_store()?;
-    execute(prepared, store.as_mut())
+    match store_location::store_location()? {
+        StoreLocation::Folder(folder) => execute(prepared, &mut SqliteStore::open(&folder)?),
+        StoreLocation::Address(address) => execute(prepared, &mut RpcStore::new(&address)?),
+    }
 }
 
 /// Readies `command` for `execute` without the Store: checks its Receivers, reads its body
@@ -494,7 +489,9 @@ fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
 }
 
 /// Runs a `command` that `prepare` readied on the opened `store` and prints what it returns.
-fn execute(command: PreparedCommand, store: &mut dyn Store) -> Result<(), CliError> {
+fn execute<S: Store>(command: PreparedCommand, store: &mut S) -> Result<(), CliError> {
+    // `inbox` and `inbox_mut` are written once on `dyn Store` in the core crate.
+    let store: &mut dyn Store = store;
     match command {
         PreparedCommand::Create { key, message } => match store.create(&key, &message) {
             Ok(id) => println!("{id}"),
