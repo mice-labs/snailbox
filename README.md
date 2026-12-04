@@ -170,9 +170,9 @@ A `SNAILBOX_STORE` value starting with `http://` or `https://` is the address of
 keeps the Store, and the command reaches it over gRPC, sending no credentials; an `https://`
 address is reached over TLS, trusting only the webpki root certificates, so a server whose
 certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
-setting adds a CA. Any other value is a folder
-path, so `./https:/x` names a folder. When the server answers, a command run against an address
-leaves the working folder alone and prints what it prints against a folder. When no answer
+setting adds a CA. Any other value is a folder path, so `./https:/x` names a folder. When the
+server answers, a command run against an address leaves the working folder alone and prints
+what it prints against a folder. When no answer
 arrives (any transport failure before the server answers, such as a refused or dropped
 connection or a failed TLS handshake, or an attempt left unanswered for 10 seconds),
 the command sends the call again, waiting twice as long before each attempt, for about 30

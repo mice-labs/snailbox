@@ -86,7 +86,8 @@ _Avoid_: nonce, request id, token, Message id (for the key)
 
 **Unknown outcome**:
 How a create ends when no answer came from the Store, so whether it stored the Message cannot
-be told. Creating again with the same Idempotency key stores the Message at most once.
+be told. Creating again with the same Idempotency key stores the Message at most once. The
+code calls it `OutcomeUnknown`, a variant of `StoreError`.
 _Avoid_: timeout, lost create, failed create
 
 **Limit**:

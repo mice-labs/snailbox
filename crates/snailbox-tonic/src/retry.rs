@@ -77,11 +77,12 @@ impl Retry {
     }
 }
 
-/// Whether `status` is the client's own account of a call no answer arrived for. tonic gives a
-/// status it makes from any transport failure before the server answers (a connection refused,
-/// reset or closed, or a failed TLS handshake) that failure as its source, so each is retried; a status the server sent, decoded from the answer's trailers or HTTP
-/// status, has none. That rests on tonic 0.14's `Status::from_error`; a tonic that gave a
-/// server's status a source would make such a status retried, which the retry tests catch.
+/// Whether `status` is the client's own account of a call no answer arrived for. A status with a
+/// source is one tonic made from a transport failure before the server answered (a connection
+/// refused, reset or closed, or a failed TLS handshake), so no answer arrived and the call is
+/// retried. A status the server sent, decoded from the answer's trailers or HTTP status, has no
+/// source. That rests on tonic 0.14's `Status::from_error`; a tonic that gave a server's status a
+/// source would make such a status retried, which the retry tests catch.
 fn is_no_answer(status: &Status) -> bool {
     status.source().is_some()
 }
