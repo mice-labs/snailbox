@@ -164,9 +164,10 @@ message InboxMarkResponse {}
 
 // Why a call failed, for the failures that carry data a caller acts on. A failed call's status
 // details hold one StoreFailure, encoded; a failure with no data to carry, such as a Store that
-// could not be reached, read or written, has none. A create whose answer never arrived is the
-// client's own finding; a server whose Store found one, such as a server that itself reaches its
-// Store over gRPC, answers as for a Store that could not be reached, with no details.
+// could not be reached, read or written, has none. A create that got no answer, or only
+// UNAVAILABLE ones, until its retry limit passed has an unknown outcome, the client's own
+// finding; a server whose Store found one, such as a server that itself reaches its Store over
+// gRPC, answers as for a Store that could not be reached, with no details.
 message StoreFailure {
   oneof failure {
     NoMessage no_message = 1;

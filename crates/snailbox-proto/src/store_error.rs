@@ -5,10 +5,10 @@
 //! argument of the request it sent gave that prefix, and names it when it rebuilds the error.
 //! An unreachable Store crosses as an Unavailable status with no details, and its cause stays
 //! with the server; gRPC reads that code as one to retry, so a client may send the call again
-//! before it gives up. An unknown outcome is the client's own finding, a create whose answer
-//! never reached it; a server whose Store found one, such as a server that itself reaches its
-//! Store over gRPC, answers as for an unreachable Store, with the unknown outcome's message, and
-//! its client reads an unreachable Store.
+//! before it gives up. An unknown outcome is the client's own finding, a create that got no
+//! answer, or only Unavailable ones, until its retry limit passed; a server whose Store found
+//! one, such as a server that itself reaches its Store over gRPC, answers as for an unreachable
+//! Store, with the unknown outcome's message, and its client reads an unreachable Store.
 
 use prost::Message as _;
 use snailbox::message::IdPrefix;
