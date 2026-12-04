@@ -87,7 +87,7 @@ impl Retry {
                 };
             let delay = delays
                 .next()
-                .expect("a backoff built without a limit on attempts never runs out");
+                .expect("a backoff with no limit on attempts or on total delay never runs out");
             tokio::time::sleep_until(deadline.min(Instant::now() + delay)).await;
             if Instant::now() >= deadline {
                 return Err(StayedUnavailable {
@@ -112,8 +112,8 @@ fn is_no_answer(status: &Status) -> bool {
 /// Whether `status` is Unavailable, made by the client or sent by a server or a proxy before it.
 /// gRPC defines that code as a condition that may pass and that retrying can correct (gRFC A6),
 /// so the Store behind several instances or a load balancer is tried again. A proxy may have
-/// forwarded the call before answering Unavailable, which is why a `create` resends its Idempotency key
-/// and one that ends this way has an unknown outcome.
+/// forwarded the call before answering Unavailable, which is why a `create` resends its
+/// Idempotency key and one that ends this way has an unknown outcome.
 fn is_unavailable(status: &Status) -> bool {
     status.code() == Code::Unavailable
 }

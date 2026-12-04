@@ -55,12 +55,7 @@ fn a_create_whose_connection_drops_is_sent_again_with_the_same_key_until_answere
         .expect("the third attempt is answered");
 
     assert_eq!(id.to_string(), STORED_ID);
-    let keys: Vec<_> = service
-        .creates_received()
-        .into_iter()
-        .map(|received| received.message.idempotency_key)
-        .collect();
-    assert_eq!(keys, ["retry-1", "retry-1", "retry-1"]);
+    assert_eq!(keys_of_creates(&service), ["retry-1", "retry-1", "retry-1"]);
 }
 
 #[test]
@@ -88,6 +83,15 @@ fn a_show_whose_connection_drops_is_sent_again_until_answered() {
 
     assert_eq!(shown.id.to_string(), STORED_ID);
     assert_eq!(service.shows_received().len(), 2);
+}
+
+/// The Idempotency key of each attempt `service` received for a create, in the order received.
+fn keys_of_creates(service: &ScriptedService) -> Vec<String> {
+    service
+        .creates_received()
+        .into_iter()
+        .map(|received| received.message.idempotency_key)
+        .collect()
 }
 
 /// The time between each attempt `service` received for a create and the one before it.
@@ -183,12 +187,7 @@ fn a_create_the_service_answers_unavailable_is_sent_again_with_the_same_key_unti
         .expect("the third attempt is answered");
 
     assert_eq!(id.to_string(), STORED_ID);
-    let keys: Vec<_> = service
-        .creates_received()
-        .into_iter()
-        .map(|received| received.message.idempotency_key)
-        .collect();
-    assert_eq!(keys, ["retry-1", "retry-1", "retry-1"]);
+    assert_eq!(keys_of_creates(&service), ["retry-1", "retry-1", "retry-1"]);
 }
 
 #[test]
@@ -222,8 +221,7 @@ fn a_create_the_service_answers_unavailable_until_the_retry_limit_fails_as_an_un
 }
 
 #[test]
-fn a_show_whose_server_cannot_reach_its_store_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
-) {
+fn a_show_whose_server_stays_unable_to_reach_its_store_fails_as_a_store_that_cannot_be_reached() {
     let service = ScriptedService::start();
     service.answer_show(Err(status_from(StoreError::Unavailable {
         cause: "disk gone".into(),
@@ -244,8 +242,7 @@ fn a_show_whose_server_cannot_reach_its_store_until_the_retry_limit_fails_as_a_s
 }
 
 #[test]
-fn a_list_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
-) {
+fn a_list_answered_unavailable_to_the_limit_fails_as_a_store_that_cannot_be_reached() {
     let service = ScriptedService::start();
     service.answer_list(Err(tonic::Status::unavailable("busy")));
 
@@ -261,8 +258,7 @@ fn a_list_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store
 }
 
 #[test]
-fn an_inbox_list_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
-) {
+fn an_inbox_list_answered_unavailable_to_the_limit_fails_as_a_store_that_cannot_be_reached() {
     let service = ScriptedService::start();
     service.answer_inbox_list(Err(tonic::Status::unavailable("busy")));
 
@@ -278,8 +274,7 @@ fn an_inbox_list_the_service_answers_unavailable_until_the_retry_limit_fails_as_
 }
 
 #[test]
-fn an_inbox_mark_the_service_answers_unavailable_until_the_retry_limit_fails_as_a_store_that_cannot_be_reached(
-) {
+fn an_inbox_mark_answered_unavailable_to_the_limit_fails_as_a_store_that_cannot_be_reached() {
     let service = ScriptedService::start();
     service.answer_inbox_mark(Err(tonic::Status::unavailable("busy")));
 
@@ -424,12 +419,7 @@ fn a_create_whose_answer_misses_the_attempts_deadline_is_sent_again_with_the_sam
     let took = started.elapsed();
     assert_eq!(id.to_string(), STORED_ID);
     assert!(took < PROMPTLY, "the create ended after {took:?}");
-    let keys: Vec<_> = service
-        .creates_received()
-        .into_iter()
-        .map(|received| received.message.idempotency_key)
-        .collect();
-    assert_eq!(keys, ["retry-1", "retry-1"]);
+    assert_eq!(keys_of_creates(&service), ["retry-1", "retry-1"]);
 }
 
 #[test]
