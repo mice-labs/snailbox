@@ -1,8 +1,8 @@
 //! When no answer arrives, because the connection is refused or dropped or the attempt's
 //! deadline passes, or the answer is an Unavailable status, the RPC Store sends the call again,
 //! doubling the base of each wait up to `max_delay` and adding a random part of up to that base,
-//! until another answer arrives or the retry limit passes, which also cuts short a wait still
-//! running. A create resends its Idempotency key and, at the retry limit, fails as an unknown
+//! until another answer arrives or the retry limit passes, which also cuts short a wait or an
+//! attempt still running. A create resends its Idempotency key and, at the retry limit, fails as an unknown
 //! outcome; any other call fails as a Store that could not be reached. Any other answer, an
 //! error status included, ends the call. The tests set the retry figures in code, mostly to
 //! `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each call crosses a
@@ -396,13 +396,13 @@ fn a_wait_still_running_at_the_retry_limit_is_cut_short() {
     );
 }
 
-/// How long the scripted answer waits in the in-flight test below. It is past `SHORT_RETRY`'s
-/// retry limit, and twice `CUT_SHORT_BY`.
+/// How long the scripted answer waits in the in-flight test below: past `SHORT_RETRY`'s retry
+/// limit.
 const ANSWER_DELAY: Duration = Duration::from_secs(2);
 
 /// The bound the in-flight test's call must end within: half of `ANSWER_DELAY`, so a call that
 /// waited for the answer fails it.
-const CUT_SHORT_BY: Duration = Duration::from_secs(ANSWER_DELAY.as_secs() / 2);
+const ENDED_WITHIN: Duration = Duration::from_secs(ANSWER_DELAY.as_secs() / 2);
 
 /// The attempt's deadline is far past the retry limit, so the retry limit ends this attempt before
 /// its answer or its deadline, whichever would come first.
@@ -431,7 +431,7 @@ fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadlin
         "the last attempt did not end at the retry limit"
     );
     assert!(
-        took >= SHORT_RETRY.retry_limit && took < CUT_SHORT_BY,
+        took >= SHORT_RETRY.retry_limit && took < ENDED_WITHIN,
         "the create ended after {took:?}, not at the retry limit"
     );
 }
