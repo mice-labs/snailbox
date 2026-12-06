@@ -1,11 +1,12 @@
 //! When the scripted snailbox.v1 service answers with a value the RPC Store cannot decode (a
 //! missing field, an id that is no UUID), the call fails as `StoreError::Unavailable`, except a
 //! `create`, which fails as `StoreError::OutcomeUnknown` because the Message may have been
-//! stored. A call the service fails with an internal status that carries no readable
-//! `StoreFailure` details is not an undecodable answer: `store_error_from` reads it as
-//! `StoreError::Unavailable`, which `inbox_list` and `create` are tested to do here. Each call
-//! crosses a real connection to 127.0.0.1. A call that gets no answer at all, or an Unavailable
-//! status, is sent again; those are in `retry.rs`.
+//! stored. `inbox_mark` has no answer to decode, so no test here answers it with an undecodable
+//! value. The two tests that fail `inbox_list` and `create` with an internal status that carries
+//! no readable `StoreFailure` details are not about an undecodable answer: `store_error_from`
+//! reads that status as `StoreError::Unavailable`. Each call crosses a real connection to
+//! 127.0.0.1. A call that gets no answer at all, or an Unavailable status, is sent again; those
+//! are in `retry.rs`.
 
 mod common;
 

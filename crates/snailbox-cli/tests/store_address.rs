@@ -11,8 +11,10 @@
 //! handshake, as that needs a server certificate the webpki roots trust. The refused `https://`
 //! `list` also pins the could-not-reach message, and a `create` against a refused `http://` port
 //! pins the outcome-unknown message and its `--key=<KEY>` rerun, so that test waits 30 seconds too.
-//! A `create` against the scripted service answering an id that is no UUID pins the same message
-//! at once, with no retry.
+//! A `create` against the scripted service answering an id that is no UUID pins the
+//! outcome-unknown text, the decode cause and the rerun, and that the create is sent once. A
+//! `show` answered with no message pins what a non-create command prints for an answer it cannot
+//! read, and that it is sent once.
 
 mod common;
 
@@ -400,6 +402,10 @@ fn a_create_answered_with_an_unreadable_id_says_its_outcome_is_unknown_and_shows
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     let error = stderr(&output);
     assert!(
+        error.contains("whether the Message was stored is unknown"),
+        "stderr was {error}"
+    );
+    assert!(
         error.contains("the id field holds no valid value"),
         "the decode cause is missing, stderr was {error}"
     );
@@ -412,6 +418,25 @@ fn a_create_answered_with_an_unreadable_id_says_its_outcome_is_unknown_and_shows
         1,
         "the create was sent again"
     );
+}
+
+#[test]
+fn a_show_answered_with_an_unreadable_value_prints_the_decode_error_alone_and_is_not_sent_again() {
+    let service = ScriptedService::start();
+    service.answer_show(Ok(v1::ShowResponse { message: None }));
+    let scratch = TempFolder::new("address-unreadable-show");
+
+    let output = against(service.address(), &scratch, &["show", "0b6f"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr was {}",
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert_eq!(stderr(&output), "snailbox: the message field is missing\n");
+    assert_eq!(service.shows_received().len(), 1, "the show was sent again");
 }
 
 #[test]
