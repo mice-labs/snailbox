@@ -14,7 +14,8 @@
 //! A `create` against the scripted service answering an id that is no UUID pins the
 //! outcome-unknown text, the decode cause and the rerun, and that the create is sent once. A
 //! `show` answered with no message pins what a non-create command prints for an answer it cannot
-//! read, and that it is sent once.
+//! read, and that it is sent once. An `inbox archive` against the scripted service prints nothing
+//! and sends one InboxMark carrying the receiver, the archived state and the id prefixes as given.
 
 mod common;
 
@@ -296,6 +297,35 @@ fn inbox_list_against_an_http_address_prints_the_entries_the_server_answered() {
     );
     let received = service.inbox_lists_received();
     assert_eq!(received.len(), 1, "inbox lists received: {received:?}");
+}
+
+#[test]
+fn inbox_archive_against_an_http_address_sends_one_mark_and_prints_nothing() {
+    let service = ScriptedService::start();
+    service.answer_inbox_mark(Ok(v1::InboxMarkResponse {}));
+    let scratch = TempFolder::new("address-inbox-mark");
+
+    let output = against(
+        service.address(),
+        &scratch,
+        &["inbox", "archive", "--as", "bob", "0b6f", "7c2d"],
+    );
+
+    assert!(
+        output.status.success(),
+        "inbox archive failed: {}",
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output), "");
+    assert_eq!(stderr(&output), "");
+    let received = service.inbox_marks_received();
+    assert_eq!(received.len(), 1, "inbox marks received: {received:?}");
+    assert_eq!(received[0].message.receiver, "bob");
+    assert_eq!(
+        received[0].message.state,
+        i32::from(v1::DeliveryState::Archived)
+    );
+    assert_eq!(received[0].message.prefixes, vec!["0b6f", "7c2d"]);
 }
 
 #[test]
