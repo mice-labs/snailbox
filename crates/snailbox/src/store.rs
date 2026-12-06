@@ -170,7 +170,7 @@ pub enum StoreError {
 /// The arguments that name a Message by id or prefix: the `ListFilter` id fields, the Message
 /// `show` prints, the Messages `inbox read`, `archive` and `unread` mark and the parent a new
 /// Message replies to.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdArgument {
     After,
     Before,

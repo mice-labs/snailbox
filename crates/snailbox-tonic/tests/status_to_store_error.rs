@@ -54,14 +54,10 @@ fn no_message_status(argument: IdArgument, prefix_text: &str) -> tonic::Status {
     })
 }
 
-fn assert_no_message_for(
-    error: StoreError,
-    expected: impl FnOnce(&IdArgument) -> bool,
-    prefix_text: &str,
-) {
+fn assert_no_message_for(error: StoreError, expected: IdArgument, prefix_text: &str) {
     match error {
         StoreError::NoMessage { argument, prefix } => {
-            assert!(expected(&argument), "named the argument {argument:?}");
+            assert_eq!(argument, expected);
             assert_eq!(prefix.to_string(), prefix_text);
         }
         other => panic!("expected NoMessage, got {other:?}"),
@@ -70,17 +66,14 @@ fn assert_no_message_for(
 
 #[test]
 fn list_with_a_prefix_no_message_starts_with_names_the_argument_the_server_named() {
-    type Case = (IdArgument, fn(&IdArgument) -> bool);
-    let cases: [Case; 5] = [
-        (IdArgument::After, |a| matches!(a, IdArgument::After)),
-        (IdArgument::Before, |a| matches!(a, IdArgument::Before)),
-        (IdArgument::Upthread, |a| matches!(a, IdArgument::Upthread)),
-        (IdArgument::Downthread, |a| {
-            matches!(a, IdArgument::Downthread)
-        }),
-        (IdArgument::Thread, |a| matches!(a, IdArgument::Thread)),
+    let named_arguments = [
+        IdArgument::After,
+        IdArgument::Before,
+        IdArgument::Upthread,
+        IdArgument::Downthread,
+        IdArgument::Thread,
     ];
-    for (named, expected) in cases {
+    for named in named_arguments {
         let service = ScriptedService::start();
         service.answer_list(Err(no_message_status(named, "0b")));
 
@@ -88,7 +81,7 @@ fn list_with_a_prefix_no_message_starts_with_names_the_argument_the_server_named
             .list(None, &filter_with(|f| f.after = Some(prefix("0b"))))
             .expect_err("the service failed the List");
 
-        assert_no_message_for(error, expected, "0b");
+        assert_no_message_for(error, named, "0b");
     }
 }
 
@@ -107,7 +100,7 @@ fn list_whose_after_and_before_hold_the_same_prefix_names_the_argument_the_serve
         )
         .expect_err("the service failed the List");
 
-    assert_no_message_for(error, |a| matches!(a, IdArgument::Before), "0b");
+    assert_no_message_for(error, IdArgument::Before, "0b");
 }
 
 #[test]
@@ -123,7 +116,7 @@ fn inbox_list_with_a_prefix_no_message_starts_with_names_the_argument_the_server
         )
         .expect_err("the service failed the InboxList");
 
-    assert_no_message_for(error, |a| matches!(a, IdArgument::Downthread), "7c");
+    assert_no_message_for(error, IdArgument::Downthread, "7c");
 }
 
 #[test]
@@ -135,7 +128,7 @@ fn inbox_mark_of_a_prefix_no_message_starts_with_fails_naming_the_mark_argument(
         .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
         .expect_err("the service failed the InboxMark");
 
-    assert_no_message_for(error, |a| matches!(a, IdArgument::Mark), "0b");
+    assert_no_message_for(error, IdArgument::Mark, "0b");
 }
 
 #[test]

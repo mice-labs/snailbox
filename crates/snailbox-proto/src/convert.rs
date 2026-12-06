@@ -36,7 +36,8 @@ pub enum FromWireError {
     /// The number is no Delivery state snailbox knows, `DELIVERY_STATE_UNSPECIFIED` included.
     #[error("{0} is not a Delivery state")]
     UnknownDeliveryState(i32),
-    /// The number is no id argument snailbox knows, `ID_ARGUMENT_UNSPECIFIED` included.
+    /// The number is no id argument snailbox knows, `ID_ARGUMENT_UNSPECIFIED` and a number
+    /// outside the `IdArgument` enum included.
     #[error("{0} is not an id argument")]
     UnknownIdArgument(i32),
     /// The field's timestamp is outside the times a core value holds, or its nanoseconds are
@@ -197,6 +198,13 @@ impl TryFrom<v1::ListRequest> for (Option<Name>, ListFilter) {
 fn delivery_state(number: i32) -> Result<DeliveryState, FromWireError> {
     v1::DeliveryState::try_from(number)
         .map_err(|_| FromWireError::UnknownDeliveryState(number))?
+        .try_into()
+}
+
+// A function for the same reason as `delivery_state`; `pub(crate)` for `store_error`.
+pub(crate) fn id_argument(number: i32) -> Result<IdArgument, FromWireError> {
+    v1::IdArgument::try_from(number)
+        .map_err(|_| FromWireError::UnknownIdArgument(number))?
         .try_into()
 }
 

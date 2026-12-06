@@ -17,7 +17,7 @@ use prost::Message as _;
 use snailbox::store::StoreError;
 use tonic::{Code, Status};
 
-use crate::convert::FromWireError;
+use crate::convert::{id_argument, FromWireError};
 use crate::v1;
 use crate::v1::store_failure::Failure;
 use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure};
@@ -101,7 +101,7 @@ fn rebuilt(status: &Status) -> Option<StoreError> {
     let failure = StoreFailure::decode(status.details()).ok()?.failure?;
     match failure {
         Failure::NoMessage(NoMessage { prefix, argument }) => Some(StoreError::NoMessage {
-            argument: v1::IdArgument::try_from(argument).ok()?.try_into().ok()?,
+            argument: id_argument(argument).ok()?,
             prefix: prefix.parse().ok()?,
         }),
         Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => None,

@@ -1,9 +1,9 @@
 //! A StoreError as it crosses the snailbox.v1 contract: the server turns it into a gRPC status
 //! and the client turns that status back into a StoreError. A failure that carries data comes
 //! back with the same data, a NoMessage's argument included; any other status, and a NoMessage
-//! whose argument is unspecified, comes back as a Store that could not be reached, read or
-//! written. An answer the client cannot decode, a
-//! FromWireError, comes back as a Store that could not be read, with the decode error as cause.
+//! whose argument is unspecified or unknown, comes back as a Store that could not be reached,
+//! read or written. An answer the client cannot decode, a FromWireError, comes back as a Store
+//! that could not be read, with the decode error as cause.
 
 use prost::Message as _;
 use snailbox::store::{IdArgument, StoreError};
@@ -17,6 +17,9 @@ use snailbox_proto::v1::{
 use tonic::{Code, Status};
 
 const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
+
+/// A number no `v1::IdArgument` has, as a newer server's argument would arrive.
+const UNKNOWN_ARGUMENT_NUMBER: i32 = 99;
 
 /// What the client rebuilds from the status the server sends for `error`.
 fn across_the_wire(error: StoreError) -> StoreError {
@@ -42,16 +45,11 @@ fn no_message_crosses_with_its_prefix_and_its_argument() {
 
 #[test]
 fn no_message_comes_back_with_its_prefix_and_its_argument_for_every_argument() {
-    let arguments = [
-        IdArgument::After,
-        IdArgument::Before,
-        IdArgument::Upthread,
-        IdArgument::Downthread,
-        IdArgument::Thread,
-        IdArgument::Show,
-        IdArgument::Mark,
-        IdArgument::ReplyTo,
-    ];
+    // Every wire value but the unspecified zero, read off the generated enum (its numbers run
+    // without a gap), so a variant added to the contract is tried here without editing a list.
+    let arguments = (1..)
+        .map_while(|number| v1::IdArgument::try_from(number).ok())
+        .map(|wire| IdArgument::try_from(wire).expect("a specified wire argument is a core one"));
     for sent in arguments {
         let error = StoreError::NoMessage {
             argument: sent,
@@ -62,7 +60,7 @@ fn no_message_comes_back_with_its_prefix_and_its_argument_for_every_argument() {
             panic!("the failure comes back as NoMessage for {sent:?}");
         };
 
-        assert_eq!(format!("{argument:?}"), format!("{sent:?}"));
+        assert_eq!(argument, sent);
         assert_eq!(prefix.as_str(), "0b6f");
     }
 }
@@ -254,6 +252,13 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
             failure(Failure::NoMessage(NoMessage {
                 prefix: String::new(),
                 argument: v1::IdArgument::Show.into(),
+            })),
+        ),
+        (
+            "an argument number outside the wire enum",
+            failure(Failure::NoMessage(NoMessage {
+                prefix: "0b6f".to_owned(),
+                argument: UNKNOWN_ARGUMENT_NUMBER,
             })),
         ),
         (
