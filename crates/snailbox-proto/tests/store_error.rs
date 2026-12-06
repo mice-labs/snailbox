@@ -7,6 +7,7 @@
 use prost::Message as _;
 use snailbox::message::IdPrefix;
 use snailbox::store::{IdArgument, StoreError};
+use snailbox_proto::convert::FromWireError;
 use snailbox_proto::store_error::{status_from, store_error_from};
 use snailbox_proto::v1::{
     store_failure::Failure, KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages,
@@ -190,6 +191,16 @@ fn an_unknown_outcome_crosses_with_its_message_and_comes_back_unavailable() {
         read_by_client(status),
         StoreError::Unavailable { .. }
     ));
+}
+
+#[test]
+fn an_answer_the_client_cannot_decode_is_read_as_an_unavailable_store_with_the_reason_as_cause() {
+    let error = StoreError::from(FromWireError::MissingField("message"));
+
+    let StoreError::Unavailable { cause } = error else {
+        panic!("the answer is read as Unavailable, not {error:?}");
+    };
+    assert_eq!(cause.to_string(), "the message field is missing");
 }
 
 /// The StoreError a client reads from `status`, naming `show` as the argument of a NoMessage.

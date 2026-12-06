@@ -118,18 +118,6 @@ impl RpcStore {
     }
 }
 
-/// Why `create` got no answer at the retry limit: its outcome is unknown. `create` resends the
-/// same Idempotency key on each attempt, which is why a rerun of the call is safe.
-struct CreateUnanswered(StayedUnavailable);
-
-impl From<CreateUnanswered> for StoreError {
-    fn from(CreateUnanswered(stayed_unavailable): CreateUnanswered) -> Self {
-        StoreError::OutcomeUnknown {
-            cause: Box::new(stayed_unavailable),
-        }
-    }
-}
-
 /// Why an operation other than `create` failed at the retry limit: the message the caller
 /// prints, and how the Store stayed unavailable as its source.
 #[derive(Debug, thiserror::Error)]
@@ -152,7 +140,9 @@ impl Store for RpcStore {
                 let request = request.clone();
                 async move { client.create(request).await }
             })
-            .map_err(CreateUnanswered)?
+            .map_err(|stayed_unavailable| StoreError::OutcomeUnknown {
+                cause: Box::new(stayed_unavailable),
+            })?
             .map_err(|status| store_error_from(status, |_| IdArgument::ReplyTo))?;
         Ok(response.into_inner().try_into()?)
     }
