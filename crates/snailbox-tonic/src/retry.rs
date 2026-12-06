@@ -98,18 +98,19 @@ impl Retry {
 }
 
 /// Whether `status` is the client's own account of a transport failure before the server answered
-/// (a connection refused, reset or closed, or a failed TLS handshake). A status with a source is
-/// one tonic made from such a failure. A status the server sent, decoded from the answer's
-/// trailers or HTTP status, has no source. That rests on tonic 0.14's `Status::from_error`. Such a
-/// status is retried whatever its code, since a transport failure may come with a code other than
-/// Unavailable.
+/// (a connection refused, reset or closed, or a failed TLS handshake). It takes a status with a
+/// source as one. On tonic 0.14, `Status::from_error` gives a source to every error it does not
+/// recognise and codes that status Unknown, so an unrecognised error counts here too. A status the
+/// server sent, decoded from the answer's trailers or HTTP status, has no source.
 fn is_transport_failure(status: &Status) -> bool {
     status.source().is_some()
 }
 
-/// Whether a call that ended with `status` is made again: when it is a transport failure or
-/// Unavailable. A deadline that passes is made again too, but that is the timeout arm of
-/// `Retry::call`, not a status.
+/// Whether a call that ended with `status` is made again, until the retry limit passes: when it is
+/// a transport failure, retried whatever its code since it may come with a code other than
+/// Unavailable, or when it is Unavailable. An attempt that passes its attempt deadline is made
+/// again too, but that is the timeout arm of `Retry::call`, not a status, so this function does
+/// not see it.
 fn is_retryable(status: &Status) -> bool {
     is_transport_failure(status) || is_unavailable(status)
 }
