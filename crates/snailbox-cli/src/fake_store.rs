@@ -128,18 +128,8 @@ impl Store for FakeStore {
 
 /// Fails on the first prefix `filter` gives, as a Store with no Message does.
 fn refuse_filter_prefix(filter: &ListFilter) -> Result<()> {
-    let given = [
-        (&filter.after, IdArgument::After),
-        (&filter.before, IdArgument::Before),
-        (&filter.upthread, IdArgument::Upthread),
-        (&filter.downthread, IdArgument::Downthread),
-        (&filter.thread, IdArgument::Thread),
-    ];
-    match given
-        .into_iter()
-        .find_map(|(prefix, argument)| prefix.as_ref().map(|prefix| no_message(argument, prefix)))
-    {
-        Some(error) => Err(error),
+    match filter.id_arguments().next() {
+        Some((argument, prefix)) => Err(no_message(argument, prefix)),
         None => Ok(()),
     }
 }

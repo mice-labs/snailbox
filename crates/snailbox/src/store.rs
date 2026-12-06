@@ -204,9 +204,33 @@ pub struct ListFilter {
     pub limit: Limit,
 }
 
+impl ListFilter {
+    /// Each id argument this filter was given, with its id or prefix, in field order.
+    pub fn id_arguments(&self) -> impl Iterator<Item = (IdArgument, &IdPrefix)> {
+        [
+            (IdArgument::After, &self.after),
+            (IdArgument::Before, &self.before),
+            (IdArgument::Upthread, &self.upthread),
+            (IdArgument::Downthread, &self.downthread),
+            (IdArgument::Thread, &self.thread),
+        ]
+        .into_iter()
+        .filter_map(|(argument, prefix)| prefix.as_ref().map(|prefix| (argument, prefix)))
+    }
+
+    /// The argument whose field holds `prefix`, the first in field order when several do, and
+    /// `None` when none does.
+    pub fn argument_for(&self, prefix: &IdPrefix) -> Option<IdArgument> {
+        self.id_arguments()
+            .find(|(_, held)| *held == prefix)
+            .map(|(argument, _)| argument)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listing::Limit;
 
     #[test]
     fn a_store_can_be_held_as_a_trait_object() {
@@ -234,5 +258,95 @@ mod tests {
             "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was \
              stored is unknown"
         );
+    }
+
+    fn prefix(text: &str) -> IdPrefix {
+        text.parse().expect("the test prefix is not empty")
+    }
+
+    fn filter_given(set: impl FnOnce(&mut ListFilter)) -> ListFilter {
+        let mut filter = ListFilter {
+            from: None,
+            after: None,
+            before: None,
+            upthread: None,
+            downthread: None,
+            thread: None,
+            limit: Limit::default(),
+        };
+        set(&mut filter);
+        filter
+    }
+
+    fn names(filter: &ListFilter) -> Vec<String> {
+        filter
+            .id_arguments()
+            .map(|(argument, prefix)| format!("{argument:?} {prefix}"))
+            .collect()
+    }
+
+    #[test]
+    fn id_arguments_names_each_id_field_given_alone() {
+        type Set = fn(&mut ListFilter, IdPrefix);
+        let cases: [(Set, &str); 5] = [
+            (|f, p| f.after = Some(p), "After"),
+            (|f, p| f.before = Some(p), "Before"),
+            (|f, p| f.upthread = Some(p), "Upthread"),
+            (|f, p| f.downthread = Some(p), "Downthread"),
+            (|f, p| f.thread = Some(p), "Thread"),
+        ];
+        for (set, name) in cases {
+            let filter = filter_given(|f| set(f, prefix("0b6f")));
+            assert_eq!(names(&filter), [format!("{name} 0b6f")], "{name} alone");
+        }
+    }
+
+    #[test]
+    fn id_arguments_names_several_given_fields_in_field_order() {
+        let filter = filter_given(|f| {
+            f.thread = Some(prefix("9e8d"));
+            f.after = Some(prefix("0b6f"));
+            f.downthread = Some(prefix("1c2d"));
+        });
+
+        assert_eq!(
+            names(&filter),
+            ["After 0b6f", "Downthread 1c2d", "Thread 9e8d"]
+        );
+    }
+
+    #[test]
+    fn id_arguments_is_empty_when_no_id_field_is_given() {
+        assert!(names(&filter_given(|_| {})).is_empty());
+    }
+
+    #[test]
+    fn argument_for_finds_the_field_holding_the_prefix() {
+        let filter = filter_given(|f| f.before = Some(prefix("1c2d")));
+
+        assert!(matches!(
+            filter.argument_for(&prefix("1c2d")),
+            Some(IdArgument::Before)
+        ));
+    }
+
+    #[test]
+    fn argument_for_takes_the_first_field_in_order_when_two_hold_the_prefix() {
+        let filter = filter_given(|f| {
+            f.thread = Some(prefix("0b6f"));
+            f.after = Some(prefix("0b6f"));
+        });
+
+        assert!(matches!(
+            filter.argument_for(&prefix("0b6f")),
+            Some(IdArgument::After)
+        ));
+    }
+
+    #[test]
+    fn argument_for_is_none_when_no_field_holds_the_prefix() {
+        let filter = filter_given(|f| f.after = Some(prefix("0b6f")));
+
+        assert!(filter.argument_for(&prefix("9e8d")).is_none());
     }
 }

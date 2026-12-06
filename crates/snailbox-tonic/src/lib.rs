@@ -167,7 +167,13 @@ impl Store for RpcStore {
                 async move { client.list(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
+            .map_err(|status| {
+                // A server that echoes a prefix no field holds breaks the contract; the error then
+                // names `--thread`, the last field, rather than failing a second time.
+                store_error_from(status, |prefix| {
+                    filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
+                })
+            })?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -184,7 +190,11 @@ impl Store for RpcStore {
                 async move { client.inbox_list(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
+            .map_err(|status| {
+                store_error_from(status, |prefix| {
+                    filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
+                })
+            })?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -203,19 +213,4 @@ impl Store for RpcStore {
         .map_err(|status| store_error_from(status, |_| IdArgument::Mark))?;
         Ok(())
     }
-}
-
-/// The filter field of `filter` that holds `prefix`, the text a server echoes in a `NoMessage`
-/// for a listing. A server that echoes a prefix no field holds breaks the contract; the error then
-/// names `--thread`, the last field, rather than failing a second time.
-fn filter_argument(filter: &ListFilter, prefix: &IdPrefix) -> IdArgument {
-    [
-        (&filter.after, IdArgument::After),
-        (&filter.before, IdArgument::Before),
-        (&filter.upthread, IdArgument::Upthread),
-        (&filter.downthread, IdArgument::Downthread),
-    ]
-    .into_iter()
-    .find_map(|(field, argument)| (field.as_ref() == Some(prefix)).then_some(argument))
-    .unwrap_or(IdArgument::Thread)
 }
