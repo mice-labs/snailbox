@@ -6,7 +6,7 @@ use std::error::Error as _;
 use std::future::Future;
 use std::time::Duration;
 
-use backon::{BackoffBuilder as _, ExponentialBuilder};
+use backon::{ExponentialBuilder, Retryable as _};
 use tonic::{Code, Status};
 
 /// How long the RPC Store keeps sending a call that got no answer or an Unavailable one. Each
@@ -66,37 +66,66 @@ impl Retry {
     where
         Attempt: Future<Output = Result<T, Status>>,
     {
-        // backon's own total-delay limit counts only the waits, not the attempts, so the timeout
-        // around the loop is what ends the call.
-        let mut delays = ExponentialBuilder::new()
-            .with_min_delay(self.first_delay)
-            .with_max_delay(self.max_delay)
-            .with_factor(2.0)
-            .with_jitter()
-            .without_max_times()
-            .build();
-        // Held outside the loop so it survives the loop being cancelled by the timeout.
-        let mut last: Option<Box<dyn std::error::Error + Send + Sync>> = None;
-        let attempts = async {
-            loop {
-                match tokio::time::timeout(self.attempt_deadline, attempt()).await {
-                    Ok(Err(status)) if is_retryable(&status) => last = Some(Box::new(status)),
-                    Ok(answer) => return answer,
-                    Err(elapsed) => last = Some(Box::new(elapsed)),
+        let one_attempt = || {
+            let sent = attempt();
+            async move {
+                match tokio::time::timeout(self.attempt_deadline, sent).await {
+                    Ok(Err(status)) if is_retryable(&status) => Err(Unanswered::Status(status)),
+                    Ok(answer) => Ok(answer),
+                    Err(_) => Err(Unanswered::DeadlinePassed),
                 }
-                let delay = delays
-                    .next()
-                    .expect("a backoff with no limit on attempts or on total delay never runs out");
-                tokio::time::sleep(delay).await;
             }
         };
-        let outcome = tokio::time::timeout(self.retry_limit, attempts).await;
-        outcome.map_err(|elapsed| StayedUnavailable {
-            retry_limit: self.retry_limit,
-            last: last.unwrap_or_else(|| Box::new(elapsed)),
-        })
+        // Held outside the retried future so it survives the timeout dropping that future.
+        let mut last: Option<Unanswered> = None;
+        // backon's own total-delay limit counts only the waits, not the attempts, so the timeout
+        // around the retried future is what ends the call. `tokio-sleep` is the backon feature
+        // whose sleeper waits on tokio's timer, which runs on a current-thread runtime too.
+        let retried = one_attempt
+            .retry(
+                ExponentialBuilder::new()
+                    .with_min_delay(self.first_delay)
+                    .with_max_delay(self.max_delay)
+                    .with_factor(2.0)
+                    .with_jitter()
+                    .without_max_times(),
+            )
+            .notify(|failure: &Unanswered, _delay| last = Some(failure.clone()));
+        let outcome = tokio::time::timeout(self.retry_limit, retried).await;
+        match outcome {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) => unreachable!("a backoff with no limit on attempts never gives up"),
+            Err(elapsed) => Err(StayedUnavailable {
+                retry_limit: self.retry_limit,
+                last: last.map_or_else(|| Box::new(elapsed), Unanswered::into_source),
+            }),
+        }
     }
 }
+
+/// How one attempt failed in a way that is sent again.
+#[derive(Debug, Clone)]
+enum Unanswered {
+    /// The client's own status for a transport failure, or the Unavailable one a server sent.
+    Status(Status),
+    /// The attempt deadline passed before an answer arrived.
+    DeadlinePassed,
+}
+
+impl Unanswered {
+    fn into_source(self) -> Box<dyn std::error::Error + Send + Sync> {
+        match self {
+            Self::Status(status) => Box::new(status),
+            Self::DeadlinePassed => Box::new(AttemptDeadlinePassed),
+        }
+    }
+}
+
+/// The attempt deadline passed. Worded as tokio's own timeout error is, which `Elapsed` is not
+/// `Clone` to keep, so the text a command prints stays what it was.
+#[derive(Debug, thiserror::Error)]
+#[error("deadline has elapsed")]
+struct AttemptDeadlinePassed;
 
 /// Whether `status` is the client's own account of a transport failure before the server answered
 /// (a connection refused, reset or closed, or a failed TLS handshake). It takes a status with a
@@ -110,7 +139,7 @@ fn is_transport_failure(status: &Status) -> bool {
 /// Whether a call that ended with `status` is made again, until the retry limit passes: when it is
 /// a transport failure, retried whatever its code since it may come with a code other than
 /// Unavailable, or when it is Unavailable. An attempt that passes its attempt deadline is made
-/// again too, but that is the timeout arm of `Retry::call`, not a status, so this function does
+/// again too, but that is the deadline arm of `Retry::call`'s attempt, not a status, so this function does
 /// not see it.
 fn is_retryable(status: &Status) -> bool {
     is_transport_failure(status) || is_unavailable(status)
