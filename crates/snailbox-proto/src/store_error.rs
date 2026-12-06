@@ -11,6 +11,9 @@
 //! could not be decoded; a server whose Store found one, such as a server that itself reaches its
 //! Store over gRPC, answers as for an unreachable Store, with the unknown outcome's message, and
 //! its client reads an unreachable Store.
+//! A `StoreError` variant newer than this crate crosses as an Unknown status with no details,
+//! which its client also reads as an unreachable Store and, as a client that retries only
+//! Unavailable, does not retry.
 //! An answer that a caller decodes and then cannot read, a `FromWireError`, converts through
 //! `From` to a Store that could not be read, with the decode error as its cause. `store_error_from`
 //! does not use that conversion: a status whose details hold no usable `Failure` reads as a Store
@@ -64,6 +67,12 @@ pub fn status_from(error: StoreError) -> Status {
         StoreError::Unavailable { .. } | StoreError::OutcomeUnknown { .. } => {
             return Status::new(Code::Unavailable, message)
         }
+        // `StoreError` is non_exhaustive (snailbox-hx35), so this arm is for a variant added to
+        // `snailbox` after this crate was built against it; no such variant exists in this
+        // workspace, so no test can reach it. Until this match names it, it crosses with its
+        // message, no details and UNKNOWN rather than UNAVAILABLE, so a client does not retry a
+        // failure nobody has said is transient.
+        _ => return Status::new(Code::Unknown, message),
     };
     let details = StoreFailure {
         failure: Some(failure),

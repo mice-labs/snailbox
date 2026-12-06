@@ -117,7 +117,27 @@ impl<S: Store> InboxMut<'_, S> {
 
 /// How a Store operation failed, split by what a caller can act on. A variant's message leaves
 /// out its cause, which is its `source`, so a caller printing the whole chain prints each once.
+///
+/// More variants may be added without a breaking release, so a match outside this crate needs
+/// a wildcard arm (snailbox-hx35); one naming every variant without it does not compile. The
+/// example below pins that only while it names every variant, so a new variant is added to it:
+///
+/// ```compile_fail,E0004
+/// use snailbox::store::StoreError;
+///
+/// fn kind(error: &StoreError) -> &'static str {
+///     match error {
+///         StoreError::NoMessage { .. } => "no message",
+///         StoreError::SeveralMessages { .. } => "several messages",
+///         StoreError::NoDelivery { .. } => "no delivery",
+///         StoreError::KeyUsedForOtherContent { .. } => "key used for other content",
+///         StoreError::Unavailable { .. } => "unavailable",
+///         StoreError::OutcomeUnknown { .. } => "outcome unknown",
+///     }
+/// }
+/// ```
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum StoreError {
     /// No Message has an id starting with `prefix`, which `argument` gave.
     #[error("no Message has an id starting with {prefix}")]
