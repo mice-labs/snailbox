@@ -1,6 +1,8 @@
 //! Conversions between snailbox's core types and the generated snailbox.v1 messages: `From` from
 //! a core value to its message, and `TryFrom` back, which fails with a `FromWireError` when the
-//! message holds what no core value can.
+//! message holds what no core value can. A request a client builds from several core values is
+//! a named constructor on its message, so each input's role is named at the call site; the
+//! server reads those requests back as tuples.
 
 use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
@@ -10,7 +12,7 @@ use snailbox::message::{
     Delivery, DeliveryState, IdPrefix, InboxEntry, InvalidValue, ListedMessage, MessageId, Name,
     NewMessage, Receivers, ShownMessage,
 };
-use snailbox::store::ListFilter;
+use snailbox::store::{IdArgument, ListFilter};
 
 use crate::v1;
 
@@ -34,6 +36,10 @@ pub enum FromWireError {
     /// The number is no Delivery state snailbox knows, `DELIVERY_STATE_UNSPECIFIED` included.
     #[error("{0} is not a Delivery state")]
     UnknownDeliveryState(i32),
+    /// The number is no id argument snailbox knows, `ID_ARGUMENT_UNSPECIFIED` and a number
+    /// outside the `IdArgument` enum included.
+    #[error("{0} is not an id argument")]
+    UnknownIdArgument(i32),
     /// The field's timestamp is outside the times a core value holds, or its nanoseconds are
     /// negative or a second or more.
     #[error("the {field} field holds no valid time")]
@@ -50,7 +56,7 @@ pub enum FromWireError {
 /// The core value `field` holds, parsed by the core type's `FromStr`.
 // A function: the error names `field`, which no `TryFrom` impl can take, and `T` is an uncovered
 // type parameter, so the orphan rule allows no `TryFrom<&str> for T` impl either.
-fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
+pub(crate) fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
 {
@@ -72,7 +78,7 @@ where
 /// Each core value the texts of `field` hold, in order.
 // A function: the error names `field`, which no `TryFrom` impl can take, and `[String]` and
 // `Vec<T>` are foreign whatever `T` is, so the orphan rule allows no impl between them either.
-fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
+pub(crate) fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
 {
@@ -166,8 +172,10 @@ fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWir
         .try_into()
 }
 
-impl From<(Option<&Name>, &ListFilter)> for v1::ListRequest {
-    fn from((to, filter): (Option<&Name>, &ListFilter)) -> Self {
+impl v1::ListRequest {
+    /// The request for `Store::list` with `to` and `filter`; what it lists is as that method
+    /// says.
+    pub fn new(to: Option<&Name>, filter: &ListFilter) -> Self {
         Self {
             to: to.map(Name::to_string),
             filter: Some(filter.into()),
@@ -191,6 +199,46 @@ fn delivery_state(number: i32) -> Result<DeliveryState, FromWireError> {
     v1::DeliveryState::try_from(number)
         .map_err(|_| FromWireError::UnknownDeliveryState(number))?
         .try_into()
+}
+
+// A function for the same reason as `delivery_state`.
+pub(crate) fn id_argument(number: i32) -> Result<IdArgument, FromWireError> {
+    v1::IdArgument::try_from(number)
+        .map_err(|_| FromWireError::UnknownIdArgument(number))?
+        .try_into()
+}
+
+impl From<IdArgument> for v1::IdArgument {
+    fn from(argument: IdArgument) -> Self {
+        match argument {
+            IdArgument::After => Self::After,
+            IdArgument::Before => Self::Before,
+            IdArgument::Upthread => Self::Upthread,
+            IdArgument::Downthread => Self::Downthread,
+            IdArgument::Thread => Self::Thread,
+            IdArgument::ReplyTo => Self::ReplyTo,
+            IdArgument::Show => Self::Show,
+            IdArgument::Mark => Self::Mark,
+        }
+    }
+}
+
+impl TryFrom<v1::IdArgument> for IdArgument {
+    type Error = FromWireError;
+
+    fn try_from(argument: v1::IdArgument) -> Result<Self, Self::Error> {
+        match argument {
+            v1::IdArgument::Unspecified => Err(FromWireError::UnknownIdArgument(argument.into())),
+            v1::IdArgument::After => Ok(Self::After),
+            v1::IdArgument::Before => Ok(Self::Before),
+            v1::IdArgument::Upthread => Ok(Self::Upthread),
+            v1::IdArgument::Downthread => Ok(Self::Downthread),
+            v1::IdArgument::Thread => Ok(Self::Thread),
+            v1::IdArgument::ReplyTo => Ok(Self::ReplyTo),
+            v1::IdArgument::Show => Ok(Self::Show),
+            v1::IdArgument::Mark => Ok(Self::Mark),
+        }
+    }
 }
 
 impl From<DeliveryState> for v1::DeliveryState {
@@ -422,8 +470,10 @@ impl TryFrom<v1::ListResponse> for Listing {
     }
 }
 
-impl From<(&Name, &[DeliveryState], &ListFilter)> for v1::InboxListRequest {
-    fn from((receiver, states, filter): (&Name, &[DeliveryState], &ListFilter)) -> Self {
+impl v1::InboxListRequest {
+    /// The request for `Store::inbox_list` with `receiver`, `states` and `filter`; what it lists
+    /// is as that method says.
+    pub fn new(receiver: &Name, states: &[DeliveryState], filter: &ListFilter) -> Self {
         Self {
             receiver: receiver.to_string(),
             states: states
@@ -471,8 +521,10 @@ impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
     }
 }
 
-impl From<(&Name, DeliveryState, &[IdPrefix])> for v1::InboxMarkRequest {
-    fn from((receiver, state, prefixes): (&Name, DeliveryState, &[IdPrefix])) -> Self {
+impl v1::InboxMarkRequest {
+    /// The request for `Store::inbox_mark` with `receiver`, `state` and `prefixes`; what it marks,
+    /// and when it marks none, is as that method says.
+    pub fn new(receiver: &Name, state: DeliveryState, prefixes: &[IdPrefix]) -> Self {
         Self {
             receiver: receiver.to_string(),
             state: v1::DeliveryState::from(state).into(),
@@ -564,8 +616,10 @@ impl TryFrom<v1::NewMessage> for NewMessage {
     }
 }
 
-impl From<(&IdempotencyKey, &NewMessage)> for v1::CreateRequest {
-    fn from((key, new): (&IdempotencyKey, &NewMessage)) -> Self {
+impl v1::CreateRequest {
+    /// The request for `Store::create` with `key` and `new`; sent again with the same key, it is
+    /// answered as that method says for a key the Store already keeps.
+    pub fn new(key: &IdempotencyKey, new: &NewMessage) -> Self {
         Self {
             idempotency_key: key.to_string(),
             message: Some(new.into()),

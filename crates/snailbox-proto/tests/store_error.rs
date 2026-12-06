@@ -1,13 +1,16 @@
 //! A StoreError as it crosses the snailbox.v1 contract: the server turns it into a gRPC status
 //! and the client turns that status back into a StoreError. A failure that carries data comes
-//! back with the same data, except that a NoMessage crosses with only its prefix and comes back
-//! with the argument the client names for that prefix; any other status comes back as a Store
-//! that could not be reached, read or written.
+//! back with the same data, a NoMessage's argument included; any other status, and a NoMessage
+//! whose argument is unspecified or unknown, comes back as a Store that could not be reached,
+//! read or written. A FromWireError is read as a Store that could not be read, with the decode
+//! error as cause; a status whose details hold no usable Failure is read as a Store that could
+//! not be reached, read or written, with the status as cause.
 
 use prost::Message as _;
-use snailbox::message::IdPrefix;
 use snailbox::store::{IdArgument, StoreError};
+use snailbox_proto::convert::FromWireError;
 use snailbox_proto::store_error::{status_from, store_error_from};
+use snailbox_proto::v1;
 use snailbox_proto::v1::{
     store_failure::Failure, KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages,
     StoreFailure,
@@ -16,16 +19,16 @@ use tonic::{Code, Status};
 
 const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 
-/// What the client rebuilds from the status the server sends for `error`. Only a NoMessage asks
-/// the client for an argument, so `error` is any other failure.
+/// A number no `v1::IdArgument` has, as a newer server's argument would arrive.
+const UNKNOWN_ARGUMENT_NUMBER: i32 = 99;
+
+/// What the client rebuilds from the status the server sends for `error`.
 fn across_the_wire(error: StoreError) -> StoreError {
-    store_error_from(status_from(error), |prefix| {
-        panic!("only NoMessage asks for the argument, here for {prefix}")
-    })
+    store_error_from(status_from(error))
 }
 
 #[test]
-fn no_message_crosses_with_only_its_prefix() {
+fn no_message_crosses_with_its_prefix_and_its_argument() {
     let status = status_from(StoreError::NoMessage {
         argument: IdArgument::ReplyTo,
         prefix: "0b6f".parse().expect("the prefix is not empty"),
@@ -36,30 +39,67 @@ fn no_message_crosses_with_only_its_prefix() {
         details.failure,
         Some(Failure::NoMessage(NoMessage {
             prefix: "0b6f".to_owned(),
+            argument: v1::IdArgument::ReplyTo.into(),
         }))
     );
 }
 
 #[test]
-fn no_message_comes_back_with_its_prefix_and_the_argument_the_client_names_for_it() {
-    // The server names `before`, which must not reach the client.
-    let error = StoreError::NoMessage {
-        argument: IdArgument::Before,
-        prefix: "0b6f".parse().expect("the prefix is not empty"),
-    };
-    // A List whose filter gave `after` 0b6f.
-    let argument_for = |prefix: &IdPrefix| match prefix.as_str() {
-        "0b6f" => IdArgument::After,
-        other => panic!("the client sent no prefix {other}"),
-    };
+fn no_message_comes_back_with_its_prefix_and_its_argument_for_every_argument() {
+    // Every wire value but the unspecified zero, read off the generated enum (its numbers run
+    // without a gap), so a variant added to the contract is tried here without editing a list.
+    let arguments: Vec<IdArgument> = (1..)
+        .map_while(|number| v1::IdArgument::try_from(number).ok())
+        .map(|wire| IdArgument::try_from(wire).expect("a specified wire argument is a core one"))
+        .collect();
+    assert_eq!(arguments.len(), 8, "the contract names eight id arguments");
+    for sent in arguments {
+        let error = StoreError::NoMessage {
+            argument: sent,
+            prefix: "0b6f".parse().expect("the prefix is not empty"),
+        };
 
-    let StoreError::NoMessage { argument, prefix } =
-        store_error_from(status_from(error), argument_for)
-    else {
-        panic!("the failure comes back as NoMessage");
-    };
-    assert!(matches!(argument, IdArgument::After), "{argument:?}");
-    assert_eq!(prefix.as_str(), "0b6f");
+        let StoreError::NoMessage { argument, prefix } = across_the_wire(error) else {
+            panic!("the failure comes back as NoMessage for {sent:?}");
+        };
+
+        assert_eq!(argument, sent);
+        assert_eq!(prefix.as_str(), "0b6f");
+    }
+}
+
+#[test]
+fn each_core_argument_maps_to_the_wire_argument_of_its_name_and_back() {
+    let named = [
+        (IdArgument::After, v1::IdArgument::After),
+        (IdArgument::Before, v1::IdArgument::Before),
+        (IdArgument::Upthread, v1::IdArgument::Upthread),
+        (IdArgument::Downthread, v1::IdArgument::Downthread),
+        (IdArgument::Thread, v1::IdArgument::Thread),
+        (IdArgument::ReplyTo, v1::IdArgument::ReplyTo),
+        (IdArgument::Show, v1::IdArgument::Show),
+        (IdArgument::Mark, v1::IdArgument::Mark),
+    ];
+    for (core, wire) in named {
+        assert_eq!(v1::IdArgument::from(core), wire, "{core:?} to the wire");
+        assert_eq!(
+            IdArgument::try_from(wire).expect("a named wire argument"),
+            core,
+            "{wire:?} to the core",
+        );
+    }
+}
+
+#[test]
+fn a_no_message_with_an_unspecified_argument_is_read_as_an_unavailable_store() {
+    let details = failure(Failure::NoMessage(NoMessage {
+        prefix: "0b6f".to_owned(),
+        argument: v1::IdArgument::Unspecified.into(),
+    }));
+
+    let error = read_from_details(details);
+
+    assert!(matches!(error, StoreError::Unavailable { .. }), "{error:?}");
 }
 
 #[test]
@@ -173,9 +213,38 @@ fn an_unavailable_store_crosses_with_no_details_nor_its_cause_and_comes_back_una
     ));
 }
 
-/// The StoreError a client reads from `status`, naming `show` as the argument of a NoMessage.
+#[test]
+fn an_unknown_outcome_crosses_with_its_message_and_comes_back_unavailable() {
+    let status = status_from(StoreError::OutcomeUnknown {
+        cause: "the connection dropped".into(),
+    });
+
+    assert_eq!(status.code(), Code::Unavailable);
+    assert_eq!(
+        status.message(),
+        "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
+         is unknown"
+    );
+    assert!(status.details().is_empty(), "no details: {status:?}");
+    assert!(matches!(
+        read_by_client(status),
+        StoreError::Unavailable { .. }
+    ));
+}
+
+#[test]
+fn an_answer_the_client_cannot_decode_is_read_as_an_unavailable_store_with_the_reason_as_cause() {
+    let error = StoreError::from(FromWireError::MissingField("message"));
+
+    let StoreError::Unavailable { cause } = error else {
+        panic!("the answer is read as Unavailable, not {error:?}");
+    };
+    assert_eq!(cause.to_string(), "the message field is missing");
+}
+
+/// The StoreError a client reads from `status`.
 fn read_by_client(status: Status) -> StoreError {
-    store_error_from(status, |_| IdArgument::Show)
+    store_error_from(status)
 }
 
 /// The StoreError a client reads from a status whose details are `details`.
@@ -207,6 +276,14 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
             "an empty prefix",
             failure(Failure::NoMessage(NoMessage {
                 prefix: String::new(),
+                argument: v1::IdArgument::Show.into(),
+            })),
+        ),
+        (
+            "an argument number outside the wire enum",
+            failure(Failure::NoMessage(NoMessage {
+                prefix: "0b6f".to_owned(),
+                argument: UNKNOWN_ARGUMENT_NUMBER,
             })),
         ),
         (
@@ -245,5 +322,88 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
             matches!(error, StoreError::Unavailable { .. }),
             "{case} gives {error:?}"
         );
+    }
+}
+
+#[test]
+fn a_failure_with_one_broken_or_missing_field_is_refused_with_its_reason() {
+    let cases = [
+        (
+            "an empty NoMessage prefix",
+            Failure::NoMessage(NoMessage {
+                prefix: String::new(),
+                argument: v1::IdArgument::Show.into(),
+            }),
+            "the prefix field holds no valid value",
+        ),
+        (
+            "an unspecified NoMessage argument",
+            Failure::NoMessage(NoMessage {
+                prefix: "0b6f".to_owned(),
+                argument: v1::IdArgument::Unspecified.into(),
+            }),
+            "0 is not an id argument",
+        ),
+        (
+            "a NoMessage argument outside the wire enum",
+            Failure::NoMessage(NoMessage {
+                prefix: "0b6f".to_owned(),
+                argument: UNKNOWN_ARGUMENT_NUMBER,
+            }),
+            "99 is not an id argument",
+        ),
+        (
+            "a SeveralMessages with no ids",
+            Failure::SeveralMessages(SeveralMessages {
+                prefix: "0b".to_owned(),
+                ids: Vec::new(),
+            }),
+            "the ids field is missing",
+        ),
+        (
+            "a SeveralMessages with a blank prefix",
+            Failure::SeveralMessages(SeveralMessages {
+                prefix: String::new(),
+                ids: vec![STORED_ID.to_owned()],
+            }),
+            "the prefix field holds no valid value",
+        ),
+        (
+            "a SeveralMessages with an id that is not a UUID",
+            Failure::SeveralMessages(SeveralMessages {
+                prefix: "0b".to_owned(),
+                ids: vec![STORED_ID.to_owned(), "0b-not-a-uuid".to_owned()],
+            }),
+            "the ids field holds no valid value",
+        ),
+        (
+            "a NoDelivery whose id is not a UUID",
+            Failure::NoDelivery(NoDelivery {
+                id: "0b-not-a-uuid".to_owned(),
+                receiver: "dave".to_owned(),
+            }),
+            "the id field holds no valid value",
+        ),
+        (
+            "a NoDelivery with a blank Receiver",
+            Failure::NoDelivery(NoDelivery {
+                id: STORED_ID.to_owned(),
+                receiver: " ".to_owned(),
+            }),
+            "the receiver field holds no valid value",
+        ),
+        (
+            "a KeyUsedForOtherContent with a blank Idempotency key",
+            Failure::KeyUsedForOtherContent(KeyUsedForOtherContent {
+                idempotency_key: String::new(),
+            }),
+            "the idempotency_key field holds no valid Idempotency key",
+        ),
+    ];
+
+    for (case, failure, message) in cases {
+        let error = StoreError::try_from(failure).expect_err(case);
+
+        assert_eq!(error.to_string(), message, "{case}");
     }
 }

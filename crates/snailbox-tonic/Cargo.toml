@@ -1,0 +1,22 @@
+[package]
+name = "snailbox-tonic"
+description = "The RPC Store: a snailbox Store kept by a server and reached over gRPC with tonic's transport, which runs on tokio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+backon.workspace = true
+snailbox.workspace = true
+snailbox-proto.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+tonic = { workspace = true, features = ["channel", "tls-ring", "tls-webpki-roots"] }
+
+[dev-dependencies]
+chrono.workspace = true
+prost-types.workspace = true
+snailbox-tonic-scripted.workspace = true
+
+[lints]
+workspace = true

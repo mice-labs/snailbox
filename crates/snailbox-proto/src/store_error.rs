@@ -1,34 +1,43 @@
 //! A `StoreError` as a gRPC status and back. The failures that carry data a caller acts on put a
 //! `StoreFailure` in the status details; the client rebuilds the same `StoreError` from them,
 //! and reads any status whose details it cannot rebuild one from as a Store that could not be
-//! reached, read or written. A `NoMessage` crosses with only its prefix: the client knows which
-//! argument of the request it sent gave that prefix, and names it when it rebuilds the error.
-//! An unreachable Store crosses as a status with no details, and its cause stays with the
-//! server. A create whose answer never reached the client is no `StoreError` the server can
-//! hold, so it has no status here.
+//! reached, read or written. A `NoMessage` crosses with its prefix and the id argument that held
+//! it; one whose argument is unspecified or unknown is unreadable details, so it reads as a Store
+//! that could not be reached, read or written too.
+//! An unreachable Store crosses as an Unavailable status with no details, and its cause stays
+//! with the server; gRPC reads that code as one to retry, so a client may send the call again
+//! before it gives up. An unknown outcome is the client's own finding, a create that got no
+//! answer, or only Unavailable ones, until its retry limit passed; a server whose Store found
+//! one, such as a server that itself reaches its Store over gRPC, answers as for an unreachable
+//! Store, with the unknown outcome's message, and its client reads an unreachable Store.
+//! An answer that a caller decodes and then cannot read, a `FromWireError`, converts through
+//! `From` to a Store that could not be read, with the decode error as its cause. `store_error_from`
+//! does not use that conversion: a status whose details hold no usable `Failure` reads as a Store
+//! that could not be reached, read or written, with the status as its cause.
 
 use prost::Message as _;
-use snailbox::message::IdPrefix;
-use snailbox::store::{IdArgument, StoreError};
+use snailbox::store::StoreError;
 use tonic::{Code, Status};
 
+use crate::convert::{id_argument, parse, parse_each, FromWireError};
+use crate::v1;
 use crate::v1::store_failure::Failure;
 use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure};
 
 // Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
-// `From` impls. The matches inside them between `StoreError` and `Failure` stay matches too,
-// though `Failure` is this crate's: an `Unavailable` has no `Failure` and each arm also picks the
-// status code, and a `NoMessage` read back needs `argument_for`, which no impl can take.
+// `From` impls. The match in `status_from` from `StoreError` to `Failure` stays a match: an
+// `Unavailable` and an `OutcomeUnknown` have no `Failure`, and each arm also picks the status code.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
     let message = error.to_string();
     let (code, failure) = match error {
-        StoreError::NoMessage { prefix, .. } => (
+        StoreError::NoMessage { argument, prefix } => (
             Code::NotFound,
             Failure::NoMessage(NoMessage {
                 prefix: prefix.to_string(),
+                argument: v1::IdArgument::from(argument).into(),
             }),
         ),
         StoreError::SeveralMessages { prefix, ids } => (
@@ -51,7 +60,9 @@ pub fn status_from(error: StoreError) -> Status {
                 idempotency_key: key.to_string(),
             }),
         ),
-        StoreError::Unavailable { .. } => return Status::new(Code::Unavailable, message),
+        StoreError::Unavailable { .. } | StoreError::OutcomeUnknown { .. } => {
+            return Status::new(Code::Unavailable, message)
+        }
     };
     let details = StoreFailure {
         failure: Some(failure),
@@ -59,56 +70,62 @@ pub fn status_from(error: StoreError) -> Status {
     Status::with_details(code, message, details.encode_to_vec().into())
 }
 
-/// The `StoreError` a client reads from a failed call's `status`. A `NoMessage` takes its
-/// argument from `argument_for`, given the prefix no Message matched: the argument of the
-/// client's own request that gave that prefix.
-pub fn store_error_from(
-    status: Status,
-    argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
-) -> StoreError {
-    match rebuilt(&status, argument_for) {
-        Some(error) => error,
-        None => StoreError::Unavailable {
-            cause: Box::new(status),
-        },
+/// The `StoreError` a client reads from a failed call's `status`.
+pub fn store_error_from(status: Status) -> StoreError {
+    let read = StoreFailure::decode(status.details())
+        .ok()
+        .and_then(|details| details.failure)
+        .and_then(|failure| StoreError::try_from(failure).ok());
+    read.unwrap_or_else(|| StoreError::Unavailable {
+        cause: Box::new(status),
+    })
+}
+
+/// How a client reads an answer it cannot decode: as `StoreError::Unavailable`, with the decode
+/// error as its cause, whatever the server did to send that answer.
+///
+/// Requests are the other direction and do not pass through here: a server that cannot decode a
+/// request is expected to answer INVALID_ARGUMENT. Nothing in this repo enforces that, as no
+/// server lives here.
+impl From<FromWireError> for StoreError {
+    fn from(cause: FromWireError) -> Self {
+        StoreError::Unavailable {
+            cause: Box::new(cause),
+        }
     }
 }
 
-/// The data-bearing failure `status` carries in its details, or `None` when they hold none
-/// this client can read.
-// A function rather than a `TryFrom<&Status>` impl, for the reasons in the note above
-// `status_from`.
-fn rebuilt(
-    status: &Status,
-    argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
-) -> Option<StoreError> {
-    let failure = StoreFailure::decode(status.details()).ok()?.failure?;
-    match failure {
-        Failure::NoMessage(NoMessage { prefix }) => {
-            let prefix = prefix.parse().ok()?;
-            Some(StoreError::NoMessage {
-                argument: argument_for(&prefix),
-                prefix,
-            })
-        }
-        Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => None,
-        Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
-            Some(StoreError::SeveralMessages {
-                prefix: prefix.parse().ok()?,
-                ids: ids
-                    .iter()
-                    .map(|id| id.parse().ok())
-                    .collect::<Option<_>>()?,
-            })
-        }
-        Failure::NoDelivery(NoDelivery { id, receiver }) => Some(StoreError::NoDelivery {
-            id: id.parse().ok()?,
-            receiver: receiver.parse().ok()?,
-        }),
-        Failure::KeyUsedForOtherContent(KeyUsedForOtherContent { idempotency_key }) => {
-            Some(StoreError::KeyUsedForOtherContent {
-                key: idempotency_key.parse().ok()?,
-            })
+/// The `StoreError` a `Failure` carries. A field that holds no core value fails with a
+/// `FromWireError` naming that field, and a SeveralMessages with no ids fails with
+/// `MissingField` naming `ids`; a NoMessage argument that is unspecified or outside the
+/// wire enum fails with `UnknownIdArgument` naming its number instead.
+impl TryFrom<Failure> for StoreError {
+    type Error = FromWireError;
+
+    fn try_from(failure: Failure) -> Result<Self, Self::Error> {
+        match failure {
+            Failure::NoMessage(NoMessage { prefix, argument }) => Ok(StoreError::NoMessage {
+                argument: id_argument(argument)?,
+                prefix: parse("prefix", &prefix)?,
+            }),
+            Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => {
+                Err(FromWireError::MissingField("ids"))
+            }
+            Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
+                Ok(StoreError::SeveralMessages {
+                    prefix: parse("prefix", &prefix)?,
+                    ids: parse_each("ids", &ids)?,
+                })
+            }
+            Failure::NoDelivery(NoDelivery { id, receiver }) => Ok(StoreError::NoDelivery {
+                id: parse("id", &id)?,
+                receiver: parse("receiver", &receiver)?,
+            }),
+            Failure::KeyUsedForOtherContent(KeyUsedForOtherContent { idempotency_key }) => {
+                Ok(StoreError::KeyUsedForOtherContent {
+                    key: idempotency_key.parse().map_err(FromWireError::InvalidKey)?,
+                })
+            }
         }
     }
 }

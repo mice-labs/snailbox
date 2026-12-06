@@ -13,10 +13,11 @@ use snailbox_proto::v1::store_client::StoreClient;
 use snailbox_proto::v1::store_failure::Failure;
 use snailbox_proto::v1::store_server::{Store, StoreServer};
 use snailbox_proto::v1::{
-    CreateRequest, CreateResponse, Delivery, DeliveryState, InboxEntry, InboxListRequest,
-    InboxListResponse, InboxMarkRequest, InboxMarkResponse, KeyUsedForOtherContent, LeftOut,
-    ListFilter, ListRequest, ListResponse, ListedMessage, NewMessage, NoDelivery, NoMessage,
-    SeveralMessages, ShowRequest, ShowResponse, ShownMessage, StoreFailure,
+    CreateRequest, CreateResponse, Delivery, DeliveryState, IdArgument, InboxEntry,
+    InboxListRequest, InboxListResponse, InboxMarkRequest, InboxMarkResponse,
+    KeyUsedForOtherContent, LeftOut, ListFilter, ListRequest, ListResponse, ListedMessage,
+    NewMessage, NoDelivery, NoMessage, SeveralMessages, ShowRequest, ShowResponse, ShownMessage,
+    StoreFailure,
 };
 use tonic::{Code, Request, Response, Status};
 
@@ -290,10 +291,11 @@ fn failure_received(failure: StoreFailure) -> StoreFailure {
 }
 
 #[test]
-fn no_message_crosses_with_the_prefix() {
+fn no_message_crosses_with_the_prefix_and_the_argument() {
     let failure = StoreFailure {
         failure: Some(Failure::NoMessage(NoMessage {
             prefix: "0b6f".to_owned(),
+            argument: IdArgument::Before.into(),
         })),
     };
 

@@ -75,8 +75,8 @@ fn names(texts: &[&str]) -> Receivers {
         .expect("each Receiver is named once")
 }
 
-fn send(
-    store: &mut dyn Store,
+fn send<S: Store>(
+    store: &mut S,
     sender: &str,
     receivers: &[&str],
     reply_to: Option<&MessageId>,
@@ -130,7 +130,7 @@ fn assert_no_message(error: StoreError, expected: fn(&IdArgument) -> bool, conte
     }
 }
 
-pub fn a_created_message_is_shown_in_full(store: &mut dyn Store) {
+pub fn a_created_message_is_shown_in_full<S: Store>(store: &mut S) {
     let id = store
         .create(&IdempotencyKey::random(), &lunch(None))
         .expect("the Message is stored");
@@ -150,7 +150,7 @@ pub fn a_created_message_is_shown_in_full(store: &mut dyn Store) {
     assert_eq!(deliveries, [("bob", "unread"), ("carol", "unread")]);
 }
 
-pub fn a_message_is_shown_by_a_prefix_of_its_id(store: &mut dyn Store) {
+pub fn a_message_is_shown_by_a_prefix_of_its_id<S: Store>(store: &mut S) {
     let id = send(store, "alice", &["bob"], None);
     let short = id.to_string()[..8].to_owned();
 
@@ -159,7 +159,7 @@ pub fn a_message_is_shown_by_a_prefix_of_its_id(store: &mut dyn Store) {
     assert_eq!(shown.id.to_string(), id.to_string());
 }
 
-pub fn a_reply_shows_the_message_it_replies_to(store: &mut dyn Store) {
+pub fn a_reply_shows_the_message_it_replies_to<S: Store>(store: &mut S) {
     let parent = send(store, "alice", &["bob"], None);
     let reply = send(store, "bob", &["alice"], Some(&parent));
 
@@ -173,7 +173,7 @@ pub fn a_reply_shows_the_message_it_replies_to(store: &mut dyn Store) {
     );
 }
 
-pub fn a_reply_to_no_message_is_refused(store: &mut dyn Store) {
+pub fn a_reply_to_no_message_is_refused<S: Store>(store: &mut S) {
     let new = NewMessage {
         sender: name("alice"),
         receivers: vec![name("bob")]
@@ -191,7 +191,7 @@ pub fn a_reply_to_no_message_is_refused(store: &mut dyn Store) {
     assert_no_message(error, |a| matches!(a, IdArgument::ReplyTo), "create");
 }
 
-pub fn showing_an_id_no_message_starts_with_is_refused(store: &mut dyn Store) {
+pub fn showing_an_id_no_message_starts_with_is_refused<S: Store>(store: &mut S) {
     send(store, "alice", &["bob"], None);
     // A UUID has no `z`, so no id starts with it.
     let error = store
@@ -204,7 +204,7 @@ pub fn showing_an_id_no_message_starts_with_is_refused(store: &mut dyn Store) {
 /// Stores 17 Messages to alice's receiver bob and returns a first hex digit that several of their
 /// ids start with, as a prefix, with the ids that do. An id starts with one of 16 hex digits, so
 /// among 17 Messages two share the first.
-fn a_prefix_several_messages_start_with(store: &mut dyn Store) -> (IdPrefix, Vec<String>) {
+fn a_prefix_several_messages_start_with<S: Store>(store: &mut S) -> (IdPrefix, Vec<String>) {
     let stored: Vec<MessageId> = (0..17)
         .map(|_| send(store, "alice", &["bob"], None))
         .collect();
@@ -237,7 +237,7 @@ fn assert_several_messages(error: StoreError, expected: &[String]) {
     assert_eq!(listed, expected);
 }
 
-pub fn showing_a_prefix_several_messages_start_with_is_refused(store: &mut dyn Store) {
+pub fn showing_a_prefix_several_messages_start_with_is_refused<S: Store>(store: &mut S) {
     let (shared, expected) = a_prefix_several_messages_start_with(store);
 
     let error = store.show(&shared).expect_err("the prefix is shared");
@@ -245,7 +245,7 @@ pub fn showing_a_prefix_several_messages_start_with_is_refused(store: &mut dyn S
     assert_several_messages(error, &expected);
 }
 
-pub fn list_refuses_a_filter_prefix_several_messages_start_with(store: &mut dyn Store) {
+pub fn list_refuses_a_filter_prefix_several_messages_start_with<S: Store>(store: &mut S) {
     let (shared, expected) = a_prefix_several_messages_start_with(store);
     let setters: [fn(&mut ListFilter, IdPrefix); 5] = [
         |f, p| f.after = Some(p),
@@ -265,8 +265,8 @@ pub fn list_refuses_a_filter_prefix_several_messages_start_with(store: &mut dyn 
     }
 }
 
-pub fn inbox_mark_refuses_a_prefix_several_messages_start_with_and_marks_none(
-    store: &mut dyn Store,
+pub fn inbox_mark_refuses_a_prefix_several_messages_start_with_and_marks_none<S: Store>(
+    store: &mut S,
 ) {
     let (shared, expected) = a_prefix_several_messages_start_with(store);
     let bob = name("bob");
@@ -277,14 +277,14 @@ pub fn inbox_mark_refuses_a_prefix_several_messages_start_with_and_marks_none(
         .expect_err("the prefix is shared");
 
     assert_several_messages(error, &expected);
-    let listing = (&*store as &dyn Store)
+    let listing = store
         .inbox(&bob)
         .list(&[DeliveryState::Unread], &unfiltered(limit("50")))
         .expect("the Inbox lists");
     assert_eq!(listing.entries.len(), 17);
 }
 
-pub fn list_returns_messages_oldest_first(store: &mut dyn Store) {
+pub fn list_returns_messages_oldest_first<S: Store>(store: &mut S) {
     let first = send(store, "alice", &["bob"], None);
     let second = send(store, "bob", &["alice"], None);
     let third = send(store, "alice", &["bob"], None);
@@ -297,7 +297,7 @@ pub fn list_returns_messages_oldest_first(store: &mut dyn Store) {
     assert!(listing.left_out.is_none());
 }
 
-pub fn list_narrows_by_receiver_and_sender(store: &mut dyn Store) {
+pub fn list_narrows_by_receiver_and_sender<S: Store>(store: &mut S) {
     let to_bob = send(store, "alice", &["bob"], None);
     let to_carol = send(store, "alice", &["carol"], None);
     let from_dave = send(store, "dave", &["bob", "carol"], None);
@@ -313,7 +313,7 @@ pub fn list_narrows_by_receiver_and_sender(store: &mut dyn Store) {
     assert_eq!(ids(&from.entries), id_texts(&[&to_bob, &to_carol]));
 }
 
-pub fn list_keeps_the_newest_up_to_its_limit(store: &mut dyn Store) {
+pub fn list_keeps_the_newest_up_to_its_limit<S: Store>(store: &mut S) {
     let sent: Vec<MessageId> = (0..5)
         .map(|_| send(store, "alice", &["bob"], None))
         .collect();
@@ -329,7 +329,7 @@ pub fn list_keeps_the_newest_up_to_its_limit(store: &mut dyn Store) {
     assert_eq!(listing.left_out.expect("two were left out").count, 2);
 }
 
-pub fn list_pages_forward_from_after(store: &mut dyn Store) {
+pub fn list_pages_forward_from_after<S: Store>(store: &mut S) {
     let sent: Vec<MessageId> = (0..5)
         .map(|_| send(store, "alice", &["bob"], None))
         .collect();
@@ -342,7 +342,7 @@ pub fn list_pages_forward_from_after(store: &mut dyn Store) {
     assert_eq!(listing.left_out.expect("two were left out").count, 2);
 }
 
-pub fn list_refuses_a_filter_prefix_no_message_starts_with(store: &mut dyn Store) {
+pub fn list_refuses_a_filter_prefix_no_message_starts_with<S: Store>(store: &mut S) {
     send(store, "alice", &["bob"], None);
     type Set = fn(&mut ListFilter, IdPrefix);
     type Is = fn(&IdArgument) -> bool;
@@ -378,13 +378,13 @@ pub fn list_refuses_a_filter_prefix_no_message_starts_with(store: &mut dyn Store
     }
 }
 
-pub fn inbox_list_returns_the_receivers_deliveries_with_their_state(store: &mut dyn Store) {
+pub fn inbox_list_returns_the_receivers_deliveries_with_their_state<S: Store>(store: &mut S) {
     let to_bob = send(store, "alice", &["bob"], None);
     send(store, "alice", &["carol"], None);
     let to_both = send(store, "alice", &["carol", "bob"], None);
     let bob = name("bob");
 
-    let listing = (&*store as &dyn Store)
+    let listing = store
         .inbox(&bob)
         .list(&[], &unfiltered(Limit::default()))
         .expect("the Inbox lists");
@@ -396,7 +396,7 @@ pub fn inbox_list_returns_the_receivers_deliveries_with_their_state(store: &mut 
     }
 }
 
-pub fn inbox_list_passes_over_states_not_asked_for(store: &mut dyn Store) {
+pub fn inbox_list_passes_over_states_not_asked_for<S: Store>(store: &mut S) {
     let first = send(store, "alice", &["bob"], None);
     let second = send(store, "alice", &["bob"], None);
     let third = send(store, "alice", &["bob"], None);
@@ -411,7 +411,7 @@ pub fn inbox_list_passes_over_states_not_asked_for(store: &mut dyn Store) {
         .expect("the Delivery is marked");
 
     let list = |states: &[DeliveryState], limit: Limit| {
-        (&*store as &dyn Store)
+        store
             .inbox(&bob)
             .list(states, &unfiltered(limit))
             .expect("the Inbox lists")
@@ -431,7 +431,7 @@ pub fn inbox_list_passes_over_states_not_asked_for(store: &mut dyn Store) {
     assert!(limited.left_out.is_none());
 }
 
-pub fn inbox_mark_sets_the_state_of_each_delivery(store: &mut dyn Store) {
+pub fn inbox_mark_sets_the_state_of_each_delivery<S: Store>(store: &mut S) {
     let first = send(store, "alice", &["bob", "carol"], None);
     let second = send(store, "alice", &["bob"], None);
     let bob = name("bob");
@@ -453,14 +453,14 @@ pub fn inbox_mark_sets_the_state_of_each_delivery(store: &mut dyn Store) {
         .map(|delivery| (delivery.receiver.as_str(), delivery.state.as_str()))
         .collect();
     assert_eq!(states, [("bob", "archived"), ("carol", "unread")]);
-    let listing = (&*store as &dyn Store)
+    let listing = store
         .inbox(&bob)
         .list(&[DeliveryState::Archived], &unfiltered(Limit::default()))
         .expect("the Inbox lists");
     assert_eq!(ids(&listing.entries), id_texts(&[&first, &second]));
 }
 
-pub fn inbox_mark_refuses_a_prefix_no_message_starts_with_and_marks_none(store: &mut dyn Store) {
+pub fn inbox_mark_refuses_a_prefix_no_message_starts_with_and_marks_none<S: Store>(store: &mut S) {
     let id = send(store, "alice", &["bob"], None);
     let bob = name("bob");
 
@@ -474,7 +474,7 @@ pub fn inbox_mark_refuses_a_prefix_no_message_starts_with_and_marks_none(store: 
     assert_eq!(shown.per_receiver[0].state.as_str(), "unread");
 }
 
-pub fn inbox_mark_refuses_a_message_with_no_delivery_and_marks_none(store: &mut dyn Store) {
+pub fn inbox_mark_refuses_a_message_with_no_delivery_and_marks_none<S: Store>(store: &mut S) {
     let to_bob = send(store, "alice", &["bob"], None);
     let to_carol = send(store, "alice", &["carol"], None);
     let bob = name("bob");
@@ -513,15 +513,15 @@ fn lunch(reply_to: Option<&MessageId>) -> NewMessage {
     }
 }
 
-fn stored_ids(store: &dyn Store) -> Vec<String> {
+fn stored_ids<S: Store>(store: &S) -> Vec<String> {
     ids(&store
         .list(None, &unfiltered(Limit::default()))
         .expect("the Store lists")
         .entries)
 }
 
-pub fn creating_again_with_the_same_key_and_content_gives_the_stored_id_and_stores_one(
-    store: &mut dyn Store,
+pub fn creating_again_with_the_same_key_and_content_gives_the_stored_id_and_stores_one<S: Store>(
+    store: &mut S,
 ) {
     let parent = send(store, "dave", &["alice"], None);
     let first = store
@@ -536,8 +536,8 @@ pub fn creating_again_with_the_same_key_and_content_gives_the_stored_id_and_stor
     assert_eq!(stored_ids(store), id_texts(&[&parent, &first]));
 }
 
-pub fn creating_with_a_key_kept_for_other_content_is_refused_and_stores_nothing(
-    store: &mut dyn Store,
+pub fn creating_with_a_key_kept_for_other_content_is_refused_and_stores_nothing<S: Store>(
+    store: &mut S,
 ) {
     let parent = send(store, "dave", &["alice"], None);
     let other_parent = send(store, "dave", &["alice"], None);
@@ -579,7 +579,7 @@ pub fn creating_with_a_key_kept_for_other_content_is_refused_and_stores_nothing(
     );
 }
 
-pub fn the_same_content_under_two_keys_is_stored_twice(store: &mut dyn Store) {
+pub fn the_same_content_under_two_keys_is_stored_twice<S: Store>(store: &mut S) {
     let first = store
         .create(&key("k-1"), &lunch(None))
         .expect("the Message is stored");
