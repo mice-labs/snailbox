@@ -17,16 +17,15 @@ use prost::Message as _;
 use snailbox::store::StoreError;
 use tonic::{Code, Status};
 
-use crate::convert::{id_argument, FromWireError};
+use crate::convert::{id_argument, parse, parse_each, FromWireError};
 use crate::v1;
 use crate::v1::store_failure::Failure;
 use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure};
 
 // Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
-// `From` impls. The matches inside them between `StoreError` and `Failure` stay matches too,
-// though `Failure` is this crate's: an `Unavailable` has no `Failure` and each arm also picks the
-// status code.
+// `From` impls. The match in `status_from` from `StoreError` to `Failure` stays a match: an
+// `Unavailable` has no `Failure`, and each arm also picks the status code.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
@@ -71,12 +70,13 @@ pub fn status_from(error: StoreError) -> Status {
 
 /// The `StoreError` a client reads from a failed call's `status`.
 pub fn store_error_from(status: Status) -> StoreError {
-    match rebuilt(&status) {
-        Some(error) => error,
-        None => StoreError::Unavailable {
-            cause: Box::new(status),
-        },
-    }
+    let read = StoreFailure::decode(status.details())
+        .ok()
+        .and_then(|details| details.failure)
+        .and_then(|failure| StoreError::try_from(failure).ok());
+    read.unwrap_or_else(|| StoreError::Unavailable {
+        cause: Box::new(status),
+    })
 }
 
 /// How a client reads an answer it cannot decode: as `StoreError::Unavailable`, with the decode
@@ -93,35 +93,35 @@ impl From<FromWireError> for StoreError {
     }
 }
 
-/// The data-bearing failure `status` carries in its details, or `None` when they hold none
-/// this client can read.
-// A function rather than a `TryFrom<&Status>` impl, for the reasons in the note above
-// `status_from`.
-fn rebuilt(status: &Status) -> Option<StoreError> {
-    let failure = StoreFailure::decode(status.details()).ok()?.failure?;
-    match failure {
-        Failure::NoMessage(NoMessage { prefix, argument }) => Some(StoreError::NoMessage {
-            argument: id_argument(argument).ok()?,
-            prefix: prefix.parse().ok()?,
-        }),
-        Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => None,
-        Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
-            Some(StoreError::SeveralMessages {
-                prefix: prefix.parse().ok()?,
-                ids: ids
-                    .iter()
-                    .map(|id| id.parse().ok())
-                    .collect::<Option<_>>()?,
-            })
-        }
-        Failure::NoDelivery(NoDelivery { id, receiver }) => Some(StoreError::NoDelivery {
-            id: id.parse().ok()?,
-            receiver: receiver.parse().ok()?,
-        }),
-        Failure::KeyUsedForOtherContent(KeyUsedForOtherContent { idempotency_key }) => {
-            Some(StoreError::KeyUsedForOtherContent {
-                key: idempotency_key.parse().ok()?,
-            })
+/// The `StoreError` a `Failure` carries, or the `FromWireError` naming the field that holds no
+/// core value.
+impl TryFrom<Failure> for StoreError {
+    type Error = FromWireError;
+
+    fn try_from(failure: Failure) -> Result<Self, Self::Error> {
+        match failure {
+            Failure::NoMessage(NoMessage { prefix, argument }) => Ok(StoreError::NoMessage {
+                argument: id_argument(argument)?,
+                prefix: parse("prefix", &prefix)?,
+            }),
+            Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => {
+                Err(FromWireError::MissingField("ids"))
+            }
+            Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
+                Ok(StoreError::SeveralMessages {
+                    prefix: parse("prefix", &prefix)?,
+                    ids: parse_each("ids", &ids)?,
+                })
+            }
+            Failure::NoDelivery(NoDelivery { id, receiver }) => Ok(StoreError::NoDelivery {
+                id: parse("id", &id)?,
+                receiver: parse("receiver", &receiver)?,
+            }),
+            Failure::KeyUsedForOtherContent(KeyUsedForOtherContent { idempotency_key }) => {
+                Ok(StoreError::KeyUsedForOtherContent {
+                    key: idempotency_key.parse().map_err(FromWireError::InvalidKey)?,
+                })
+            }
         }
     }
 }

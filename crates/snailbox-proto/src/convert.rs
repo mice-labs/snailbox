@@ -56,7 +56,7 @@ pub enum FromWireError {
 /// The core value `field` holds, parsed by the core type's `FromStr`.
 // A function: the error names `field`, which no `TryFrom` impl can take, and `T` is an uncovered
 // type parameter, so the orphan rule allows no `TryFrom<&str> for T` impl either.
-fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
+pub(crate) fn parse<T>(field: &'static str, text: &str) -> Result<T, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
 {
@@ -78,7 +78,7 @@ where
 /// Each core value the texts of `field` hold, in order.
 // A function: the error names `field`, which no `TryFrom` impl can take, and `[String]` and
 // `Vec<T>` are foreign whatever `T` is, so the orphan rule allows no impl between them either.
-fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
+pub(crate) fn parse_each<T>(field: &'static str, texts: &[String]) -> Result<Vec<T>, FromWireError>
 where
     T: std::str::FromStr<Err = InvalidValue>,
 {

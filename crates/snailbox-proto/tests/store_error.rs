@@ -323,3 +323,86 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
         );
     }
 }
+
+#[test]
+fn a_failure_with_one_broken_field_is_refused_naming_that_field() {
+    let cases = [
+        (
+            "an empty NoMessage prefix",
+            Failure::NoMessage(NoMessage {
+                prefix: String::new(),
+                argument: v1::IdArgument::Show.into(),
+            }),
+            "the prefix field holds no valid value",
+        ),
+        (
+            "an unspecified NoMessage argument",
+            Failure::NoMessage(NoMessage {
+                prefix: "0b6f".to_owned(),
+                argument: v1::IdArgument::Unspecified.into(),
+            }),
+            "0 is not an id argument",
+        ),
+        (
+            "a NoMessage argument outside the wire enum",
+            Failure::NoMessage(NoMessage {
+                prefix: "0b6f".to_owned(),
+                argument: UNKNOWN_ARGUMENT_NUMBER,
+            }),
+            "99 is not an id argument",
+        ),
+        (
+            "a SeveralMessages with no ids",
+            Failure::SeveralMessages(SeveralMessages {
+                prefix: "0b".to_owned(),
+                ids: Vec::new(),
+            }),
+            "the ids field is missing",
+        ),
+        (
+            "a SeveralMessages with a blank prefix",
+            Failure::SeveralMessages(SeveralMessages {
+                prefix: String::new(),
+                ids: vec![STORED_ID.to_owned()],
+            }),
+            "the prefix field holds no valid value",
+        ),
+        (
+            "a SeveralMessages with an id that is not a UUID",
+            Failure::SeveralMessages(SeveralMessages {
+                prefix: "0b".to_owned(),
+                ids: vec![STORED_ID.to_owned(), "0b-not-a-uuid".to_owned()],
+            }),
+            "the ids field holds no valid value",
+        ),
+        (
+            "a NoDelivery whose id is not a UUID",
+            Failure::NoDelivery(NoDelivery {
+                id: "0b-not-a-uuid".to_owned(),
+                receiver: "dave".to_owned(),
+            }),
+            "the id field holds no valid value",
+        ),
+        (
+            "a NoDelivery with a blank Receiver",
+            Failure::NoDelivery(NoDelivery {
+                id: STORED_ID.to_owned(),
+                receiver: " ".to_owned(),
+            }),
+            "the receiver field holds no valid value",
+        ),
+        (
+            "a KeyUsedForOtherContent with a blank Idempotency key",
+            Failure::KeyUsedForOtherContent(KeyUsedForOtherContent {
+                idempotency_key: String::new(),
+            }),
+            "the idempotency_key field holds no valid Idempotency key",
+        ),
+    ];
+
+    for (case, failure, message) in cases {
+        let error = StoreError::try_from(failure).expect_err(case);
+
+        assert_eq!(error.to_string(), message, "{case}");
+    }
+}
