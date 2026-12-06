@@ -222,8 +222,8 @@ fn an_unknown_outcome_crosses_with_its_message_and_comes_back_unavailable() {
     assert_eq!(status.code(), Code::Unavailable);
     assert_eq!(
         status.message(),
-        "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
-         is unknown"
+        "the Store gave no usable answer (none, only UNAVAILABLE ones, or one that could not be \
+         read), so whether the Message was stored is unknown"
     );
     assert!(status.details().is_empty(), "no details: {status:?}");
     assert!(matches!(

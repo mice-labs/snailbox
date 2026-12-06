@@ -1,8 +1,10 @@
-//! When the scripted snailbox.v1 service answers with nothing the RPC Store can read, the call
-//! fails as `StoreError::Unavailable`: the service answers with a value that is no core value,
-//! or fails the call with an internal status. Each call crosses a real connection to
-//! 127.0.0.1. A call that gets no answer at all, or an Unavailable status, is sent again; those
-//! are in `retry.rs`.
+//! When the scripted snailbox.v1 service answers with a value the RPC Store cannot decode (a
+//! missing field, an id that is no UUID), the call fails as `StoreError::Unavailable`, except a
+//! `create`, which fails as `StoreError::OutcomeUnknown` because the Message may have been
+//! stored. `inbox_mark` has no answer to decode, so no test here answers it with an undecodable
+//! value. Each call crosses a real connection to 127.0.0.1. A failed status is not an answer to
+//! decode: internal statuses are in `internal_status.rs`, and a call that gets no answer at all, or
+//! an Unavailable status, is sent again; those are in `retry.rs`.
 
 mod common;
 
@@ -31,7 +33,7 @@ fn a_show_answered_with_no_message_fails_as_unavailable() {
 }
 
 #[test]
-fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_unavailable() {
+fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_outcome_unknown() {
     let service = ScriptedService::start();
     service.answer_create(Ok(v1::CreateResponse {
         id: "not a uuid".to_owned(),
@@ -41,7 +43,10 @@ fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_unavailable() {
         .create(&key("retry-1"), &new_message())
         .expect_err("an id that is no UUID cannot be read");
 
-    assert_eq!(cause_of(error), "the id field holds no valid value");
+    let StoreError::OutcomeUnknown { cause } = error else {
+        panic!("the call failed as {error:?}, not as OutcomeUnknown");
+    };
+    assert_eq!(cause.to_string(), "the id field holds no valid value");
 }
 
 fn listed_message_with_no_created_at() -> v1::ListedMessage {
@@ -54,21 +59,6 @@ fn listed_message_with_no_created_at() -> v1::ListedMessage {
         parent: None,
         created_at: None,
     }
-}
-
-#[test]
-fn an_inbox_list_the_service_failed_with_an_internal_status_fails_as_unavailable() {
-    let service = ScriptedService::start();
-    service.answer_inbox_list(Err(tonic::Status::internal("boom")));
-
-    let error = store_of(&service)
-        .inbox_list(&name("bob"), &[], &no_filter())
-        .expect_err("the service failed the InboxList");
-
-    assert!(
-        matches!(error, StoreError::Unavailable { .. }),
-        "the call failed as {error:?}, not as Unavailable"
-    );
 }
 
 #[test]

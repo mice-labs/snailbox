@@ -96,12 +96,13 @@ Message's id: no other command takes it, and `show`, `list` and `inbox list` nev
 clap refuses a blank `--key` with exit status 2 and stores nothing.
 
 Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, or
-with only `UNAVAILABLE` answers, so that whether the Message was stored is unknown. It then
-exits 1 and says so on standard error, and the message gives the causes of the last attempt
-that ended, or of the retry limit's own timeout when none had ended before it cut one short
-(such as a refused connection, a TLS error, an `UNAVAILABLE` status or a timeout), then the
-rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the key it used, the one
-given with `--key` or the random one. The rerun stores the Message at most
+with only `UNAVAILABLE` answers, or with an answer it cannot read, so that whether the Message
+was stored is unknown. It then exits 1 and says so on standard error, and the message gives the
+causes of the last attempt that ended, or of the retry limit's own timeout when none had ended
+before it cut one short (such as a refused connection, a TLS error, an `UNAVAILABLE` status or a
+timeout), or the decode error of an answer that arrived but could not be read, which is never
+retried. Then comes the rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the
+key it used, the one given with `--key` or the random one. The rerun stores the Message at most
 once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
 read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from
 the refusal of a key already used for other content, that hint is the only place `create` shows a
@@ -173,8 +174,9 @@ keeps the Store, and the command reaches it over gRPC, sending no credentials; a
 address is reached over TLS, trusting only the webpki root certificates, so a server whose
 certificate none of them signs (self-signed, or from a private CA) cannot be reached, and no
 setting adds a CA. Any other value is a folder path, so `./https:/x` names a folder. When the
-server answers, a command run against an address leaves the working folder alone and prints
-what it prints against a folder. When no answer arrives (any transport failure before the
+server answers with something the command can read, a command run against an address leaves
+the working folder alone and prints what it prints against a folder; an answer it cannot read
+fails the command (see below). When no answer arrives (any transport failure before the
 server answers, such as a refused or dropped connection or a failed TLS handshake, or an attempt
 left unanswered for 10 seconds), or the answer is an `UNAVAILABLE` status, from the server or a
 proxy or load balancer before it, as gRPC's retry design reads that code, the command sends the
@@ -183,9 +185,12 @@ seconds, plus a random part of up to that delay again, for about 30 seconds in a
 command given a folder waits for SQLite's write lock; an attempt or wait still running then is
 cut short. If every attempt by then went unanswered or answered `UNAVAILABLE`, it exits 1 with
 an error on standard error: `create` says its outcome is unknown and shows the `--key` rerun
-(see `create` above), and every other command says it could not reach the Store. A `create`
-resends the same Idempotency key each time. Any other error the server answers with ends the
-command at once, with no retry. No setting changes these times.
+(see `create` above), and every other command says it could not reach the Store. An answer that
+arrives but cannot be decoded fails at once, with no retry: a `create` says its outcome is
+unknown as above, and every other command prints the decode error alone after `snailbox: `
+(`show` given an answer with no message prints `snailbox: the message field is missing`). A
+`create` resends the same Idempotency key each time. Any other error the server answers with ends
+the command at once, with no retry. No setting changes these times.
 Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.
 With no address, the Store is kept in a SQLite database file in the folder `SNAILBOX_STORE`
 names when it is set, else `$XDG_DATA_HOME/snailbox/` when that is set, else

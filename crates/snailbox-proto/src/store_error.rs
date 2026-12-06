@@ -7,9 +7,10 @@
 //! An unreachable Store crosses as an Unavailable status with no details, and its cause stays
 //! with the server; gRPC reads that code as one to retry, so a client may send the call again
 //! before it gives up. An unknown outcome is the client's own finding, a create that got no
-//! answer, or only Unavailable ones, until its retry limit passed; a server whose Store found
-//! one, such as a server that itself reaches its Store over gRPC, answers as for an unreachable
-//! Store, with the unknown outcome's message, and its client reads an unreachable Store.
+//! answer, or only Unavailable ones, until its retry limit passed, or whose answer arrived but
+//! could not be decoded; a server whose Store found one, such as a server that itself reaches its
+//! Store over gRPC, answers as for an unreachable Store, with the unknown outcome's message, and
+//! its client reads an unreachable Store.
 //! An answer that a caller decodes and then cannot read, a `FromWireError`, converts through
 //! `From` to a Store that could not be read, with the decode error as its cause. `store_error_from`
 //! does not use that conversion: a status whose details hold no usable `Failure` reads as a Store
@@ -81,8 +82,10 @@ pub fn store_error_from(status: Status) -> StoreError {
     })
 }
 
-/// How a client reads an answer it cannot decode: as `StoreError::Unavailable`, with the decode
-/// error as its cause, whatever the server did to send that answer.
+/// `?` applies this conversion to an answer a client cannot decode: `StoreError::Unavailable`, with
+/// the decode error as its cause, whatever the server did to send that answer. The RPC Store's
+/// `create` does not take this default: it maps the decode error to
+/// `StoreError::OutcomeUnknown`, because the Message may have been stored.
 ///
 /// Requests are the other direction and do not pass through here: a server that cannot decode a
 /// request is expected to answer INVALID_ARGUMENT. Nothing in this repo enforces that, as no

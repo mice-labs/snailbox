@@ -14,6 +14,7 @@ use snailbox::message::{
     DeliveryState, IdPrefix, InboxEntry, MessageId, Name, NewMessage, ShownMessage,
 };
 use snailbox::store::{ListFilter, Store, StoreError};
+use snailbox_proto::convert::FromWireError;
 use snailbox_proto::store_error::store_error_from;
 use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
@@ -30,7 +31,8 @@ use retry::StayedUnavailable;
 /// is sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When
 /// the retry limit passes that way, `create` fails as `StoreError::OutcomeUnknown` and every
 /// other operation as `StoreError::Unavailable`. Any other answer ends the call, an error status
-/// included. An answer that holds no core value fails as `StoreError::Unavailable`.
+/// included. An answer that holds no core value fails as `StoreError::Unavailable`, except a
+/// `create`'s, which fails as `StoreError::OutcomeUnknown` because the Message may be stored.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
@@ -144,7 +146,13 @@ impl Store for RpcStore {
                 cause: Box::new(stayed_unavailable),
             })?
             .map_err(store_error_from)?;
-        Ok(response.into_inner().try_into()?)
+        // An answer that arrived but cannot be read may still report a stored Message.
+        response
+            .into_inner()
+            .try_into()
+            .map_err(|cause: FromWireError| StoreError::OutcomeUnknown {
+                cause: Box::new(cause),
+            })
     }
 
     fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage, StoreError> {

@@ -85,10 +85,10 @@ command, and is never shown with the Message.
 _Avoid_: nonce, request id, token, Message id (for the key)
 
 **Unknown outcome**:
-How a create ends when no answer came from the Store, or only `UNAVAILABLE` ones that a proxy
-may have sent after forwarding it, so whether it stored the Message cannot be told. Creating
-again with the same Idempotency key stores the Message at most once. The code calls it
-`OutcomeUnknown`, a variant of `StoreError`.
+How a create ends when no answer came from the Store, only `UNAVAILABLE` ones that a proxy
+may have sent after forwarding it, or an answer that could not be read, so whether it stored
+the Message cannot be told. Creating again with the same Idempotency key stores the Message at
+most once. The code calls it `OutcomeUnknown`, a variant of `StoreError`.
 _Avoid_: timeout, lost create, failed create
 
 **Limit**:
