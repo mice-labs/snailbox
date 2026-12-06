@@ -15,6 +15,7 @@ use snailbox::message::IdPrefix;
 use snailbox::store::{IdArgument, StoreError};
 use tonic::{Code, Status};
 
+use crate::convert::FromWireError;
 use crate::v1::store_failure::Failure;
 use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure};
 
@@ -76,6 +77,16 @@ pub fn store_error_from(
         None => StoreError::Unavailable {
             cause: Box::new(status),
         },
+    }
+}
+
+/// How a client reads a server's answer it cannot decode, as a Store that could not be read. A
+/// server decoding a request answers INVALID_ARGUMENT instead and never goes through StoreError.
+impl From<FromWireError> for StoreError {
+    fn from(cause: FromWireError) -> Self {
+        StoreError::Unavailable {
+            cause: Box::new(cause),
+        }
     }
 }
 

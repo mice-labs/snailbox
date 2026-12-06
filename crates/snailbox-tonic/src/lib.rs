@@ -14,7 +14,6 @@ use snailbox::message::{
     DeliveryState, IdPrefix, InboxEntry, MessageId, Name, NewMessage, ShownMessage,
 };
 use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
-use snailbox_proto::convert::FromWireError;
 use snailbox_proto::store_error::store_error_from;
 use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
@@ -119,14 +118,15 @@ impl RpcStore {
     }
 }
 
-/// The core value of an answer the server sent, or `Unavailable` when the answer holds none: a
-/// Store whose answers cannot be read is one that cannot be read.
-// A function: `Result<T, FromWireError>` and `Result<T, StoreError>` are both foreign, so the
-// orphan rule allows no impl.
-fn read_answer<T>(answer: Result<T, FromWireError>) -> Result<T, StoreError> {
-    answer.map_err(|cause| StoreError::Unavailable {
-        cause: Box::new(cause),
-    })
+/// Why `create` got no answer at the retry limit: its outcome is unknown.
+struct CreateUnanswered(StayedUnavailable);
+
+impl From<CreateUnanswered> for StoreError {
+    fn from(CreateUnanswered(stayed_unavailable): CreateUnanswered) -> Self {
+        StoreError::OutcomeUnknown {
+            cause: Box::new(stayed_unavailable),
+        }
+    }
 }
 
 /// Why an operation other than `create` failed at the retry limit: the message the caller
@@ -135,10 +135,11 @@ fn read_answer<T>(answer: Result<T, FromWireError>) -> Result<T, StoreError> {
 #[error("could not reach the Store")]
 struct CouldNotReach(#[source] StayedUnavailable);
 
-/// A Store that could not be reached, for an operation other than `create`.
-fn unreachable(stayed_unavailable: StayedUnavailable) -> StoreError {
-    StoreError::Unavailable {
-        cause: Box::new(CouldNotReach(stayed_unavailable)),
+impl From<CouldNotReach> for StoreError {
+    fn from(cause: CouldNotReach) -> Self {
+        StoreError::Unavailable {
+            cause: Box::new(cause),
+        }
     }
 }
 
@@ -150,11 +151,9 @@ impl Store for RpcStore {
                 let request = request.clone();
                 async move { client.create(request).await }
             })
-            .map_err(|stayed_unavailable| StoreError::OutcomeUnknown {
-                cause: Box::new(stayed_unavailable),
-            })?
+            .map_err(CreateUnanswered)?
             .map_err(|status| store_error_from(status, |_| IdArgument::ReplyTo))?;
-        read_answer(response.into_inner().try_into())
+        Ok(response.into_inner().try_into()?)
     }
 
     fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage, StoreError> {
@@ -164,9 +163,9 @@ impl Store for RpcStore {
                 let request = request.clone();
                 async move { client.show(request).await }
             })
-            .map_err(unreachable)?
+            .map_err(CouldNotReach)?
             .map_err(|status| store_error_from(status, |_| IdArgument::Show))?;
-        read_answer(response.into_inner().try_into())
+        Ok(response.into_inner().try_into()?)
     }
 
     fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing, StoreError> {
@@ -176,9 +175,9 @@ impl Store for RpcStore {
                 let request = request.clone();
                 async move { client.list(request).await }
             })
-            .map_err(unreachable)?
+            .map_err(CouldNotReach)?
             .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
-        read_answer(response.into_inner().try_into())
+        Ok(response.into_inner().try_into()?)
     }
 
     fn inbox_list(
@@ -193,9 +192,9 @@ impl Store for RpcStore {
                 let request = request.clone();
                 async move { client.inbox_list(request).await }
             })
-            .map_err(unreachable)?
+            .map_err(CouldNotReach)?
             .map_err(|status| store_error_from(status, |prefix| filter_argument(filter, prefix)))?;
-        read_answer(response.into_inner().try_into())
+        Ok(response.into_inner().try_into()?)
     }
 
     fn inbox_mark(
@@ -209,7 +208,7 @@ impl Store for RpcStore {
             let request = request.clone();
             async move { client.inbox_mark(request).await }
         })
-        .map_err(unreachable)?
+        .map_err(CouldNotReach)?
         .map_err(|status| store_error_from(status, |_| IdArgument::Mark))?;
         Ok(())
     }
