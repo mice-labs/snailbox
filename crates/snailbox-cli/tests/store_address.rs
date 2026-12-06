@@ -15,7 +15,7 @@
 //! outcome-unknown text, the decode cause and the rerun, and that the create is sent once. A
 //! `show` answered with no message pins what a non-create command prints for an answer it cannot
 //! read, and that it is sent once. An `inbox archive` against the scripted service prints nothing
-//! and sends one InboxMark carrying the receiver, the archived state and the ids as given.
+//! and sends one InboxMark carrying the receiver, the archived state and the id prefixes as given.
 
 mod common;
 
@@ -300,7 +300,7 @@ fn inbox_list_against_an_http_address_prints_the_entries_the_server_answered() {
 }
 
 #[test]
-fn inbox_archive_against_an_http_address_sends_the_mark_the_server_answered() {
+fn inbox_archive_against_an_http_address_sends_one_mark_and_prints_nothing() {
     let service = ScriptedService::start();
     service.answer_inbox_mark(Ok(v1::InboxMarkResponse {}));
     let scratch = TempFolder::new("address-inbox-mark");
