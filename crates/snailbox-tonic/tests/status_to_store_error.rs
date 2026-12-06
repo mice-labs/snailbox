@@ -105,18 +105,27 @@ fn list_whose_after_and_before_hold_the_same_prefix_names_the_argument_the_serve
 
 #[test]
 fn inbox_list_with_a_prefix_no_message_starts_with_names_the_argument_the_server_named() {
-    let service = ScriptedService::start();
-    service.answer_inbox_list(Err(no_message_status(IdArgument::Downthread, "7c")));
+    let named_arguments = [
+        IdArgument::After,
+        IdArgument::Before,
+        IdArgument::Upthread,
+        IdArgument::Downthread,
+        IdArgument::Thread,
+    ];
+    for named in named_arguments {
+        let service = ScriptedService::start();
+        service.answer_inbox_list(Err(no_message_status(named, "7c")));
 
-    let error = store_of(&service)
-        .inbox_list(
-            &name("bob"),
-            &[],
-            &filter_with(|f| f.downthread = Some(prefix("7c"))),
-        )
-        .expect_err("the service failed the InboxList");
+        let error = store_of(&service)
+            .inbox_list(
+                &name("bob"),
+                &[],
+                &filter_with(|f| f.downthread = Some(prefix("7c"))),
+            )
+            .expect_err("the service failed the InboxList");
 
-    assert_no_message_for(error, IdArgument::Downthread, "7c");
+        assert_no_message_for(error, named, "7c");
+    }
 }
 
 #[test]

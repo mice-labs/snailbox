@@ -47,9 +47,11 @@ fn no_message_crosses_with_its_prefix_and_its_argument() {
 fn no_message_comes_back_with_its_prefix_and_its_argument_for_every_argument() {
     // Every wire value but the unspecified zero, read off the generated enum (its numbers run
     // without a gap), so a variant added to the contract is tried here without editing a list.
-    let arguments = (1..)
+    let arguments: Vec<IdArgument> = (1..)
         .map_while(|number| v1::IdArgument::try_from(number).ok())
-        .map(|wire| IdArgument::try_from(wire).expect("a specified wire argument is a core one"));
+        .map(|wire| IdArgument::try_from(wire).expect("a specified wire argument is a core one"))
+        .collect();
+    assert_eq!(arguments.len(), 8, "the contract names eight id arguments");
     for sent in arguments {
         let error = StoreError::NoMessage {
             argument: sent,
@@ -62,6 +64,31 @@ fn no_message_comes_back_with_its_prefix_and_its_argument_for_every_argument() {
 
         assert_eq!(argument, sent);
         assert_eq!(prefix.as_str(), "0b6f");
+    }
+}
+
+#[test]
+fn each_core_argument_maps_to_the_wire_argument_of_its_name_and_back() {
+    let named = [
+        (IdArgument::After, v1::IdArgument::After),
+        (IdArgument::Before, v1::IdArgument::Before),
+        (IdArgument::Upthread, v1::IdArgument::Upthread),
+        (IdArgument::Downthread, v1::IdArgument::Downthread),
+        (IdArgument::Thread, v1::IdArgument::Thread),
+        (IdArgument::ReplyTo, v1::IdArgument::ReplyTo),
+        (IdArgument::Show, v1::IdArgument::Show),
+        (IdArgument::Mark, v1::IdArgument::Mark),
+    ];
+    for (core, wire) in named {
+        assert_eq!(v1::IdArgument::from(core), wire, "{core:?} to the wire");
+        assert_eq!(
+            format!(
+                "{:?}",
+                IdArgument::try_from(wire).expect("a named wire argument")
+            ),
+            format!("{core:?}"),
+            "{wire:?} to the core",
+        );
     }
 }
 
