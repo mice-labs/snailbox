@@ -425,8 +425,9 @@ impl TryFrom<v1::ListResponse> for Listing {
 }
 
 impl v1::InboxListRequest {
-    /// The request that lists the Messages `receiver` has a Delivery for in one of `states` and
-    /// that `filter` matches.
+    /// The request that lists the Messages `receiver` has a Delivery for that `filter` matches. A
+    /// Delivery whose state is not among `states` is passed over before the limit applies; with no
+    /// `states`, no Delivery is passed over for its state.
     pub fn new(receiver: &Name, states: &[DeliveryState], filter: &ListFilter) -> Self {
         Self {
             receiver: receiver.to_string(),
@@ -476,7 +477,9 @@ impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
 }
 
 impl v1::InboxMarkRequest {
-    /// The request that sets the Delivery of each of `prefixes` for `receiver` to `state`.
+    /// The request that sets the Delivery of each of `prefixes` for `receiver` to `state`, all or
+    /// none. The Store refuses the whole request, marking none, when a prefix matches no Message
+    /// or several, or when a Message it names has no Delivery for `receiver`.
     pub fn new(receiver: &Name, state: DeliveryState, prefixes: &[IdPrefix]) -> Self {
         Self {
             receiver: receiver.to_string(),
@@ -570,7 +573,9 @@ impl TryFrom<v1::NewMessage> for NewMessage {
 }
 
 impl v1::CreateRequest {
-    /// The request that creates `new` under the Idempotency key `key`.
+    /// The request that creates `new` under the Idempotency key `key`. Sending it again with the
+    /// same key and the same content stores no second Message and answers with the first one's id;
+    /// the same key with other content is refused.
     pub fn new(key: &IdempotencyKey, new: &NewMessage) -> Self {
         Self {
             idempotency_key: key.to_string(),
