@@ -100,10 +100,9 @@ with only `UNAVAILABLE` answers, or with an answer it cannot read, so that wheth
 was stored is unknown. It then exits 1 and says so on standard error, and the message gives the
 causes of the last attempt that ended, or of the retry limit's own timeout when none had ended
 before it cut one short (such as a refused connection, a TLS error, an `UNAVAILABLE` status, a
-timeout or an answer that could not be decoded), then the
-rerun: the same command again with `--key=<KEY>`, where `<KEY>` is the key it used, the one
-given with `--key` or the random one. The rerun stores the Message at most
-once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
+timeout or an answer that could not be decoded), then the rerun: the same command again with
+`--key=<KEY>`, where `<KEY>` is the key it used, the one given with `--key` or the random one.
+The rerun stores the Message at most once. It spells `--key=<KEY>` with an equals sign because a key starting with `-` is otherwise
 read as a flag, and a key a POSIX shell would not read literally is in single quotes. Apart from
 the refusal of a key already used for other content, that hint is the only place `create` shows a
 key. A command given a folder never ends this way.
@@ -176,7 +175,7 @@ certificate none of them signs (self-signed, or from a private CA) cannot be rea
 setting adds a CA. Any other value is a folder path, so `./https:/x` names a folder. When the
 server answers with something the command can read, a command run against an address leaves
 the working folder alone and prints what it prints against a folder; an answer it cannot read
-fails the command like one that never came (see below). When no answer arrives (any transport failure before the
+fails the command (see below). When no answer arrives (any transport failure before the
 server answers, such as a refused or dropped connection or a failed TLS handshake, or an attempt
 left unanswered for 10 seconds), or the answer is an `UNAVAILABLE` status, from the server or a
 proxy or load balancer before it, as gRPC's retry design reads that code, the command sends the
@@ -187,7 +186,8 @@ cut short. If every attempt by then went unanswered or answered `UNAVAILABLE`, i
 an error on standard error: `create` says its outcome is unknown and shows the `--key` rerun
 (see `create` above), and every other command says it could not reach the Store. An answer that
 arrives but cannot be decoded fails at once, with no retry: a `create` says its outcome is
-unknown as above, and every other command says it could not read the Store. A `create`
+unknown as above, and every other command says it cannot reach, read or write the Store,
+followed by the decode error. A `create`
 resends the same Idempotency key each time. Any other error the server answers with ends the
 command at once, with no retry. No setting changes these times.
 Only `SNAILBOX_STORE` can name an address; `XDG_DATA_HOME` and `HOME` only choose a folder.

@@ -46,9 +46,10 @@ repeated without storing the Message twice. The Store still generates the Messag
   each attempt, from the `backon` crate, and stops about 30 seconds after the first attempt
   began, the time a command given a folder waits for SQLite's write lock, cutting short an
   attempt or a wait still running then. It keeps nothing on disk to send later.
-- **A `create` that ends without an answer, or with `UNAVAILABLE` each time, cannot tell
-  whether the Message was stored.** A proxy may have forwarded it before answering
-  `UNAVAILABLE`. It says so and prints the Idempotency key it used, which each retry sent
+- **A `create` that ends without an answer, with `UNAVAILABLE` each time, or with an answer it
+  cannot decode, cannot tell whether the Message was stored.** A proxy may have forwarded it
+  before answering `UNAVAILABLE`, and the server may have stored it before sending an answer
+  the client cannot read. It says so and prints the Idempotency key it used, which each retry sent
   again; running it again with `--key` stores the Message at most once. Run again without
   `--key`, it uses a new key and can store the Message a second time.
 - **The client sends no credentials.** Who may reach the server is left to the network it

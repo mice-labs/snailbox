@@ -81,8 +81,10 @@ pub fn store_error_from(status: Status) -> StoreError {
     })
 }
 
-/// How a client reads an answer it cannot decode: as `StoreError::Unavailable`, with the decode
-/// error as its cause, whatever the server did to send that answer.
+/// The default `?` applies to an answer a client cannot decode: `StoreError::Unavailable`, with
+/// the decode error as its cause, whatever the server did to send that answer. The RPC Store's
+/// `create` does not take this default: it maps the decode error to
+/// `StoreError::OutcomeUnknown`, because the Message may have been stored.
 ///
 /// Requests are the other direction and do not pass through here: a server that cannot decode a
 /// request is expected to answer INVALID_ARGUMENT. Nothing in this repo enforces that, as no

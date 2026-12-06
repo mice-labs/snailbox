@@ -1,10 +1,11 @@
 //! When the scripted snailbox.v1 service answers with a value the RPC Store cannot decode (a
 //! missing field, an id that is no UUID), the call fails as `StoreError::Unavailable`, except a
 //! `create`, which fails as `StoreError::OutcomeUnknown` because the Message may have been
-//! stored. A call the service fails with an internal status is not an undecodable answer: it
-//! fails as `StoreError::Unavailable` for every operation, `create` included. Each call crosses
-//! a real connection to 127.0.0.1. A call that gets no answer at all, or an Unavailable status,
-//! is sent again; those are in `retry.rs`.
+//! stored. A call the service fails with an internal status that carries no readable
+//! `StoreFailure` details is not an undecodable answer: `store_error_from` reads it as
+//! `StoreError::Unavailable`, which `inbox_list` and `create` are tested to do here. Each call
+//! crosses a real connection to 127.0.0.1. A call that gets no answer at all, or an Unavailable
+//! status, is sent again; those are in `retry.rs`.
 
 mod common;
 
@@ -47,6 +48,21 @@ fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_outcome_unknown() {
         panic!("the call failed as {error:?}, not as OutcomeUnknown");
     };
     assert_eq!(cause.to_string(), "the id field holds no valid value");
+}
+
+#[test]
+fn a_create_the_service_failed_with_an_internal_status_fails_as_unavailable() {
+    let service = ScriptedService::start();
+    service.answer_create(Err(tonic::Status::internal("boom")));
+
+    let error = store_of(&service)
+        .create(&key("retry-1"), &new_message())
+        .expect_err("the service failed the Create");
+
+    assert!(
+        matches!(error, StoreError::Unavailable { .. }),
+        "the call failed as {error:?}, not as Unavailable"
+    );
 }
 
 fn listed_message_with_no_created_at() -> v1::ListedMessage {

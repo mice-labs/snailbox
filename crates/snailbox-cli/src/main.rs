@@ -326,8 +326,8 @@ fn shell_word(key: &IdempotencyKey) -> String {
 impl CliError {
     /// A `create` that ended with no answer, with only `UNAVAILABLE` ones, or with an answer that
     /// could not be decoded: says the outcome is unknown and shows `key`, the one the command
-    /// used, in the rerun that stores the Message at most once. Only this hint and the refusal of a key reused for other content
-    /// (`StoreError::KeyUsedForOtherContent`) print a key. The rerun spells `--key=<KEY>`,
+    /// used, in the rerun that stores the Message at most once. Only this hint and the refusal of
+    /// a key reused for other content (`StoreError::KeyUsedForOtherContent`) print a key. The rerun spells `--key=<KEY>`,
     /// because clap takes a key starting with `-` as a flag when it follows `--key` after a
     /// space. `cause` is the failure the Store's `StoreError::OutcomeUnknown` carries; that
     /// error's own text and every cause down its source chain open the message, formatted through
