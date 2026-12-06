@@ -82,11 +82,8 @@ fn each_core_argument_maps_to_the_wire_argument_of_its_name_and_back() {
     for (core, wire) in named {
         assert_eq!(v1::IdArgument::from(core), wire, "{core:?} to the wire");
         assert_eq!(
-            format!(
-                "{:?}",
-                IdArgument::try_from(wire).expect("a named wire argument")
-            ),
-            format!("{core:?}"),
+            IdArgument::try_from(wire).expect("a named wire argument"),
+            core,
             "{wire:?} to the core",
         );
     }
