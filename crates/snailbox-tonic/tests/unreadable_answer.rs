@@ -1,9 +1,10 @@
-//! When the scripted snailbox.v1 service answers with nothing the RPC Store can read, the call
-//! fails as `StoreError::Unavailable`, except a `create`, which fails as
-//! `StoreError::OutcomeUnknown` because the Message may have been stored: the service answers
-//! with a value that is no core value, or fails the call with an internal status. Each call
-//! crosses a real connection to 127.0.0.1. A call that gets no answer at all, or an Unavailable status, is sent again; those
-//! are in `retry.rs`.
+//! When the scripted snailbox.v1 service answers with a value the RPC Store cannot decode (a
+//! missing field, an id that is no UUID), the call fails as `StoreError::Unavailable`, except a
+//! `create`, which fails as `StoreError::OutcomeUnknown` because the Message may have been
+//! stored. A call the service fails with an internal status is not an undecodable answer: it
+//! fails as `StoreError::Unavailable` for every operation, `create` included. Each call crosses
+//! a real connection to 127.0.0.1. A call that gets no answer at all, or an Unavailable status,
+//! is sent again; those are in `retry.rs`.
 
 mod common;
 

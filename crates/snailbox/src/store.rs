@@ -154,13 +154,13 @@ pub enum StoreError {
     },
     /// `create` ended with no answer from the Store, with only `UNAVAILABLE` answers that a
     /// proxy may have sent after forwarding the call, or with an answer that cannot be read, so
-    /// whether it stored the Message is unknown. Creating again with the same Idempotency key stores the Message at most once. The
-    /// caller holds that key, so the error does not carry it. `cause` is the implementation's own
-    /// error, which says why no usable answer arrived; each implementation documents what it
-    /// holds, the RPC Store in `snailbox-tonic`.
+    /// whether it stored the Message is unknown. Creating again with the same Idempotency key
+    /// stores the Message at most once. The caller holds that key, so the error does not carry
+    /// it. `cause` is the implementation's own error, which says why no usable answer arrived;
+    /// each implementation documents what it holds, the RPC Store in `snailbox-tonic`.
     #[error(
-        "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
-         is unknown"
+        "the Store gave no usable answer (none, only UNAVAILABLE ones, or one that could not be \
+         read), so whether the Message was stored is unknown"
     )]
     OutcomeUnknown {
         #[source]
@@ -248,8 +248,8 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was \
-             stored is unknown"
+            "the Store gave no usable answer (none, only UNAVAILABLE ones, or one that could \
+             not be read), so whether the Message was stored is unknown"
         );
     }
 

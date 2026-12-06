@@ -14,6 +14,7 @@ use snailbox::message::{
     DeliveryState, IdPrefix, InboxEntry, MessageId, Name, NewMessage, ShownMessage,
 };
 use snailbox::store::{ListFilter, Store, StoreError};
+use snailbox_proto::convert::FromWireError;
 use snailbox_proto::store_error::store_error_from;
 use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
@@ -149,11 +150,9 @@ impl Store for RpcStore {
         response
             .into_inner()
             .try_into()
-            .map_err(
-                |cause: snailbox_proto::convert::FromWireError| StoreError::OutcomeUnknown {
-                    cause: Box::new(cause),
-                },
-            )
+            .map_err(|cause: FromWireError| StoreError::OutcomeUnknown {
+                cause: Box::new(cause),
+            })
     }
 
     fn show(&self, prefix: &IdPrefix) -> Result<ShownMessage, StoreError> {
