@@ -119,7 +119,8 @@ impl<S: Store> InboxMut<'_, S> {
 /// out its cause, which is its `source`, so a caller printing the whole chain prints each once.
 ///
 /// More variants may be added without a breaking release, so a match outside this crate needs
-/// a wildcard arm (snailbox-hx35); one naming every variant without it does not compile:
+/// a wildcard arm (snailbox-hx35); one naming every variant without it does not compile. The
+/// example below pins that only while it names every variant, so a new variant is added to it:
 ///
 /// ```compile_fail,E0004
 /// use snailbox::store::StoreError;
