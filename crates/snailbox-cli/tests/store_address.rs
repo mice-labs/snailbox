@@ -4,18 +4,21 @@
 //! 127.0.0.1. A value that merely contains such a prefix after a path, like `./https:/x`, is a
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
 //! reached over TLS: the command's connection to it starts with a TLS handshake record, and it
-//! creates no folder. A failing connection
-//! is retried by the CLI's RPC Store for its default 30-second retry limit, which the binary has
-//! no flag or variable to shorten, so no test here lets a command run to that limit: the
-//! `https://` test kills the command once it has seen the handshake start. No test here completes
-//! a TLS handshake, as that needs a server certificate the webpki roots trust. The could-not-reach
-//! message is pinned in the snailbox-tonic retry tests, and the outcome-unknown message and its
-//! `--key=<KEY>` rerun in the command-logic tests on the fake Store. A `create` against the
-//! scripted service answering an id that is no UUID pins the
-//! outcome-unknown text, the decode cause and the rerun, and that the create is sent once. A
-//! `show` answered with no message pins what a non-create command prints for an answer it cannot
-//! read, and that it is sent once. An `inbox archive` against the scripted service prints nothing
-//! and sends one InboxMark carrying the receiver, the archived state and the id prefixes as given.
+//! creates no folder. A failing connection is retried by the CLI's RPC Store for its default
+//! 30-second retry limit, which the binary has no flag or variable to shorten, so no test here
+//! lets a command run to that limit: the `https://` test kills the command once it has seen the
+//! handshake start. No test here completes a TLS handshake, as that needs a server certificate
+//! the webpki roots trust. The could-not-reach message is pinned in the snailbox-tonic retry
+//! tests, and the outcome-unknown message and its `--key=<KEY>` rerun in the command-logic tests
+//! on the fake Store. No CLI-level test sends a server's UNAVAILABLE answer: `tests/retry.rs` in
+//! snailbox-tonic, against the same scripted service, covers a create and other calls answered
+//! UNAVAILABLE being sent again, and failing as an unknown outcome or a Store that cannot be
+//! reached at the retry limit, and the CLI adds no handling of its own for that answer. A
+//! `create` against the scripted service answering an id that is no UUID pins the outcome-unknown
+//! text, the decode cause and the rerun, and that the create is sent once. A `show` answered with
+//! no message pins what a non-create command prints for an answer it cannot read, and that it is
+//! sent once. An `inbox archive` against the scripted service prints nothing and sends one
+//! InboxMark carrying the receiver, the archived state and the id prefixes as given.
 
 mod common;
 
@@ -406,6 +409,65 @@ fn a_show_answered_with_an_unreadable_value_prints_the_decode_error_alone_and_is
     assert_eq!(service.shows_received().len(), 1, "the show was sent again");
 }
 
+/// Kills and reaps the command on every path out of a test, a panic included.
+struct KillOnDrop(Option<std::process::Child>);
+
+impl KillOnDrop {
+    fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("the command is not yet collected")
+    }
+
+    fn stop_and_collect(mut self) -> std::process::Output {
+        let mut child = self.0.take().expect("the command is not yet collected");
+        child.kill().expect("the command can be stopped");
+        child.wait_with_output().expect("the command ends")
+    }
+}
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The first byte the command sends to `listener`, or why none arrived: the command ended, 20
+/// seconds passed without a connection, or the connection sent nothing for 10 seconds.
+fn first_byte_sent_to(
+    listener: &std::net::TcpListener,
+    command: &mut std::process::Child,
+) -> Result<u8, String> {
+    use std::io::Read;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut connection = loop {
+        match listener.accept() {
+            Ok((connection, _)) => break connection,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    return Err("no connection within 20 seconds".to_owned());
+                }
+                if let Some(status) = command.try_wait().map_err(|error| error.to_string())? {
+                    return Err(format!("the command ended with {status} before connecting"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(error) => return Err(format!("accept failed: {error}")),
+        }
+    };
+    connection
+        .set_nonblocking(false)
+        .and_then(|()| connection.set_read_timeout(Some(std::time::Duration::from_secs(10))))
+        .map_err(|error| format!("the connection could not be set up: {error}"))?;
+    let mut byte = [0_u8; 1];
+    connection
+        .read_exact(&mut byte)
+        .map_err(|error| format!("the command sent no byte: {error}"))?;
+    Ok(byte[0])
+}
+
 #[test]
 fn an_https_address_is_an_address_not_a_folder_and_starts_a_tls_handshake_with_the_server() {
     // A listener that never answers stands in for the server. The command's first bytes to it
@@ -422,44 +484,18 @@ fn an_https_address_is_an_address_not_a_folder_and_starts_a_tls_handshake_with_t
         listener.local_addr().expect("a bound address")
     );
     let scratch = TempFolder::new("address-https-handshake");
-    let mut command = against_command(&address, &scratch, &["list"]);
-    let mut child = command.spawn().expect("the snailbox binary runs");
+    let mut command = KillOnDrop(Some(
+        against_command(&address, &scratch, &["list"])
+            .spawn()
+            .expect("the snailbox binary runs"),
+    ));
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    let connection = loop {
-        match listener.accept() {
-            Ok((connection, _)) => break Some(connection),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if std::time::Instant::now() >= deadline
-                    || child.try_wait().expect("the child can be polled").is_some()
-                {
-                    break None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            Err(error) => panic!("accept failed: {error}"),
-        }
-    };
-    let first_byte = connection.map(|mut connection| {
-        use std::io::Read;
-        connection
-            .set_nonblocking(false)
-            .expect("the connection can block");
-        connection
-            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-            .expect("the read can time out");
-        let mut byte = [0_u8; 1];
-        connection
-            .read_exact(&mut byte)
-            .expect("the command sends bytes");
-        byte[0]
-    });
-    child.kill().expect("the command can be stopped");
-    let output = child.wait_with_output().expect("the command ends");
+    let first_byte = first_byte_sent_to(&listener, command.child());
 
+    let output = command.stop_and_collect();
     assert_eq!(
         first_byte,
-        Some(TLS_HANDSHAKE_RECORD),
+        Ok(TLS_HANDSHAKE_RECORD),
         "stderr was {}",
         stderr(&output)
     );
