@@ -107,7 +107,8 @@ impl Retry {
 /// How one attempt failed, for a call that is then sent again.
 #[derive(Debug, Clone)]
 enum Unanswered {
-    /// The client's own status for a transport failure, or the Unavailable one a server sent.
+    /// The client's own status for a transport failure, or the Unavailable status the server or
+    /// a proxy before it answered with.
     Status(Status),
     /// The attempt deadline passed before an answer arrived.
     DeadlinePassed,
@@ -123,7 +124,8 @@ impl Unanswered {
 }
 
 /// The attempt deadline passed. It stands in for tokio's `Elapsed`, which is not `Clone` and so
-/// cannot be kept for the next retry, and carries its text so what a command prints is unchanged.
+/// cannot be stored from the borrow `notify` hands over, and carries tokio's text, which the CLI
+/// prints.
 #[derive(Debug, thiserror::Error)]
 #[error("deadline has elapsed")]
 struct AttemptDeadlinePassed;
@@ -146,7 +148,8 @@ fn is_retryable(status: &Status) -> bool {
     is_transport_failure(status) || is_unavailable(status)
 }
 
-/// Whether `status` is Unavailable, made by the client or sent by a server or a proxy before it.
+/// Whether `status` is Unavailable, made by the client or answered by the server or a proxy
+/// before it.
 /// gRPC defines that code as a condition that may pass and that retrying can correct (gRFC A6),
 /// so the Store behind several instances or a load balancer is tried again. A proxy may have
 /// forwarded the call before answering Unavailable, which is why a `create` resends its
