@@ -1,7 +1,8 @@
 //! Conversions between snailbox's core types and the generated snailbox.v1 messages: `From` from
 //! a core value to its message, and `TryFrom` back, which fails with a `FromWireError` when the
-//! message holds what no core value can. A request built from several core values is a named
-//! constructor on its message instead, so each input's role is named at the call site.
+//! message holds what no core value can. A request a client builds from several core values is
+//! a named constructor on its message, so each input's role is named at the call site; the
+//! server reads those requests back as tuples.
 
 use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
@@ -168,7 +169,8 @@ fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWir
 }
 
 impl v1::ListRequest {
-    /// The request that lists the Messages `filter` matches, with the Receiver `to` when given.
+    /// The request that lists the Messages `filter` matches. When `to` is given, only those with
+    /// `to` among their Receivers are listed.
     pub fn new(to: Option<&Name>, filter: &ListFilter) -> Self {
         Self {
             to: to.map(Name::to_string),
@@ -574,8 +576,9 @@ impl TryFrom<v1::NewMessage> for NewMessage {
 
 impl v1::CreateRequest {
     /// The request that creates `new` under the Idempotency key `key`. Sending it again with the
-    /// same key and the same content stores no second Message and answers with the first one's id;
-    /// the same key with other content is refused.
+    /// same key and content, as the Store compares them (Sender, Receivers in order, subject, body
+    /// and parent), stores no second Message and answers with the first one's id; the same key
+    /// with other content is refused.
     pub fn new(key: &IdempotencyKey, new: &NewMessage) -> Self {
         Self {
             idempotency_key: key.to_string(),
