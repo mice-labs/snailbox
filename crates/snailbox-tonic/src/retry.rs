@@ -50,7 +50,7 @@ pub struct StayedUnavailable {
     /// (a connection refused or dropped, or a failed TLS handshake), the Unavailable status the
     /// server or a proxy before it answered with, or the attempt deadline that passed. An
     /// attempt the retry limit cuts short while it runs has not ended, so this is how the
-    /// attempt before it failed; when no attempt had ended, the retry limit's own deadline.
+    /// attempt before it failed; when no attempt had ended, the retry limit's own timeout.
     #[source]
     last: Box<dyn std::error::Error + Send + Sync>,
 }
