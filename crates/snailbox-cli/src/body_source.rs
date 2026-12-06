@@ -41,11 +41,11 @@ impl BodySource {
     /// whitespace is an error, so an upstream command that failed before printing anything
     /// cannot leave a blank Message; one that failed after printing some text still gives that
     /// text as the body. A `--body` is taken as given; `Body` has already refused an empty one.
-    pub fn read(self) -> Result<String, BodySourceError> {
+    pub fn read(self) -> Result<Body, BodySourceError> {
         match self {
-            Self::Text(body) => Ok(body.into()),
+            Self::Text(body) => Ok(body),
             Self::File(path) => match std::fs::read_to_string(&path) {
-                Ok(text) => not_blank(text, BodySourceError::BlankFile { path }),
+                Ok(text) => not_blank(&text, BodySourceError::BlankFile { path }),
                 Err(source) => Err(BodySourceError::UnreadableFile { path, source }),
             },
             Self::Stdin => {
@@ -53,17 +53,19 @@ impl BodySource {
                 std::io::stdin()
                     .read_to_string(&mut text)
                     .map_err(BodySourceError::UnreadableStdin)?;
-                not_blank(text, BodySourceError::BlankStdin)
+                not_blank(&text, BodySourceError::BlankStdin)
             }
         }
     }
 }
 
-fn not_blank(text: String, refusal: BodySourceError) -> Result<String, BodySourceError> {
+fn not_blank(text: &str, refusal: BodySourceError) -> Result<Body, BodySourceError> {
     if text.trim().is_empty() {
         return Err(refusal);
     }
-    Ok(text)
+    Ok(text
+        .parse()
+        .expect("a text that is not blank is not empty, so it is a Body"))
 }
 
 #[cfg(test)]

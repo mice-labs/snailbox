@@ -591,7 +591,7 @@ impl From<&NewMessage> for v1::NewMessage {
             sender: new.sender.to_string(),
             receivers: texts(new.receivers.as_slice()),
             subject: new.subject.to_string(),
-            body: new.body.clone(),
+            body: new.body.as_ref().map(|body| body.as_str().to_owned()),
             reply_to: new.reply_to.as_ref().map(IdPrefix::to_string),
         }
     }
@@ -610,7 +610,7 @@ impl TryFrom<v1::NewMessage> for NewMessage {
             sender: parse("sender", &new.sender)?,
             receivers,
             subject: parse("subject", &new.subject)?,
-            body: new.body,
+            body: parse_optional("body", new.body.as_deref())?,
             reply_to: parse_optional("reply_to", new.reply_to.as_deref())?,
         })
     }

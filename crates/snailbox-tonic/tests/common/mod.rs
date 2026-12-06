@@ -85,7 +85,7 @@ pub fn new_message() -> NewMessage {
             .try_into()
             .expect("each Receiver is named once"),
         subject: "lunch".parse().expect("the subject is not blank"),
-        body: Some("at noon".to_owned()),
+        body: Some("at noon".parse().expect("the body is not empty")),
         reply_to: Some(prefix("7c1d")),
     }
 }

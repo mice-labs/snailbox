@@ -3,13 +3,14 @@
 //! content as a JSON array: Sender, Receivers in the order given, subject, body and full parent
 //! id, in that order. Each field serialises as a string, as `null` for an absent body or parent,
 //! or (Receivers) as a list of strings. The array has a fixed length and fixed positions, so two
-//! different contents never share a canonical form: an absent body or parent is `null` and an
-//! empty body `""`. The digest is computed here because SQLite has no hash function.
+//! different contents never share a canonical form: an absent body or parent is `null`, and
+//! neither has an empty value to confuse with it (a `Body` is never empty and a parent is a
+//! Message id). The digest is computed here because SQLite has no hash function.
 
 use rusqlite::types::{ToSql, ToSqlOutput, ValueRef};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use snailbox::message::{MessageId, Name, NewMessage, Receivers, Subject};
+use snailbox::message::{Body, MessageId, Name, NewMessage, Receivers, Subject};
 
 /// The SHA-256 of a new Message's content in its canonical form, bound as a 32-byte BLOB.
 pub(super) struct Fingerprint([u8; 32]);
@@ -32,7 +33,7 @@ impl Fingerprint {
             &new.sender,
             &new.receivers,
             &new.subject,
-            new.body.as_deref(),
+            new.body.as_ref().map(Body::as_str),
             parent,
         ))
         .expect("a Message's content is strings, which serde_json always writes");
@@ -47,8 +48,7 @@ impl ToSql for Fingerprint {
 }
 
 // These tests pin the fingerprint's canonical form: its digest for a known content, and that
-// contents a retry must tell apart give different fingerprints. A parent cannot be empty (it is
-// a Message id), so only the body has an empty value to tell from an absent one.
+// contents a retry must tell apart give different fingerprints.
 #[cfg(test)]
 mod tests {
     use snailbox::message::{MessageId, Name, NewMessage};
@@ -69,7 +69,7 @@ mod tests {
                 .try_into()
                 .expect("each Receiver is named once"),
             subject: "lunch".parse().expect("the subject is not blank"),
-            body: body.map(str::to_owned),
+            body: body.map(|body| body.parse().expect("the body is not empty")),
             reply_to: None,
         }
     }
@@ -92,14 +92,6 @@ mod tests {
             hex(&fingerprint),
             "82bf7d981d16aa5cfd913f4823870b05dc061180b89101d8a456297eb1be28e2"
         );
-    }
-
-    #[test]
-    fn an_absent_body_and_an_empty_one_give_different_fingerprints() {
-        let absent = Fingerprint::of(&lunch(&["bob"], None), None);
-        let empty = Fingerprint::of(&lunch(&["bob"], Some("")), None);
-
-        assert_ne!(hex(&absent), hex(&empty));
     }
 
     #[test]

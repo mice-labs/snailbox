@@ -74,7 +74,7 @@ fn lunch() -> NewMessage {
         receivers: Receivers::try_from(vec![name("bob"), name("carol")])
             .expect("no Receiver is named twice"),
         subject: "lunch".parse().expect("the subject is not blank"),
-        body: Some("at noon".to_owned()),
+        body: Some("at noon".parse().expect("the body is not empty")),
         reply_to: Some(prefix("0b6f")),
     }
 }
@@ -434,6 +434,24 @@ fn an_empty_name_is_refused_naming_its_field() {
         }
     ));
     assert_eq!(error.to_string(), "the sender field holds no valid value");
+}
+
+#[test]
+fn an_empty_body_is_refused_naming_its_field() {
+    let mut request = create_request();
+    request.message.as_mut().expect("the message is set").body = Some(String::new());
+
+    let error =
+        <(IdempotencyKey, NewMessage)>::try_from(request).expect_err("an empty body is refused");
+
+    assert!(matches!(
+        error,
+        FromWireError::InvalidValue {
+            field: "body",
+            cause: InvalidValue::EmptyBody
+        }
+    ));
+    assert_eq!(error.to_string(), "the body field holds no valid value");
 }
 
 #[test]
