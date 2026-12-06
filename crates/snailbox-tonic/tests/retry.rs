@@ -530,6 +530,24 @@ fn a_create_every_attempt_of_which_is_answered_late_fails_as_an_unknown_outcome(
 }
 
 #[test]
+fn a_create_every_attempt_of_which_is_answered_late_names_the_deadline_that_passed() {
+    let service = answering_create_with_an_id();
+    for _ in 0..ATTEMPTS_IN_SHORT_RETRY {
+        service.cue_create(Cue::Delay(PROMPTLY * 2));
+    }
+
+    let error = store_of(&service)
+        .create(&key("retry-1"), &new_message())
+        .expect_err("every answer comes after its attempt's deadline");
+
+    let StoreError::OutcomeUnknown { cause } = error else {
+        panic!("the call failed as {error:?}, not as an unknown outcome");
+    };
+    let cause = cause_once_the_retry_limit_passed(cause.as_ref());
+    assert_eq!(cause.to_string(), "deadline has elapsed");
+}
+
+#[test]
 fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_reached() {
     let (address, _held) = an_address_no_service_listens_at();
 

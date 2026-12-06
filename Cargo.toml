@@ -23,8 +23,8 @@ snailbox-proto = { path = "crates/snailbox-proto" }
 snailbox-tonic = { path = "crates/snailbox-tonic" }
 snailbox-tonic-scripted = { path = "crates/snailbox-tonic-scripted" }
 anyhow = "1"
-# Only the backoff delays are used, not its sleeps, so none of its runtime features; `std` seeds
-# the jitter at random.
+# The retry runs through backon's `Retryable`, whose sleeper waits on tokio's timer
+# (`tokio-sleep`); `std` seeds the jitter at random.
 backon = { version = "1.7", default-features = false, features = ["std", "tokio-sleep"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }

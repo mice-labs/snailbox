@@ -139,8 +139,8 @@ fn is_transport_failure(status: &Status) -> bool {
 /// Whether a call that ended with `status` is made again, until the retry limit passes: when it is
 /// a transport failure, retried whatever its code since it may come with a code other than
 /// Unavailable, or when it is Unavailable. An attempt that passes its attempt deadline is made
-/// again too, but that is the deadline arm of `Retry::call`'s attempt, not a status, so this function does
-/// not see it.
+/// again too, but `Retry::call` decides that itself, from the timeout, not from a status, so this
+/// function does not see it.
 fn is_retryable(status: &Status) -> bool {
     is_transport_failure(status) || is_unavailable(status)
 }
