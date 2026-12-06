@@ -61,7 +61,7 @@ pub enum OpenError {
 
 impl RpcStore {
     /// An RPC Store for the server at `address`, such as `http://127.0.0.1:50051`, retrying as
-    /// `Retry::default()` says.
+    /// `Retry::default()` says. An `https://` address is reached over TLS, as `with_retry` says.
     pub fn new(address: &str) -> Result<Self, OpenError> {
         Self::with_retry(address, Retry::default())
     }

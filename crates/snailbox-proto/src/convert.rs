@@ -201,7 +201,7 @@ fn delivery_state(number: i32) -> Result<DeliveryState, FromWireError> {
         .try_into()
 }
 
-// A function for the same reason as `delivery_state`; `pub(crate)` for `store_error`.
+// A function for the same reason as `delivery_state`.
 pub(crate) fn id_argument(number: i32) -> Result<IdArgument, FromWireError> {
     v1::IdArgument::try_from(number)
         .map_err(|_| FromWireError::UnknownIdArgument(number))?

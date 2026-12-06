@@ -96,7 +96,8 @@ impl From<FromWireError> for StoreError {
 }
 
 /// The `StoreError` a `Failure` carries. A field that holds no core value fails with a
-/// `FromWireError` naming that field; a NoMessage argument that is unspecified or outside the
+/// `FromWireError` naming that field, and a SeveralMessages with no ids fails with
+/// `MissingField` naming `ids`; a NoMessage argument that is unspecified or outside the
 /// wire enum fails with `UnknownIdArgument` naming its number instead.
 impl TryFrom<Failure> for StoreError {
     type Error = FromWireError;

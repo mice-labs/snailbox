@@ -326,7 +326,7 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
 }
 
 #[test]
-fn a_failure_with_one_broken_field_is_refused_with_its_reason() {
+fn a_failure_with_one_broken_or_missing_field_is_refused_with_its_reason() {
     let cases = [
         (
             "an empty NoMessage prefix",
