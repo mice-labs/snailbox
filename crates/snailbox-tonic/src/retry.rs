@@ -79,8 +79,7 @@ impl Retry {
         // Held outside the retried future so it survives the timeout dropping that future.
         let mut last: Option<Unanswered> = None;
         // backon's own total-delay limit counts only the waits, not the attempts, so the timeout
-        // around the retried future is what ends the call. `tokio-sleep` is the backon feature
-        // whose sleeper waits on tokio's timer, which runs on a current-thread runtime too.
+        // around the retried future is what ends the call.
         let retried = one_attempt
             .retry(
                 ExponentialBuilder::new()
@@ -94,7 +93,9 @@ impl Retry {
         let outcome = tokio::time::timeout(self.retry_limit, retried).await;
         match outcome {
             Ok(Ok(answer)) => Ok(answer),
-            Ok(Err(_)) => unreachable!("a backoff with no limit on attempts never gives up"),
+            Ok(Err(_)) => {
+                unreachable!("a backoff with no limit on attempts or on total delay never gives up")
+            }
             Err(elapsed) => Err(StayedUnavailable {
                 retry_limit: self.retry_limit,
                 last: last.map_or_else(|| Box::new(elapsed), Unanswered::into_source),
@@ -103,7 +104,7 @@ impl Retry {
     }
 }
 
-/// How one attempt failed in a way that is sent again.
+/// How one attempt failed, for a call that is then sent again.
 #[derive(Debug, Clone)]
 enum Unanswered {
     /// The client's own status for a transport failure, or the Unavailable one a server sent.
@@ -121,8 +122,8 @@ impl Unanswered {
     }
 }
 
-/// The attempt deadline passed. Worded as tokio's own timeout error is, which `Elapsed` is not
-/// `Clone` to keep, so the text a command prints stays what it was.
+/// The attempt deadline passed. It stands in for tokio's `Elapsed`, which is not `Clone` and so
+/// cannot be kept for the next retry, and carries its text so what a command prints is unchanged.
 #[derive(Debug, thiserror::Error)]
 #[error("deadline has elapsed")]
 struct AttemptDeadlinePassed;

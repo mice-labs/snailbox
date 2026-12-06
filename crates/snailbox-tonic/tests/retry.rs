@@ -544,6 +544,10 @@ fn a_create_every_attempt_of_which_is_answered_late_names_the_deadline_that_pass
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
     let cause = cause_once_the_retry_limit_passed(cause.as_ref());
+    assert!(
+        !cause.is::<tokio::time::error::Elapsed>(),
+        "the cause is the retry limit's own timeout, not the last attempt's missed deadline"
+    );
     assert_eq!(cause.to_string(), "deadline has elapsed");
 }
 
