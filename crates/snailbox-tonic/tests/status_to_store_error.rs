@@ -47,9 +47,9 @@ fn filter_with(set: impl FnOnce(&mut ListFilter)) -> ListFilter {
     filter
 }
 
-fn no_message_status(prefix_text: &str) -> tonic::Status {
+fn no_message_status(argument: IdArgument, prefix_text: &str) -> tonic::Status {
     status_from(StoreError::NoMessage {
-        argument: IdArgument::Show,
+        argument,
         prefix: prefix(prefix_text),
     })
 }
@@ -69,36 +69,23 @@ fn assert_no_message_for(
 }
 
 #[test]
-fn list_with_a_filter_prefix_no_message_starts_with_names_the_filter_field_that_gave_it() {
-    type Case = (fn(&mut ListFilter), fn(&IdArgument) -> bool);
+fn list_with_a_prefix_no_message_starts_with_names_the_argument_the_server_named() {
+    type Case = (IdArgument, fn(&IdArgument) -> bool);
     let cases: [Case; 5] = [
-        (
-            |f| f.after = Some(prefix("0b")),
-            |a| matches!(a, IdArgument::After),
-        ),
-        (
-            |f| f.before = Some(prefix("0b")),
-            |a| matches!(a, IdArgument::Before),
-        ),
-        (
-            |f| f.upthread = Some(prefix("0b")),
-            |a| matches!(a, IdArgument::Upthread),
-        ),
-        (
-            |f| f.downthread = Some(prefix("0b")),
-            |a| matches!(a, IdArgument::Downthread),
-        ),
-        (
-            |f| f.thread = Some(prefix("0b")),
-            |a| matches!(a, IdArgument::Thread),
-        ),
+        (IdArgument::After, |a| matches!(a, IdArgument::After)),
+        (IdArgument::Before, |a| matches!(a, IdArgument::Before)),
+        (IdArgument::Upthread, |a| matches!(a, IdArgument::Upthread)),
+        (IdArgument::Downthread, |a| {
+            matches!(a, IdArgument::Downthread)
+        }),
+        (IdArgument::Thread, |a| matches!(a, IdArgument::Thread)),
     ];
-    for (set, expected) in cases {
+    for (named, expected) in cases {
         let service = ScriptedService::start();
-        service.answer_list(Err(no_message_status("0b")));
+        service.answer_list(Err(no_message_status(named, "0b")));
 
         let error = store_of(&service)
-            .list(None, &filter_with(set))
+            .list(None, &filter_with(|f| f.after = Some(prefix("0b"))))
             .expect_err("the service failed the List");
 
         assert_no_message_for(error, expected, "0b");
@@ -106,9 +93,27 @@ fn list_with_a_filter_prefix_no_message_starts_with_names_the_filter_field_that_
 }
 
 #[test]
-fn inbox_list_with_a_filter_prefix_no_message_starts_with_names_the_filter_field_that_gave_it() {
+fn list_whose_after_and_before_hold_the_same_prefix_names_the_argument_the_server_named() {
     let service = ScriptedService::start();
-    service.answer_inbox_list(Err(no_message_status("7c")));
+    service.answer_list(Err(no_message_status(IdArgument::Before, "0b")));
+
+    let error = store_of(&service)
+        .list(
+            None,
+            &filter_with(|f| {
+                f.after = Some(prefix("0b"));
+                f.before = Some(prefix("0b"));
+            }),
+        )
+        .expect_err("the service failed the List");
+
+    assert_no_message_for(error, |a| matches!(a, IdArgument::Before), "0b");
+}
+
+#[test]
+fn inbox_list_with_a_prefix_no_message_starts_with_names_the_argument_the_server_named() {
+    let service = ScriptedService::start();
+    service.answer_inbox_list(Err(no_message_status(IdArgument::Downthread, "7c")));
 
     let error = store_of(&service)
         .inbox_list(
@@ -124,7 +129,7 @@ fn inbox_list_with_a_filter_prefix_no_message_starts_with_names_the_filter_field
 #[test]
 fn inbox_mark_of_a_prefix_no_message_starts_with_fails_naming_the_mark_argument() {
     let service = ScriptedService::start();
-    service.answer_inbox_mark(Err(no_message_status("0b")));
+    service.answer_inbox_mark(Err(no_message_status(IdArgument::Mark, "0b")));
 
     let error = store_of(&service)
         .inbox_mark(&name("bob"), DeliveryState::Read, &[prefix("0b")])
@@ -155,18 +160,6 @@ fn inbox_mark_of_a_message_with_no_delivery_for_the_receiver_fails_with_both() {
         }
         other => panic!("expected NoDelivery, got {other:?}"),
     }
-}
-
-#[test]
-fn list_with_a_prefix_no_filter_field_holds_names_the_thread_filter() {
-    let service = ScriptedService::start();
-    service.answer_list(Err(no_message_status("9f")));
-
-    let error = store_of(&service)
-        .list(None, &filter_with(|f| f.after = Some(prefix("0b"))))
-        .expect_err("the service failed the List");
-
-    assert_no_message_for(error, |a| matches!(a, IdArgument::Thread), "9f");
 }
 
 fn assert_several_messages(error: StoreError) {

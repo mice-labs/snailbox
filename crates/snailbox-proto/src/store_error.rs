@@ -1,8 +1,9 @@
 //! A `StoreError` as a gRPC status and back. The failures that carry data a caller acts on put a
 //! `StoreFailure` in the status details; the client rebuilds the same `StoreError` from them,
 //! and reads any status whose details it cannot rebuild one from as a Store that could not be
-//! reached, read or written. A `NoMessage` crosses with only its prefix: the client knows which
-//! argument of the request it sent gave that prefix, and names it when it rebuilds the error.
+//! reached, read or written. A `NoMessage` crosses with its prefix and the id argument that held
+//! it; one whose argument is unspecified or unknown is unreadable details, so it reads as a Store
+//! that could not be reached, read or written too.
 //! An unreachable Store crosses as an Unavailable status with no details, and its cause stays
 //! with the server; gRPC reads that code as one to retry, so a client may send the call again
 //! before it gives up. An unknown outcome is the client's own finding, a create that got no
@@ -13,11 +14,11 @@
 //! Store that could not be read too, with the decode error as its cause.
 
 use prost::Message as _;
-use snailbox::message::IdPrefix;
-use snailbox::store::{IdArgument, StoreError};
+use snailbox::store::StoreError;
 use tonic::{Code, Status};
 
 use crate::convert::FromWireError;
+use crate::v1;
 use crate::v1::store_failure::Failure;
 use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, StoreFailure};
 
@@ -25,16 +26,17 @@ use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, 
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
 // `From` impls. The matches inside them between `StoreError` and `Failure` stay matches too,
 // though `Failure` is this crate's: an `Unavailable` has no `Failure` and each arm also picks the
-// status code, and a `NoMessage` read back needs `argument_for`, which no impl can take.
+// status code.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
     let message = error.to_string();
     let (code, failure) = match error {
-        StoreError::NoMessage { prefix, .. } => (
+        StoreError::NoMessage { argument, prefix } => (
             Code::NotFound,
             Failure::NoMessage(NoMessage {
                 prefix: prefix.to_string(),
+                argument: v1::IdArgument::from(argument).into(),
             }),
         ),
         StoreError::SeveralMessages { prefix, ids } => (
@@ -67,14 +69,9 @@ pub fn status_from(error: StoreError) -> Status {
     Status::with_details(code, message, details.encode_to_vec().into())
 }
 
-/// The `StoreError` a client reads from a failed call's `status`. A `NoMessage` takes its
-/// argument from `argument_for`, given the prefix no Message matched: the argument of the
-/// client's own request that gave that prefix.
-pub fn store_error_from(
-    status: Status,
-    argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
-) -> StoreError {
-    match rebuilt(&status, argument_for) {
+/// The `StoreError` a client reads from a failed call's `status`.
+pub fn store_error_from(status: Status) -> StoreError {
+    match rebuilt(&status) {
         Some(error) => error,
         None => StoreError::Unavailable {
             cause: Box::new(status),
@@ -100,19 +97,13 @@ impl From<FromWireError> for StoreError {
 /// this client can read.
 // A function rather than a `TryFrom<&Status>` impl, for the reasons in the note above
 // `status_from`.
-fn rebuilt(
-    status: &Status,
-    argument_for: impl FnOnce(&IdPrefix) -> IdArgument,
-) -> Option<StoreError> {
+fn rebuilt(status: &Status) -> Option<StoreError> {
     let failure = StoreFailure::decode(status.details()).ok()?.failure?;
     match failure {
-        Failure::NoMessage(NoMessage { prefix }) => {
-            let prefix = prefix.parse().ok()?;
-            Some(StoreError::NoMessage {
-                argument: argument_for(&prefix),
-                prefix,
-            })
-        }
+        Failure::NoMessage(NoMessage { prefix, argument }) => Some(StoreError::NoMessage {
+            argument: v1::IdArgument::try_from(argument).ok()?.try_into().ok()?,
+            prefix: prefix.parse().ok()?,
+        }),
         Failure::SeveralMessages(SeveralMessages { ids, .. }) if ids.is_empty() => None,
         Failure::SeveralMessages(SeveralMessages { prefix, ids }) => {
             Some(StoreError::SeveralMessages {

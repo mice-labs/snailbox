@@ -217,15 +217,6 @@ impl ListFilter {
         .into_iter()
         .filter_map(|(argument, prefix)| prefix.as_ref().map(|prefix| (argument, prefix)))
     }
-
-    /// The argument whose field holds `prefix`, the first in field order when several do. It is
-    /// `None` when no field holds `prefix`, as when a server echoes back a prefix this filter was
-    /// not given.
-    pub fn argument_for(&self, prefix: &IdPrefix) -> Option<IdArgument> {
-        self.id_arguments()
-            .find(|(_, held)| *held == prefix)
-            .map(|(argument, _)| argument)
-    }
 }
 
 #[cfg(test)]
@@ -319,35 +310,5 @@ mod tests {
     #[test]
     fn id_arguments_is_empty_when_no_id_field_is_given() {
         assert!(names(&filter_given(|_| {})).is_empty());
-    }
-
-    #[test]
-    fn argument_for_finds_the_field_holding_the_prefix() {
-        let filter = filter_given(|f| f.before = Some(prefix("1c2d")));
-
-        assert!(matches!(
-            filter.argument_for(&prefix("1c2d")),
-            Some(IdArgument::Before)
-        ));
-    }
-
-    #[test]
-    fn argument_for_takes_the_first_field_in_order_when_two_hold_the_prefix() {
-        let filter = filter_given(|f| {
-            f.thread = Some(prefix("0b6f"));
-            f.after = Some(prefix("0b6f"));
-        });
-
-        assert!(matches!(
-            filter.argument_for(&prefix("0b6f")),
-            Some(IdArgument::After)
-        ));
-    }
-
-    #[test]
-    fn argument_for_is_none_when_no_field_holds_the_prefix() {
-        let filter = filter_given(|f| f.after = Some(prefix("0b6f")));
-
-        assert!(filter.argument_for(&prefix("9e8d")).is_none());
     }
 }

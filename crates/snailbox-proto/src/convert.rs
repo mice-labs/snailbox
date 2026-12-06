@@ -12,7 +12,7 @@ use snailbox::message::{
     Delivery, DeliveryState, IdPrefix, InboxEntry, InvalidValue, ListedMessage, MessageId, Name,
     NewMessage, Receivers, ShownMessage,
 };
-use snailbox::store::ListFilter;
+use snailbox::store::{IdArgument, ListFilter};
 
 use crate::v1;
 
@@ -36,6 +36,9 @@ pub enum FromWireError {
     /// The number is no Delivery state snailbox knows, `DELIVERY_STATE_UNSPECIFIED` included.
     #[error("{0} is not a Delivery state")]
     UnknownDeliveryState(i32),
+    /// The number is no id argument snailbox knows, `ID_ARGUMENT_UNSPECIFIED` included.
+    #[error("{0} is not an id argument")]
+    UnknownIdArgument(i32),
     /// The field's timestamp is outside the times a core value holds, or its nanoseconds are
     /// negative or a second or more.
     #[error("the {field} field holds no valid time")]
@@ -195,6 +198,39 @@ fn delivery_state(number: i32) -> Result<DeliveryState, FromWireError> {
     v1::DeliveryState::try_from(number)
         .map_err(|_| FromWireError::UnknownDeliveryState(number))?
         .try_into()
+}
+
+impl From<IdArgument> for v1::IdArgument {
+    fn from(argument: IdArgument) -> Self {
+        match argument {
+            IdArgument::After => Self::After,
+            IdArgument::Before => Self::Before,
+            IdArgument::Upthread => Self::Upthread,
+            IdArgument::Downthread => Self::Downthread,
+            IdArgument::Thread => Self::Thread,
+            IdArgument::ReplyTo => Self::ReplyTo,
+            IdArgument::Show => Self::Show,
+            IdArgument::Mark => Self::Mark,
+        }
+    }
+}
+
+impl TryFrom<v1::IdArgument> for IdArgument {
+    type Error = FromWireError;
+
+    fn try_from(argument: v1::IdArgument) -> Result<Self, Self::Error> {
+        match argument {
+            v1::IdArgument::Unspecified => Err(FromWireError::UnknownIdArgument(argument.into())),
+            v1::IdArgument::After => Ok(Self::After),
+            v1::IdArgument::Before => Ok(Self::Before),
+            v1::IdArgument::Upthread => Ok(Self::Upthread),
+            v1::IdArgument::Downthread => Ok(Self::Downthread),
+            v1::IdArgument::Thread => Ok(Self::Thread),
+            v1::IdArgument::ReplyTo => Ok(Self::ReplyTo),
+            v1::IdArgument::Show => Ok(Self::Show),
+            v1::IdArgument::Mark => Ok(Self::Mark),
+        }
+    }
 }
 
 impl From<DeliveryState> for v1::DeliveryState {

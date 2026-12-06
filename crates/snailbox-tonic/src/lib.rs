@@ -13,7 +13,7 @@ use snailbox::listing::Listing;
 use snailbox::message::{
     DeliveryState, IdPrefix, InboxEntry, MessageId, Name, NewMessage, ShownMessage,
 };
-use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
+use snailbox::store::{ListFilter, Store, StoreError};
 use snailbox_proto::store_error::store_error_from;
 use snailbox_proto::v1;
 use snailbox_proto::v1::store_client::StoreClient;
@@ -132,16 +132,6 @@ impl From<CouldNotReach> for StoreError {
     }
 }
 
-/// The Store error an error status from `list` or `inbox_list` stands for, naming the argument
-/// of `filter` that holds the prefix the status echoes.
-fn listing_error(status: Status, filter: &ListFilter) -> StoreError {
-    // A server that echoes a prefix no field holds breaks the contract; the error then names
-    // `--thread`, the last field, rather than failing a second time.
-    store_error_from(status, |prefix| {
-        filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
-    })
-}
-
 impl Store for RpcStore {
     fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId, StoreError> {
         let request = v1::CreateRequest::new(key, new);
@@ -153,7 +143,7 @@ impl Store for RpcStore {
             .map_err(|stayed_unavailable| StoreError::OutcomeUnknown {
                 cause: Box::new(stayed_unavailable),
             })?
-            .map_err(|status| store_error_from(status, |_| IdArgument::ReplyTo))?;
+            .map_err(store_error_from)?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -165,7 +155,7 @@ impl Store for RpcStore {
                 async move { client.show(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| store_error_from(status, |_| IdArgument::Show))?;
+            .map_err(store_error_from)?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -177,7 +167,7 @@ impl Store for RpcStore {
                 async move { client.list(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| listing_error(status, filter))?;
+            .map_err(store_error_from)?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -194,7 +184,7 @@ impl Store for RpcStore {
                 async move { client.inbox_list(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| listing_error(status, filter))?;
+            .map_err(store_error_from)?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -210,7 +200,7 @@ impl Store for RpcStore {
             async move { client.inbox_mark(request).await }
         })
         .map_err(CouldNotReach)?
-        .map_err(|status| store_error_from(status, |_| IdArgument::Mark))?;
+        .map_err(store_error_from)?;
         Ok(())
     }
 }

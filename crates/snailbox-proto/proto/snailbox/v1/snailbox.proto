@@ -177,12 +177,26 @@ message StoreFailure {
   }
 }
 
+// The arguments of a request that name a Message by id or prefix.
+enum IdArgument {
+  ID_ARGUMENT_UNSPECIFIED = 0;
+  ID_ARGUMENT_AFTER = 1;
+  ID_ARGUMENT_BEFORE = 2;
+  ID_ARGUMENT_UPTHREAD = 3;
+  ID_ARGUMENT_DOWNTHREAD = 4;
+  ID_ARGUMENT_THREAD = 5;
+  ID_ARGUMENT_REPLY_TO = 6;
+  ID_ARGUMENT_SHOW = 7;
+  ID_ARGUMENT_MARK = 8;
+}
+
 // No Message has an id starting with the prefix, which is the text of the request's id field
-// unchanged. The caller knows which of its request's fields gave the prefix: Create, Show and
-// InboxMark each take one kind of id, and in List and InboxList it is the filter field holding
-// this text (two fields with the same text name the same missing Message).
+// unchanged. The argument names which of the request's id arguments held that prefix, as a
+// BadRequest.FieldViolation names its field; a client reads UNSPECIFIED as details it cannot
+// rebuild the failure from.
 message NoMessage {
   string prefix = 1;
+  IdArgument argument = 2;
 }
 
 // Several Messages have an id starting with the prefix; ids holds them all.
