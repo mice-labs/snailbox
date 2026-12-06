@@ -155,9 +155,9 @@ pub enum StoreError {
     /// `create` ended with no answer from the Store, or with only `UNAVAILABLE` answers that a
     /// proxy may have sent after forwarding the call, so whether it stored the Message is
     /// unknown. Creating again with the same Idempotency key stores the Message at most once. The
-    /// caller holds that key, so the error does not carry it. `cause` is the implementation's own:
-    /// for the RPC Store it names how the last attempt that ended failed, or the retry limit's
-    /// own timeout when none had ended; another Store gives its own cause.
+    /// caller holds that key, so the error does not carry it. `cause` is the implementation's own
+    /// error, which says why no usable answer arrived; each implementation documents what it
+    /// holds, the RPC Store in `snailbox-tonic`.
     #[error(
         "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
          is unknown"
