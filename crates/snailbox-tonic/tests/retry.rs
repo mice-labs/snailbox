@@ -396,6 +396,38 @@ fn a_wait_still_running_at_the_retry_limit_is_cut_short() {
     );
 }
 
+/// The attempt's deadline is far past the retry limit, so only the retry limit can end this
+/// attempt while its answer is still on its way.
+#[test]
+fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadline() {
+    let service = answering_create_with_an_id();
+    service.cue_create(Cue::Delay(Duration::from_secs(2)));
+    let retry = Retry {
+        attempt_deadline: PROMPTLY,
+        ..SHORT_RETRY
+    };
+    let started = Instant::now();
+
+    let error = RpcStore::with_retry(service.address(), retry)
+        .expect("the address is valid")
+        .create(&key("retry-1"), &new_message())
+        .expect_err("the answer comes after the retry limit");
+
+    let took = started.elapsed();
+    let StoreError::OutcomeUnknown { cause } = error else {
+        panic!("the call failed as {error:?}, not as an unknown outcome");
+    };
+    assert!(
+        last_attempt_once_the_retry_limit_passed(cause.as_ref())
+            .is::<tokio::time::error::Elapsed>(),
+        "the last attempt did not end at the retry limit"
+    );
+    assert!(
+        took >= SHORT_RETRY.retry_limit && took < Duration::from_secs(1),
+        "the create ended after {took:?}, not at the retry limit"
+    );
+}
+
 /// A refused attempt ends at once, so a last attempt that ended refused, not at the attempt's
 /// deadline, shows attempts kept being made until the retry limit passed.
 fn assert_the_last_attempt_was_refused(last: &(dyn Error + 'static)) {
