@@ -8,9 +8,9 @@
 //! with the server; gRPC reads that code as one to retry, so a client may send the call again
 //! before it gives up. An unknown outcome is the client's own finding, a create that got no
 //! answer, or only Unavailable ones, until its retry limit passed, or whose answer arrived but
-//! could not be decoded; a server whose Store found
-//! one, such as a server that itself reaches its Store over gRPC, answers as for an unreachable
-//! Store, with the unknown outcome's message, and its client reads an unreachable Store.
+//! could not be decoded; a server whose Store found one, such as a server that itself reaches its
+//! Store over gRPC, answers as for an unreachable Store, with the unknown outcome's message, and
+//! its client reads an unreachable Store.
 //! An answer that a caller decodes and then cannot read, a `FromWireError`, converts through
 //! `From` to a Store that could not be read, with the decode error as its cause. `store_error_from`
 //! does not use that conversion: a status whose details hold no usable `Failure` reads as a Store
