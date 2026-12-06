@@ -3,19 +3,22 @@
 //! The server is the scripted service, which answers with canned values over a real connection to
 //! 127.0.0.1. A value that merely contains such a prefix after a path, like `./https:/x`, is a
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
-//! reached over TLS: against a port nothing listens on the command fails with the refused
-//! connection and creates no folder, and against the scripted service, which speaks plaintext,
-//! the TLS handshake starts and fails with rustls's InvalidContentType. Neither failure is
-//! immediate: the CLI's RPC Store retries each for its default 30-second retry limit before the
-//! command fails, so those two tests take about 30 seconds each. No test here completes a TLS
-//! handshake, as that needs a server certificate the webpki roots trust. The refused `https://`
-//! `list` also pins the could-not-reach message, and a `create` against a refused `http://` port
-//! pins the outcome-unknown message and its `--key=<KEY>` rerun, so that test waits 30 seconds too.
-//! A `create` against the scripted service answering an id that is no UUID pins the
-//! outcome-unknown text, the decode cause and the rerun, and that the create is sent once. A
-//! `show` answered with no message pins what a non-create command prints for an answer it cannot
-//! read, and that it is sent once. An `inbox archive` against the scripted service prints nothing
-//! and sends one InboxMark carrying the receiver, the archived state and the id prefixes as given.
+//! reached over TLS: the command's connection to it starts with a TLS handshake record, and it
+//! creates no folder. A failing connection is retried by the CLI's RPC Store for its default
+//! 30-second retry limit, which the binary has no flag or variable to shorten, so no test here
+//! lets a command run to that limit: the `https://` test kills the command once it has seen the
+//! handshake start. No test here completes a TLS handshake, as that needs a server certificate
+//! the webpki roots trust. The could-not-reach message is pinned in the snailbox-tonic retry
+//! tests, and the outcome-unknown message and its `--key=<KEY>` rerun in the command-logic tests
+//! on the fake Store. No CLI-level test sends a server's UNAVAILABLE answer: `tests/retry.rs` in
+//! snailbox-tonic, against the same scripted service, covers a create and other calls answered
+//! UNAVAILABLE being sent again, and failing as an unknown outcome or a Store that cannot be
+//! reached at the retry limit, and the CLI adds no handling of its own for that answer. A
+//! `create` against the scripted service answering an id that is no UUID pins the outcome-unknown
+//! text, the decode cause and the rerun, and that the create is sent once. A `show` answered with
+//! no message pins what a non-create command prints for an answer it cannot read, and that it is
+//! sent once. An `inbox archive` against the scripted service prints nothing and sends one
+//! InboxMark carrying the receiver, the archived state and the id prefixes as given.
 
 mod common;
 
@@ -25,11 +28,19 @@ use snailbox_tonic_scripted::ScriptedService;
 
 const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 
-fn against(address: &str, scratch: &TempFolder, args: &[&str]) -> std::process::Output {
-    bare_command()
+fn against_command(address: &str, scratch: &TempFolder, args: &[&str]) -> std::process::Command {
+    let mut command = bare_command();
+    command
         .current_dir(scratch.path())
         .env("SNAILBOX_STORE", address)
         .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    command
+}
+
+fn against(address: &str, scratch: &TempFolder, args: &[&str]) -> std::process::Output {
+    against_command(address, scratch, args)
         .output()
         .expect("the snailbox binary runs")
 }
@@ -329,77 +340,6 @@ fn inbox_archive_against_an_http_address_sends_one_mark_and_prints_nothing() {
 }
 
 #[test]
-fn an_https_address_is_an_address_not_a_folder() {
-    let scratch = TempFolder::new("address-https");
-
-    // Port 1 on 127.0.0.1 is closed on the machines this suite runs on (a listener there would
-    // need root to start), so the connection is refused.
-    let output = against("https://127.0.0.1:1", &scratch, &["list"]);
-
-    assert!(!output.status.success(), "list succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert!(
-        stderr(&output).contains("Connection refused"),
-        "stderr was {}",
-        stderr(&output)
-    );
-    assert!(
-        stderr(&output).contains("could not reach the Store"),
-        "stderr was {}",
-        stderr(&output)
-    );
-    let created: Vec<_> = std::fs::read_dir(scratch.path())
-        .expect("the scratch folder can be read")
-        .collect();
-    assert!(created.is_empty(), "created {created:?}");
-}
-
-#[test]
-fn a_create_that_gets_no_answer_says_its_outcome_is_unknown_and_shows_the_key_rerun() {
-    let scratch = TempFolder::new("address-unknown-outcome");
-
-    // Port 1 on 127.0.0.1 refuses connections (see the https test above), so every attempt gets
-    // no answer until the 30-second retry limit.
-    let output = against(
-        "http://127.0.0.1:1",
-        &scratch,
-        &[
-            "create",
-            "--from",
-            "alice",
-            "--to",
-            "bob",
-            "--subject",
-            "lunch",
-            "--key",
-            "deploy-1",
-        ],
-    );
-
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "stderr was {}",
-        stderr(&output)
-    );
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    let error = stderr(&output);
-    assert!(
-        error.contains("whether the Message was stored is unknown"),
-        "stderr was {error}"
-    );
-    assert!(
-        error.contains("run the same command again with --key=deploy-1 to store it at most once"),
-        "stderr was {error}"
-    );
-    assert_eq!(error.matches("deploy-1").count(), 1, "stderr was {error}");
-    assert!(
-        error.contains("Connection refused"),
-        "the transport cause is missing, stderr was {error}"
-    );
-}
-
-#[test]
 fn a_create_answered_with_an_unreadable_id_says_its_outcome_is_unknown_and_shows_the_key_rerun() {
     let service = ScriptedService::start();
     service.answer_create(Ok(v1::CreateResponse {
@@ -469,24 +409,100 @@ fn a_show_answered_with_an_unreadable_value_prints_the_decode_error_alone_and_is
     assert_eq!(service.shows_received().len(), 1, "the show was sent again");
 }
 
+/// Kills and reaps the command on every path out of a test, a panic included.
+struct KillOnDrop(Option<std::process::Child>);
+
+impl KillOnDrop {
+    fn child(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("the command is not yet collected")
+    }
+
+    fn stop_and_collect(mut self) -> std::process::Output {
+        let mut child = self.0.take().expect("the command is not yet collected");
+        child.kill().expect("the command can be stopped");
+        child.wait_with_output().expect("the command ends")
+    }
+}
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The first byte the command sends to `listener`, or why none arrived: the command ended, 20
+/// seconds passed without a connection, or the connection sent nothing for 10 seconds.
+fn first_byte_sent_to(
+    listener: &std::net::TcpListener,
+    command: &mut std::process::Child,
+) -> Result<u8, String> {
+    use std::io::Read;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut connection = loop {
+        match listener.accept() {
+            Ok((connection, _)) => break connection,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= deadline {
+                    return Err("no connection within 20 seconds".to_owned());
+                }
+                if let Some(status) = command.try_wait().map_err(|error| error.to_string())? {
+                    return Err(format!("the command ended with {status} before connecting"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(error) => return Err(format!("accept failed: {error}")),
+        }
+    };
+    connection
+        .set_nonblocking(false)
+        .and_then(|()| connection.set_read_timeout(Some(std::time::Duration::from_secs(10))))
+        .map_err(|error| format!("the connection could not be set up: {error}"))?;
+    let mut byte = [0_u8; 1];
+    connection
+        .read_exact(&mut byte)
+        .map_err(|error| format!("the command sent no byte: {error}"))?;
+    Ok(byte[0])
+}
+
 #[test]
-fn an_https_address_starts_a_tls_handshake_with_the_server() {
-    // The scripted service speaks plaintext, so the handshake with it fails; the failure is the
-    // handshake's own: rustls (the TLS library the tonic client is built with) reports the
-    // plaintext reply as InvalidContentType, which a build without a TLS feature never reaches.
-    let service = ScriptedService::start();
+fn an_https_address_is_an_address_not_a_folder_and_starts_a_tls_handshake_with_the_server() {
+    // A listener that never answers stands in for the server. The command's first bytes to it
+    // are a TLS record: a ClientHello starts with the handshake record type 0x16, which a
+    // plaintext HTTP/2 connection never sends first. The command is killed once it has been
+    // seen to start the handshake, so the test does not wait out the RPC Store's retry limit.
+    const TLS_HANDSHAKE_RECORD: u8 = 0x16;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port can be bound");
+    listener
+        .set_nonblocking(true)
+        .expect("the listener can be made non-blocking");
+    let address = format!(
+        "https://{}",
+        listener.local_addr().expect("a bound address")
+    );
     let scratch = TempFolder::new("address-https-handshake");
-    let https_address = service.address().replacen("http://", "https://", 1);
+    let mut command = KillOnDrop(Some(
+        against_command(&address, &scratch, &["list"])
+            .spawn()
+            .expect("the snailbox binary runs"),
+    ));
 
-    let output = against(&https_address, &scratch, &["list"]);
+    let first_byte = first_byte_sent_to(&listener, command.child());
 
-    assert!(!output.status.success(), "list succeeded");
-    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
-    assert!(
-        stderr(&output).contains("InvalidContentType"),
+    let output = command.stop_and_collect();
+    assert_eq!(
+        first_byte,
+        Ok(TLS_HANDSHAKE_RECORD),
         "stderr was {}",
         stderr(&output)
     );
+    let created: Vec<_> = std::fs::read_dir(scratch.path())
+        .expect("the scratch folder can be read")
+        .collect();
+    assert!(created.is_empty(), "created {created:?}");
 }
 
 #[test]
