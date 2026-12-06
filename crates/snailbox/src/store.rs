@@ -218,8 +218,9 @@ impl ListFilter {
         .filter_map(|(argument, prefix)| prefix.as_ref().map(|prefix| (argument, prefix)))
     }
 
-    /// The argument whose field holds `prefix`, the first in field order when several do, and
-    /// `None` when none does.
+    /// The argument whose field holds `prefix`, the first in field order when several do. It is
+    /// `None` when no field holds `prefix`, as when a server echoes back a prefix this filter was
+    /// not given.
     pub fn argument_for(&self, prefix: &IdPrefix) -> Option<IdArgument> {
         self.id_arguments()
             .find(|(_, held)| *held == prefix)

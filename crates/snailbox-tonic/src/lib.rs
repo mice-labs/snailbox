@@ -191,6 +191,7 @@ impl Store for RpcStore {
             })
             .map_err(CouldNotReach)?
             .map_err(|status| {
+                // The same fallback as in `list`, for the same echoed prefix.
                 store_error_from(status, |prefix| {
                     filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
                 })
