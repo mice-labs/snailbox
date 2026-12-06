@@ -169,8 +169,8 @@ fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWir
 }
 
 impl v1::ListRequest {
-    /// The request that lists the Messages `filter` matches. When `to` is given, only those with
-    /// `to` among their Receivers are listed.
+    /// The request for `Store::list` with `to` and `filter`; what it lists is as that method
+    /// says.
     pub fn new(to: Option<&Name>, filter: &ListFilter) -> Self {
         Self {
             to: to.map(Name::to_string),
@@ -427,9 +427,8 @@ impl TryFrom<v1::ListResponse> for Listing {
 }
 
 impl v1::InboxListRequest {
-    /// The request that lists the Messages `receiver` has a Delivery for that `filter` matches. A
-    /// Delivery whose state is not among `states` is passed over before the limit applies; with no
-    /// `states`, no Delivery is passed over for its state.
+    /// The request for `Store::inbox_list` with `receiver`, `states` and `filter`; what it lists
+    /// is as that method says.
     pub fn new(receiver: &Name, states: &[DeliveryState], filter: &ListFilter) -> Self {
         Self {
             receiver: receiver.to_string(),
@@ -479,9 +478,8 @@ impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
 }
 
 impl v1::InboxMarkRequest {
-    /// The request that sets the Delivery of each of `prefixes` for `receiver` to `state`, all or
-    /// none. The Store refuses the whole request, marking none, when a prefix matches no Message
-    /// or several, or when a Message it names has no Delivery for `receiver`.
+    /// The request for `Store::inbox_mark` with `receiver`, `state` and `prefixes`; what it marks,
+    /// and when it marks none, is as that method says.
     pub fn new(receiver: &Name, state: DeliveryState, prefixes: &[IdPrefix]) -> Self {
         Self {
             receiver: receiver.to_string(),
@@ -575,10 +573,8 @@ impl TryFrom<v1::NewMessage> for NewMessage {
 }
 
 impl v1::CreateRequest {
-    /// The request that creates `new` under the Idempotency key `key`. Sending it again with the
-    /// same key and content, as the Store compares them (Sender, Receivers in order, subject, body
-    /// and parent), stores no second Message and answers with the first one's id; the same key
-    /// with other content is refused.
+    /// The request for `Store::create` with `key` and `new`; sent again with the same key, it is
+    /// answered as that method says for a key the Store already keeps.
     pub fn new(key: &IdempotencyKey, new: &NewMessage) -> Self {
         Self {
             idempotency_key: key.to_string(),
