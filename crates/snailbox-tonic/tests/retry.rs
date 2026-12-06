@@ -208,7 +208,7 @@ fn a_create_the_service_answers_unavailable_until_the_retry_limit_fails_as_an_un
     assert!(
         last.downcast_ref::<tonic::Status>()
             .is_some_and(|status| status.message() == "busy"),
-        "the last attempt ended as {last:?}, not as the service's Unavailable answer"
+        "the cause was {last:?}, not the service's Unavailable answer"
     );
     assert!(
         took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
@@ -290,7 +290,7 @@ fn an_inbox_mark_answered_unavailable_to_the_limit_fails_as_a_store_that_cannot_
 }
 
 /// `error` is a Store that could not be reached once the retry limit passed, whose cause chain
-/// ends in the service's own Unavailable answer, carrying `message`, to the last attempt.
+/// ends in the service's own Unavailable answer, carrying `message`.
 fn assert_could_not_reach_the_store_after_the_unavailable_answer(error: StoreError, message: &str) {
     let cause = cause_of_a_store_that_could_not_be_reached(error);
     let last = cause_once_the_retry_limit_passed(cause.source().expect("the cause names why"));
@@ -298,7 +298,7 @@ fn assert_could_not_reach_the_store_after_the_unavailable_answer(error: StoreErr
         last.downcast_ref::<tonic::Status>().is_some_and(|status| {
             status.code() == tonic::Code::Unavailable && status.message() == message
         }),
-        "the last attempt ended as {last:?}, not as the service's Unavailable answer {message:?}"
+        "the cause was {last:?}, not the service's Unavailable answer {message:?}"
     );
 }
 
@@ -367,7 +367,7 @@ fn a_create_no_service_answers_by_the_retry_limit_fails_as_an_unknown_outcome() 
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    assert_the_last_attempt_was_refused(cause_once_the_retry_limit_passed(cause.as_ref()));
+    assert_the_cause_is_a_refused_connection(cause_once_the_retry_limit_passed(cause.as_ref()));
     assert!(
         took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
         "the create gave up after {took:?}"
@@ -465,13 +465,13 @@ fn an_attempt_cut_short_at_the_retry_limit_leaves_the_failure_of_the_attempt_bef
     );
 }
 
-/// A refused attempt ends at once, so a last attempt that ended refused, not at the attempt's
+/// A refused attempt ends at once, so a cause that is a refused connection, not an attempt's
 /// deadline, shows attempts kept being made until the retry limit passed.
-fn assert_the_last_attempt_was_refused(last: &(dyn Error + 'static)) {
+fn assert_the_cause_is_a_refused_connection(last: &(dyn Error + 'static)) {
     assert!(
         last.downcast_ref::<tonic::Status>()
             .is_some_and(|status| status.source().is_some()),
-        "the last attempt ended as {last:?}, not as a refused connection"
+        "the cause was {last:?}, not a refused connection"
     );
 }
 
@@ -524,7 +524,7 @@ fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_
         .expect_err("no service answers");
 
     let cause = cause_of_a_store_that_could_not_be_reached(error);
-    assert_the_last_attempt_was_refused(cause_once_the_retry_limit_passed(
+    assert_the_cause_is_a_refused_connection(cause_once_the_retry_limit_passed(
         cause.source().expect("the cause names why"),
     ));
 }

@@ -330,9 +330,10 @@ impl CliError {
     /// (`StoreError::KeyUsedForOtherContent`) print a key. The rerun spells `--key=<KEY>`,
     /// because clap takes a key starting with `-` as a flag when it follows `--key` after a
     /// space. `cause` is the failure the Store's `StoreError::OutcomeUnknown` carries; that
-    /// error's own text and every cause down its source chain (the last attempt's refused
-    /// connection, TLS error or `UNAVAILABLE` status included) open the message, formatted
-    /// through anyhow's `{:#}` as the other failures are.
+    /// error's own text and every cause down its source chain (the refused connection, TLS error,
+    /// `UNAVAILABLE` status or timeout that ended the last attempt to end, or the retry limit's
+    /// own timeout when none had, included) open the message, formatted through anyhow's `{:#}`
+    /// as the other failures are.
     fn outcome_unknown(
         key: &IdempotencyKey,
         cause: Box<dyn std::error::Error + Send + Sync>,

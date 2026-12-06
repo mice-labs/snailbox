@@ -46,11 +46,11 @@ impl Default for Retry {
 #[error("the Store stayed unavailable for {retry_limit:?}")]
 pub struct StayedUnavailable {
     retry_limit: Duration,
-    /// How the last attempt that ended failed: the client's own status for a transport failure (a
-    /// connection refused or dropped, or a failed TLS handshake), the Unavailable status the
-    /// server or a proxy before it answered with, or the attempt deadline that passed. An attempt
-    /// the retry limit cuts short while it runs has not ended, so this is how the attempt before
-    /// it failed; when no attempt had ended, the retry limit's own deadline.
+    /// How the last attempt that ended failed: the client's own status for a transport failure
+    /// (a connection refused or dropped, or a failed TLS handshake), the Unavailable status the
+    /// server or a proxy before it answered with, or the attempt deadline that passed. An
+    /// attempt the retry limit cuts short while it runs has not ended, so this is how the
+    /// attempt before it failed; when no attempt had ended, the retry limit's own deadline.
     #[source]
     last: Box<dyn std::error::Error + Send + Sync>,
 }

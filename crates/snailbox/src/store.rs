@@ -154,9 +154,9 @@ pub enum StoreError {
     },
     /// `create` ended with no answer from the Store, or with only `UNAVAILABLE` answers that a
     /// proxy may have sent after forwarding the call, so whether it stored the Message is
-    /// unknown; `cause` names the last attempt's failure. Creating again with the same
-    /// Idempotency key stores the Message at most once. The caller holds that key, so the error
-    /// does not carry it.
+    /// unknown; `cause` names how the last attempt that ended failed, or the retry limit's own
+    /// timeout when none had ended. Creating again with the same Idempotency key stores the
+    /// Message at most once. The caller holds that key, so the error does not carry it.
     #[error(
         "the Store gave no answer, or only UNAVAILABLE ones, so whether the Message was stored \
          is unknown"
