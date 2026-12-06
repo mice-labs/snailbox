@@ -7,7 +7,6 @@ use std::future::Future;
 use std::time::Duration;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
-use tokio::time::Instant;
 use tonic::{Code, Status};
 
 /// How long the RPC Store keeps sending a call that got no answer or an Unavailable one. Each
@@ -47,9 +46,11 @@ impl Default for Retry {
 #[error("the Store stayed unavailable for {retry_limit:?}")]
 pub struct StayedUnavailable {
     retry_limit: Duration,
-    /// How the last attempt failed: the client's own status for a transport failure (a
+    /// How the last attempt that ended failed: the client's own status for a transport failure (a
     /// connection refused or dropped, or a failed TLS handshake), the Unavailable status the
-    /// server or a proxy before it answered with, or the deadline that passed.
+    /// server or a proxy before it answered with, or the attempt deadline that passed. An attempt
+    /// the retry limit cuts short while it runs has not ended, so this is how the attempt before
+    /// it failed; when no attempt had ended, the retry limit's own deadline.
     #[source]
     last: Box<dyn std::error::Error + Send + Sync>,
 }
@@ -65,9 +66,8 @@ impl Retry {
     where
         Attempt: Future<Output = Result<T, Status>>,
     {
-        let deadline = Instant::now() + self.retry_limit;
-        // backon's own total-delay limit counts only the waits, not the attempts, so the
-        // deadline above is what ends the call.
+        // backon's own total-delay limit counts only the waits, not the attempts, so the timeout
+        // around the loop is what ends the call.
         let mut delays = ExponentialBuilder::new()
             .with_min_delay(self.first_delay)
             .with_max_delay(self.max_delay)
@@ -75,25 +75,26 @@ impl Retry {
             .with_jitter()
             .without_max_times()
             .build();
-        loop {
-            let attempt_ends = deadline.min(Instant::now() + self.attempt_deadline);
-            let last: Box<dyn std::error::Error + Send + Sync> =
-                match tokio::time::timeout_at(attempt_ends, attempt()).await {
-                    Ok(Err(status)) if is_retryable(&status) => Box::new(status),
-                    Ok(answer) => return Ok(answer),
-                    Err(elapsed) => Box::new(elapsed),
-                };
-            let delay = delays
-                .next()
-                .expect("a backoff with no limit on attempts or on total delay never runs out");
-            tokio::time::sleep_until(deadline.min(Instant::now() + delay)).await;
-            if Instant::now() >= deadline {
-                return Err(StayedUnavailable {
-                    retry_limit: self.retry_limit,
-                    last,
-                });
+        // Held outside the loop so it survives the loop being cancelled by the timeout.
+        let mut last: Option<Box<dyn std::error::Error + Send + Sync>> = None;
+        let attempts = async {
+            loop {
+                match tokio::time::timeout(self.attempt_deadline, attempt()).await {
+                    Ok(Err(status)) if is_retryable(&status) => last = Some(Box::new(status)),
+                    Ok(answer) => return answer,
+                    Err(elapsed) => last = Some(Box::new(elapsed)),
+                }
+                let delay = delays
+                    .next()
+                    .expect("a backoff with no limit on attempts or on total delay never runs out");
+                tokio::time::sleep(delay).await;
             }
-        }
+        };
+        let outcome = tokio::time::timeout(self.retry_limit, attempts).await;
+        outcome.map_err(|elapsed| StayedUnavailable {
+            retry_limit: self.retry_limit,
+            last: last.unwrap_or_else(|| Box::new(elapsed)),
+        })
     }
 }
 

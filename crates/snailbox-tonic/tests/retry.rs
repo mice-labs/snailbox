@@ -428,11 +428,41 @@ fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadlin
     assert!(
         last_attempt_once_the_retry_limit_passed(cause.as_ref())
             .is::<tokio::time::error::Elapsed>(),
-        "the last attempt did not end at the retry limit"
+        "the retry limit's own deadline was not the cause, with no attempt ended before it"
     );
     assert!(
         took >= SHORT_RETRY.retry_limit && took < ENDED_WITHIN,
         "the create ended after {took:?}, not at the retry limit"
+    );
+}
+
+/// The retry limit ends an attempt still in flight without recording how that attempt ended, so
+/// the failure the call reports is the one before it.
+#[test]
+fn an_attempt_cut_short_at_the_retry_limit_leaves_the_failure_of_the_attempt_before_it() {
+    let service = answering_create_with_an_id();
+    service.cue_create(Cue::Unavailable);
+    service.cue_create(Cue::Delay(ANSWER_DELAY));
+    let retry = Retry {
+        attempt_deadline: PROMPTLY,
+        ..SHORT_RETRY
+    };
+
+    let error = RpcStore::with_retry(service.address(), retry)
+        .expect("the address is valid")
+        .create(&key("retry-1"), &new_message())
+        .expect_err("the second attempt's answer comes after the retry limit");
+
+    let StoreError::OutcomeUnknown { cause } = error else {
+        panic!("the call failed as {error:?}, not as an unknown outcome");
+    };
+    let last = last_attempt_once_the_retry_limit_passed(cause.as_ref());
+    assert!(
+        last.downcast_ref::<tonic::Status>().is_some_and(|status| {
+            status.code() == tonic::Code::Unavailable
+                && status.message() == "the test cued Unavailable"
+        }),
+        "the last failure was {last:?}, not the first attempt's Unavailable answer"
     );
 }
 
