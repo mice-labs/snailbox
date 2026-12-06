@@ -96,7 +96,7 @@ Message's id: no other command takes it, and `show`, `list` and `inbox list` nev
 clap refuses a blank `--key` with exit status 2 and stores nothing.
 
 Against a server address (see `SNAILBOX_STORE` below), a `create` can end with no answer, or
-with only `UNAVAILABLE` answers, so that whether the Message was stored is unknown. It then
+with only `UNAVAILABLE` answers, or with an answer it cannot read, so that whether the Message was stored is unknown. It then
 exits 1 and says so on standard error, and the message gives the causes of the last attempt
 that ended, or of the retry limit's own timeout when none had ended before it cut one short
 (such as a refused connection, a TLS error, an `UNAVAILABLE` status or a timeout), then the

@@ -1,7 +1,8 @@
 //! When the scripted snailbox.v1 service answers with nothing the RPC Store can read, the call
-//! fails as `StoreError::Unavailable`: the service answers with a value that is no core value,
-//! or fails the call with an internal status. Each call crosses a real connection to
-//! 127.0.0.1. A call that gets no answer at all, or an Unavailable status, is sent again; those
+//! fails as `StoreError::Unavailable`, except a `create`, which fails as
+//! `StoreError::OutcomeUnknown` because the Message may have been stored: the service answers
+//! with a value that is no core value, or fails the call with an internal status. Each call
+//! crosses a real connection to 127.0.0.1. A call that gets no answer at all, or an Unavailable status, is sent again; those
 //! are in `retry.rs`.
 
 mod common;
@@ -31,7 +32,7 @@ fn a_show_answered_with_no_message_fails_as_unavailable() {
 }
 
 #[test]
-fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_unavailable() {
+fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_outcome_unknown() {
     let service = ScriptedService::start();
     service.answer_create(Ok(v1::CreateResponse {
         id: "not a uuid".to_owned(),
@@ -41,7 +42,10 @@ fn a_create_answered_with_an_id_that_is_no_uuid_fails_as_unavailable() {
         .create(&key("retry-1"), &new_message())
         .expect_err("an id that is no UUID cannot be read");
 
-    assert_eq!(cause_of(error), "the id field holds no valid value");
+    let StoreError::OutcomeUnknown { cause } = error else {
+        panic!("the call failed as {error:?}, not as OutcomeUnknown");
+    };
+    assert_eq!(cause.to_string(), "the id field holds no valid value");
 }
 
 fn listed_message_with_no_created_at() -> v1::ListedMessage {

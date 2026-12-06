@@ -152,9 +152,9 @@ pub enum StoreError {
         #[source]
         cause: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// `create` ended with no answer from the Store, or with only `UNAVAILABLE` answers that a
-    /// proxy may have sent after forwarding the call, so whether it stored the Message is
-    /// unknown. Creating again with the same Idempotency key stores the Message at most once. The
+    /// `create` ended with no answer from the Store, with only `UNAVAILABLE` answers that a
+    /// proxy may have sent after forwarding the call, or with an answer that cannot be read, so
+    /// whether it stored the Message is unknown. Creating again with the same Idempotency key stores the Message at most once. The
     /// caller holds that key, so the error does not carry it. `cause` is the implementation's own
     /// error, which says why no usable answer arrived; each implementation documents what it
     /// holds, the RPC Store in `snailbox-tonic`.
