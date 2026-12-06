@@ -2,13 +2,13 @@
 //! deadline passes, or the answer is an Unavailable status, the RPC Store sends the call again,
 //! doubling the base of each wait up to `max_delay` and adding a random part of up to that base,
 //! until another answer arrives or the retry limit passes, which also cuts short a wait or an
-//! attempt still running. A create resends its Idempotency key and, at the retry limit, fails as an unknown
-//! outcome; any other call fails as a Store that could not be reached. Any other answer, an
-//! error status included, ends the call. The tests set the retry figures in code, mostly to
-//! `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each call crosses a
-//! real connection or is refused there. Waits are checked against the clock, within a slack
-//! that a heavily loaded machine could exceed; the jitter test also fails, about once in 15,000
-//! runs, when every random part falls short by chance.
+//! attempt still running. A create resends its Idempotency key and, at the retry limit, fails as
+//! an unknown outcome; any other call fails as a Store that could not be reached. Any other
+//! answer, an error status included, ends the call. The tests set the retry figures in code,
+//! mostly to `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each call
+//! crosses a real connection or is refused there. Waits are checked against the clock, within a
+//! slack that a heavily loaded machine could exceed; the jitter test also fails, about once in
+//! 15,000 runs, when every random part falls short by chance.
 
 mod common;
 

@@ -132,6 +132,16 @@ impl From<CouldNotReach> for StoreError {
     }
 }
 
+/// The Store error an error status from `list` or `inbox_list` stands for, naming the argument
+/// of `filter` that holds the prefix the status echoes.
+fn listing_error(status: Status, filter: &ListFilter) -> StoreError {
+    // A server that echoes a prefix no field holds breaks the contract; the error then names
+    // `--thread`, the last field, rather than failing a second time.
+    store_error_from(status, |prefix| {
+        filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
+    })
+}
+
 impl Store for RpcStore {
     fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId, StoreError> {
         let request = v1::CreateRequest::new(key, new);
@@ -167,13 +177,7 @@ impl Store for RpcStore {
                 async move { client.list(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| {
-                // A server that echoes a prefix no field holds breaks the contract; the error then
-                // names `--thread`, the last field, rather than failing a second time.
-                store_error_from(status, |prefix| {
-                    filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
-                })
-            })?;
+            .map_err(|status| listing_error(status, filter))?;
         Ok(response.into_inner().try_into()?)
     }
 
@@ -190,12 +194,7 @@ impl Store for RpcStore {
                 async move { client.inbox_list(request).await }
             })
             .map_err(CouldNotReach)?
-            .map_err(|status| {
-                // The same fallback as in `list`, for the same echoed prefix.
-                store_error_from(status, |prefix| {
-                    filter.argument_for(prefix).unwrap_or(IdArgument::Thread)
-                })
-            })?;
+            .map_err(|status| listing_error(status, filter))?;
         Ok(response.into_inner().try_into()?)
     }
 
