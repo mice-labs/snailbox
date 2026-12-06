@@ -396,12 +396,20 @@ fn a_wait_still_running_at_the_retry_limit_is_cut_short() {
     );
 }
 
-/// The attempt's deadline is far past the retry limit, so only the retry limit can end this
-/// attempt while its answer is still on its way.
+/// How long the scripted answer waits in the in-flight test below. It is past `SHORT_RETRY`'s
+/// retry limit, and twice `CUT_SHORT_BY`.
+const ANSWER_DELAY: Duration = Duration::from_secs(2);
+
+/// The bound the in-flight test's call must end within: half of `ANSWER_DELAY`, so a call that
+/// waited for the answer fails it.
+const CUT_SHORT_BY: Duration = Duration::from_secs(ANSWER_DELAY.as_secs() / 2);
+
+/// The attempt's deadline is far past the retry limit, so the retry limit ends this attempt before
+/// its answer or its deadline, whichever would come first.
 #[test]
 fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadline() {
     let service = answering_create_with_an_id();
-    service.cue_create(Cue::Delay(Duration::from_secs(2)));
+    service.cue_create(Cue::Delay(ANSWER_DELAY));
     let retry = Retry {
         attempt_deadline: PROMPTLY,
         ..SHORT_RETRY
@@ -423,7 +431,7 @@ fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadlin
         "the last attempt did not end at the retry limit"
     );
     assert!(
-        took >= SHORT_RETRY.retry_limit && took < Duration::from_secs(1),
+        took >= SHORT_RETRY.retry_limit && took < CUT_SHORT_BY,
         "the create ended after {took:?}, not at the retry limit"
     );
 }
