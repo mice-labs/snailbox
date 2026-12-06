@@ -134,7 +134,7 @@ impl From<CouldNotReach> for StoreError {
 
 impl Store for RpcStore {
     fn create(&mut self, key: &IdempotencyKey, new: &NewMessage) -> Result<MessageId, StoreError> {
-        let request = v1::CreateRequest::from((key, new));
+        let request = v1::CreateRequest::new(key, new);
         let response = self
             .call(|mut client| {
                 let request = request.clone();
@@ -160,7 +160,7 @@ impl Store for RpcStore {
     }
 
     fn list(&self, to: Option<&Name>, filter: &ListFilter) -> Result<Listing, StoreError> {
-        let request = v1::ListRequest::from((to, filter));
+        let request = v1::ListRequest::new(to, filter);
         let response = self
             .call(|mut client| {
                 let request = request.clone();
@@ -177,7 +177,7 @@ impl Store for RpcStore {
         states: &[DeliveryState],
         filter: &ListFilter,
     ) -> Result<Listing<InboxEntry>, StoreError> {
-        let request = v1::InboxListRequest::from((receiver, states, filter));
+        let request = v1::InboxListRequest::new(receiver, states, filter);
         let response = self
             .call(|mut client| {
                 let request = request.clone();
@@ -194,7 +194,7 @@ impl Store for RpcStore {
         state: DeliveryState,
         prefixes: &[IdPrefix],
     ) -> Result<(), StoreError> {
-        let request = v1::InboxMarkRequest::from((receiver, state, prefixes));
+        let request = v1::InboxMarkRequest::new(receiver, state, prefixes);
         self.call(|mut client| {
             let request = request.clone();
             async move { client.inbox_mark(request).await }

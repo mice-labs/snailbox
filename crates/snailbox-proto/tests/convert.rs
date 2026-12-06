@@ -84,7 +84,7 @@ fn a_create_request_carries_the_idempotency_key_and_the_new_message_there_and_ba
     let key: IdempotencyKey = "retry-1".parse().expect("the key is not blank");
     let new = lunch();
 
-    let request = CreateRequest::from((&key, &new));
+    let request = CreateRequest::new(&key, &new);
 
     assert_eq!(request.idempotency_key, "retry-1");
     let (key_back, new_back) =
@@ -102,7 +102,7 @@ fn a_create_request_with_no_body_and_no_reply_to_carries_neither_there_and_back(
         ..lunch()
     };
 
-    let request = CreateRequest::from((&key, &new));
+    let request = CreateRequest::new(&key, &new);
 
     let message = request.message.as_ref().expect("the message is set");
     assert_eq!((&message.body, &message.reply_to), (&None, &None));
@@ -142,7 +142,7 @@ fn a_list_request_carries_the_receiver_and_every_filter_field_there_and_back() {
     let to = name("bob");
     let filter = full_filter();
 
-    let request = ListRequest::from((Some(&to), &filter));
+    let request = ListRequest::new(Some(&to), &filter);
 
     assert_eq!(request.filter.as_ref().map(|filter| filter.limit), Some(2));
     let (to_back, filter_back) =
@@ -168,7 +168,7 @@ fn empty_filter() -> ListFilter {
 fn a_list_request_with_no_receiver_and_an_empty_filter_carries_no_field_there_and_back() {
     let filter = empty_filter();
 
-    let request = ListRequest::from((None, &filter));
+    let request = ListRequest::new(None, &filter);
 
     assert_eq!(request.to, None);
     assert_eq!(
@@ -191,7 +191,7 @@ fn a_list_request_with_no_receiver_and_an_empty_filter_carries_no_field_there_an
 
 #[test]
 fn a_zero_limit_is_refused() {
-    let mut request = ListRequest::from((None, &full_filter()));
+    let mut request = ListRequest::new(None, &full_filter());
     request.filter.as_mut().expect("the filter is set").limit = 0;
 
     let error = <(Option<Name>, ListFilter)>::try_from(request).expect_err("0 is no Limit");
@@ -282,7 +282,7 @@ fn an_inbox_list_request_carries_the_receiver_the_states_and_the_filter_there_an
     let states = [DeliveryState::Unread, DeliveryState::Archived];
     let filter = full_filter();
 
-    let request = InboxListRequest::from((&receiver, &states[..], &filter));
+    let request = InboxListRequest::new(&receiver, &states[..], &filter);
 
     assert_eq!(
         request.states,
@@ -332,7 +332,7 @@ fn an_inbox_mark_request_carries_the_receiver_the_state_and_every_prefix_there_a
     let receiver = name("bob");
     let prefixes = [prefix("0b6f"), prefix("7c1d")];
 
-    let request = InboxMarkRequest::from((&receiver, DeliveryState::Read, &prefixes[..]));
+    let request = InboxMarkRequest::new(&receiver, DeliveryState::Read, &prefixes[..]);
 
     assert_eq!(request.state, v1::DeliveryState::Read as i32);
     let (receiver_back, state_back, prefixes_back) =
@@ -415,7 +415,7 @@ fn a_malformed_message_id_is_refused_naming_its_field() {
 }
 
 fn create_request() -> CreateRequest {
-    CreateRequest::from((&"retry-1".parse().expect("the key is not blank"), &lunch()))
+    CreateRequest::new(&"retry-1".parse().expect("the key is not blank"), &lunch())
 }
 
 #[test]
@@ -454,7 +454,7 @@ fn an_unknown_delivery_state_is_refused_with_its_number() {
 
 #[test]
 fn an_unspecified_delivery_state_is_refused_with_its_number() {
-    let mut request = InboxMarkRequest::from((&name("bob"), DeliveryState::Read, &[][..]));
+    let mut request = InboxMarkRequest::new(&name("bob"), DeliveryState::Read, &[][..]);
     request.state = v1::DeliveryState::Unspecified as i32;
 
     let error = <(Name, DeliveryState, Vec<IdPrefix>)>::try_from(request)
@@ -518,7 +518,7 @@ fn a_create_request_without_its_message_is_refused() {
 
 #[test]
 fn a_list_request_without_its_filter_is_refused() {
-    let mut request = ListRequest::from((None, &full_filter()));
+    let mut request = ListRequest::new(None, &full_filter());
     request.filter = None;
 
     let error = <(Option<Name>, ListFilter)>::try_from(request)

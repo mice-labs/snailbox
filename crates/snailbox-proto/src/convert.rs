@@ -1,6 +1,7 @@
 //! Conversions between snailbox's core types and the generated snailbox.v1 messages: `From` from
 //! a core value to its message, and `TryFrom` back, which fails with a `FromWireError` when the
-//! message holds what no core value can.
+//! message holds what no core value can. A request built from several core values is a named
+//! constructor on its message instead, so each input's role is named at the call site.
 
 use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
@@ -166,8 +167,9 @@ fn required_filter(filter: Option<v1::ListFilter>) -> Result<ListFilter, FromWir
         .try_into()
 }
 
-impl From<(Option<&Name>, &ListFilter)> for v1::ListRequest {
-    fn from((to, filter): (Option<&Name>, &ListFilter)) -> Self {
+impl v1::ListRequest {
+    /// The request that lists the Messages `filter` matches, with the Receiver `to` when given.
+    pub fn new(to: Option<&Name>, filter: &ListFilter) -> Self {
         Self {
             to: to.map(Name::to_string),
             filter: Some(filter.into()),
@@ -422,8 +424,10 @@ impl TryFrom<v1::ListResponse> for Listing {
     }
 }
 
-impl From<(&Name, &[DeliveryState], &ListFilter)> for v1::InboxListRequest {
-    fn from((receiver, states, filter): (&Name, &[DeliveryState], &ListFilter)) -> Self {
+impl v1::InboxListRequest {
+    /// The request that lists the Messages `receiver` has a Delivery for in one of `states` and
+    /// that `filter` matches.
+    pub fn new(receiver: &Name, states: &[DeliveryState], filter: &ListFilter) -> Self {
         Self {
             receiver: receiver.to_string(),
             states: states
@@ -471,8 +475,9 @@ impl TryFrom<v1::InboxListResponse> for Listing<InboxEntry> {
     }
 }
 
-impl From<(&Name, DeliveryState, &[IdPrefix])> for v1::InboxMarkRequest {
-    fn from((receiver, state, prefixes): (&Name, DeliveryState, &[IdPrefix])) -> Self {
+impl v1::InboxMarkRequest {
+    /// The request that sets the Delivery of each of `prefixes` for `receiver` to `state`.
+    pub fn new(receiver: &Name, state: DeliveryState, prefixes: &[IdPrefix]) -> Self {
         Self {
             receiver: receiver.to_string(),
             state: v1::DeliveryState::from(state).into(),
@@ -564,8 +569,9 @@ impl TryFrom<v1::NewMessage> for NewMessage {
     }
 }
 
-impl From<(&IdempotencyKey, &NewMessage)> for v1::CreateRequest {
-    fn from((key, new): (&IdempotencyKey, &NewMessage)) -> Self {
+impl v1::CreateRequest {
+    /// The request that creates `new` under the Idempotency key `key`.
+    pub fn new(key: &IdempotencyKey, new: &NewMessage) -> Self {
         Self {
             idempotency_key: key.to_string(),
             message: Some(new.into()),
