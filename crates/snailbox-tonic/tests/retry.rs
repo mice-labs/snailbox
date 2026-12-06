@@ -204,7 +204,7 @@ fn a_create_the_service_answers_unavailable_until_the_retry_limit_fails_as_an_un
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    let last = last_attempt_once_the_retry_limit_passed(cause.as_ref());
+    let last = cause_once_the_retry_limit_passed(cause.as_ref());
     assert!(
         last.downcast_ref::<tonic::Status>()
             .is_some_and(|status| status.message() == "busy"),
@@ -293,8 +293,7 @@ fn an_inbox_mark_answered_unavailable_to_the_limit_fails_as_a_store_that_cannot_
 /// ends in the service's own Unavailable answer, carrying `message`, to the last attempt.
 fn assert_could_not_reach_the_store_after_the_unavailable_answer(error: StoreError, message: &str) {
     let cause = cause_of_a_store_that_could_not_be_reached(error);
-    let last =
-        last_attempt_once_the_retry_limit_passed(cause.source().expect("the cause names why"));
+    let last = cause_once_the_retry_limit_passed(cause.source().expect("the cause names why"));
     assert!(
         last.downcast_ref::<tonic::Status>().is_some_and(|status| {
             status.code() == tonic::Code::Unavailable && status.message() == message
@@ -312,9 +311,10 @@ fn cause_of_a_store_that_could_not_be_reached(error: StoreError) -> Box<dyn Erro
     cause
 }
 
-/// How the last attempt failed, once `gave_up` is checked to be `SHORT_RETRY`'s retry limit
-/// passing.
-fn last_attempt_once_the_retry_limit_passed<'a>(
+/// What the retry limit's give-up carries as its source, once `gave_up` is checked to be
+/// `SHORT_RETRY`'s retry limit passing: the failure of the last attempt that ended, or the retry
+/// limit's own `Elapsed` when no attempt had ended before it cut one short.
+fn cause_once_the_retry_limit_passed<'a>(
     gave_up: &'a (dyn Error + 'static),
 ) -> &'a (dyn Error + 'static) {
     assert_eq!(
@@ -323,7 +323,7 @@ fn last_attempt_once_the_retry_limit_passed<'a>(
     );
     gave_up
         .source()
-        .expect("the cause names the last attempt's failure")
+        .expect("the give-up carries a cause: an attempt's failure or the retry limit's Elapsed")
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_create_no_service_answers_by_the_retry_limit_fails_as_an_unknown_outcome() 
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    assert_the_last_attempt_was_refused(last_attempt_once_the_retry_limit_passed(cause.as_ref()));
+    assert_the_last_attempt_was_refused(cause_once_the_retry_limit_passed(cause.as_ref()));
     assert!(
         took >= SHORT_RETRY.retry_limit && took < PROMPTLY,
         "the create gave up after {took:?}"
@@ -426,9 +426,8 @@ fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadlin
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
     assert!(
-        last_attempt_once_the_retry_limit_passed(cause.as_ref())
-            .is::<tokio::time::error::Elapsed>(),
-        "the retry limit's own deadline was not the cause, with no attempt ended before it"
+        cause_once_the_retry_limit_passed(cause.as_ref()).is::<tokio::time::error::Elapsed>(),
+        "the cause was not a timeout's Elapsed, though no attempt ended before the retry limit"
     );
     assert!(
         took >= SHORT_RETRY.retry_limit && took < ENDED_WITHIN,
@@ -456,7 +455,7 @@ fn an_attempt_cut_short_at_the_retry_limit_leaves_the_failure_of_the_attempt_bef
     let StoreError::OutcomeUnknown { cause } = error else {
         panic!("the call failed as {error:?}, not as an unknown outcome");
     };
-    let last = last_attempt_once_the_retry_limit_passed(cause.as_ref());
+    let last = cause_once_the_retry_limit_passed(cause.as_ref());
     assert!(
         last.downcast_ref::<tonic::Status>().is_some_and(|status| {
             status.code() == tonic::Code::Unavailable
@@ -525,7 +524,7 @@ fn a_show_no_service_answers_by_the_retry_limit_fails_as_a_store_that_cannot_be_
         .expect_err("no service answers");
 
     let cause = cause_of_a_store_that_could_not_be_reached(error);
-    assert_the_last_attempt_was_refused(last_attempt_once_the_retry_limit_passed(
+    assert_the_last_attempt_was_refused(cause_once_the_retry_limit_passed(
         cause.source().expect("the cause names why"),
     ));
 }
