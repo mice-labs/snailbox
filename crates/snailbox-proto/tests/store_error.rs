@@ -2,8 +2,9 @@
 //! and the client turns that status back into a StoreError. A failure that carries data comes
 //! back with the same data, a NoMessage's argument included; any other status, and a NoMessage
 //! whose argument is unspecified or unknown, comes back as a Store that could not be reached,
-//! read or written. An answer the client cannot decode, a FromWireError, comes back as a Store
-//! that could not be read, with the decode error as cause.
+//! read or written. A FromWireError is read as a Store that could not be read, with the decode
+//! error as cause; a status whose details hold no usable Failure is read as a Store that could
+//! not be reached, read or written, with the status as cause.
 
 use prost::Message as _;
 use snailbox::store::{IdArgument, StoreError};
@@ -325,7 +326,7 @@ fn a_status_without_usable_details_is_read_as_an_unavailable_store() {
 }
 
 #[test]
-fn a_failure_with_one_broken_field_is_refused_naming_that_field() {
+fn a_failure_with_one_broken_field_is_refused_with_its_reason() {
     let cases = [
         (
             "an empty NoMessage prefix",

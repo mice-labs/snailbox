@@ -10,8 +10,10 @@
 //! answer, or only Unavailable ones, until its retry limit passed; a server whose Store found
 //! one, such as a server that itself reaches its Store over gRPC, answers as for an unreachable
 //! Store, with the unknown outcome's message, and its client reads an unreachable Store.
-//! An answer that arrives but that the client cannot decode, a `FromWireError`, is read as a
-//! Store that could not be read too, with the decode error as its cause.
+//! An answer that a caller decodes and then cannot read, a `FromWireError`, converts through
+//! `From` to a Store that could not be read, with the decode error as its cause. `store_error_from`
+//! does not use that conversion: a status whose details hold no usable `Failure` reads as a Store
+//! that could not be reached, read or written, with the status as its cause.
 
 use prost::Message as _;
 use snailbox::store::StoreError;
@@ -25,7 +27,7 @@ use crate::v1::{KeyUsedForOtherContent, NoDelivery, NoMessage, SeveralMessages, 
 // Neither `StoreError` nor `Status` is this crate's, so the orphan rule leaves the two
 // conversions between them, `status_from` and `store_error_from`, as functions rather than
 // `From` impls. The match in `status_from` from `StoreError` to `Failure` stays a match: an
-// `Unavailable` has no `Failure`, and each arm also picks the status code.
+// `Unavailable` and an `OutcomeUnknown` have no `Failure`, and each arm also picks the status code.
 
 /// The status a server answers with when a Store operation fails with `error`.
 pub fn status_from(error: StoreError) -> Status {
@@ -93,8 +95,9 @@ impl From<FromWireError> for StoreError {
     }
 }
 
-/// The `StoreError` a `Failure` carries, or the `FromWireError` naming the field that holds no
-/// core value.
+/// The `StoreError` a `Failure` carries. A field that holds no core value fails with a
+/// `FromWireError` naming that field; a NoMessage argument that is unspecified or outside the
+/// wire enum fails with `UnknownIdArgument` naming its number instead.
 impl TryFrom<Failure> for StoreError {
     type Error = FromWireError;
 
