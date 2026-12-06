@@ -80,8 +80,9 @@ pub fn store_error_from(
     }
 }
 
-/// How a client reads a server's answer it cannot decode, as a Store that could not be read. A
-/// server decoding a request answers INVALID_ARGUMENT instead and never goes through StoreError.
+/// How a client reads a server's answer it cannot decode, as a Store that could not be read. The
+/// intended contract is that a server decoding a request answers INVALID_ARGUMENT instead, so the
+/// answer does not go through StoreError.
 impl From<FromWireError> for StoreError {
     fn from(cause: FromWireError) -> Self {
         StoreError::Unavailable {

@@ -118,7 +118,8 @@ impl RpcStore {
     }
 }
 
-/// Why `create` got no answer at the retry limit: its outcome is unknown.
+/// Why `create` got no answer at the retry limit: its outcome is unknown. `create` resends the
+/// same Idempotency key on each attempt, which is why a rerun of the call is safe.
 struct CreateUnanswered(StayedUnavailable);
 
 impl From<CreateUnanswered> for StoreError {
