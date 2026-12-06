@@ -9,6 +9,8 @@
 //! answer, or only Unavailable ones, until its retry limit passed; a server whose Store found
 //! one, such as a server that itself reaches its Store over gRPC, answers as for an unreachable
 //! Store, with the unknown outcome's message, and its client reads an unreachable Store.
+//! An answer that arrives but that the client cannot decode, a `FromWireError`, is read as a
+//! Store that could not be read too, with the decode error as its cause.
 
 use prost::Message as _;
 use snailbox::message::IdPrefix;
@@ -80,11 +82,12 @@ pub fn store_error_from(
     }
 }
 
-/// How a client reads a server's answer it cannot decode, as a Store that could not be read. A
-/// server that cannot decode a request is meant to answer INVALID_ARGUMENT, so its failure never
-/// goes through StoreError; that is the server's contract, and no server in this repo enforces
-/// it. If a server breaks it and sends an answer this client cannot decode, this client still
-/// reads it as `StoreError::Unavailable`.
+/// How a client reads an answer it cannot decode: as `StoreError::Unavailable`, with the decode
+/// error as its cause, whatever the server did to send that answer.
+///
+/// Requests are the other direction and do not pass through here: a server that cannot decode a
+/// request is expected to answer INVALID_ARGUMENT. Nothing in this repo enforces that, as no
+/// server lives here.
 impl From<FromWireError> for StoreError {
     fn from(cause: FromWireError) -> Self {
         StoreError::Unavailable {

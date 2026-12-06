@@ -2,7 +2,8 @@
 //! and the client turns that status back into a StoreError. A failure that carries data comes
 //! back with the same data, except that a NoMessage crosses with only its prefix and comes back
 //! with the argument the client names for that prefix; any other status comes back as a Store
-//! that could not be reached, read or written.
+//! that could not be reached, read or written. An answer the client cannot decode, a
+//! FromWireError, comes back as a Store that could not be read, with the decode error as cause.
 
 use prost::Message as _;
 use snailbox::message::IdPrefix;
