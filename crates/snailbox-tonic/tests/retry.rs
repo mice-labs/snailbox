@@ -486,12 +486,14 @@ fn an_attempt_cut_short_at_the_retry_limit_leaves_the_failure_of_the_attempt_bef
 /// A refused attempt ends at once, so a cause that is a transport failure, not an attempt's
 /// deadline, shows attempts kept being made until the retry limit passed. On tonic 0.14 the
 /// client's own status prints as `code: '...', message: ...` and carries the underlying error as
-/// its source; a timeout prints as tokio's "deadline has elapsed" and has none.
+/// its source, which prints as tonic's "transport error"; a timeout prints as tokio's "deadline
+/// has elapsed" and has no source. Another tonic version may print these differently.
 fn assert_the_cause_is_a_transport_failure(cause: &(dyn Error + 'static)) {
     let printed = cause.to_string();
+    let source = cause.source().map(ToString::to_string);
     assert!(
-        printed.starts_with("code: '") && cause.source().is_some(),
-        "the cause printed as {printed}, or has no underlying error, not a transport failure"
+        printed.starts_with("code: '") && source.as_deref() == Some("transport error"),
+        "the cause printed as {printed} with underlying error {source:?}, not a transport failure"
     );
 }
 
@@ -535,8 +537,10 @@ fn a_create_every_attempt_of_which_is_answered_late_fails_as_an_unknown_outcome(
     );
 }
 
+/// The two timeouts, an attempt's deadline and the retry limit, print alike, so this pins only
+/// the printed text; the unit test in `src/retry.rs` pins which one the retry gave up on.
 #[test]
-fn a_create_every_attempt_of_which_is_answered_late_names_the_deadline_that_passed() {
+fn a_create_every_attempt_of_which_is_answered_late_prints_a_timeout_as_its_cause() {
     let service = answering_create_with_an_id();
     for _ in 0..ATTEMPTS_IN_SHORT_RETRY {
         service.cue_create(Cue::Delay(PROMPTLY * 2));
