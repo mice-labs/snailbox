@@ -889,6 +889,7 @@ mod rule_tests {
     use snailbox_store_tests::unfiltered;
 
     use super::*;
+    use crate::stored_message::StoredMessage;
     use crate::test_folder::TempFolder;
 
     #[test]
@@ -899,17 +900,12 @@ mod rule_tests {
         for blank in ["", "  ", "\t"] {
             let folder = TempFolder::new("blank-stored-subject");
             let store = SqliteStore::open(folder.path()).expect("the Store opens");
-            store
-                .connection
-                .execute(
-                    "INSERT INTO messages
-                         (id, idempotency_key, fingerprint, sender, subject, body, created_at,
-                          parent)
-                     VALUES (?1, 'k', zeroblob(32), 'alice', ?2, NULL, '2026-11-27T00:00:00Z',
-                             NULL)",
-                    [stored_id, blank],
-                )
-                .expect("the Message is stored");
+            StoredMessage {
+                subject: blank,
+                ..StoredMessage::root(stored_id)
+            }
+            .insert(&store.connection)
+            .expect("the Message is stored");
             store
                 .connection
                 .execute(
@@ -957,6 +953,7 @@ mod rule_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stored_message::StoredMessage;
     use crate::test_folder::TempFolder;
 
     /// Asserts `error` is SQLite refusing the statement for the constraint `extended_code` names
@@ -982,13 +979,8 @@ mod tests {
         let folder = TempFolder::new("fk-parent");
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
 
-        let result = store.connection.execute(
-            "INSERT INTO messages
-                 (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-             VALUES ('33333333-3333-4333-8333-333333333333', 'k', zeroblob(32), 'alice', 'hi', NULL,
-                     '2026-11-27T00:00:00Z', 'no-such-id')",
-            [],
-        );
+        let result = StoredMessage::reply("33333333-3333-4333-8333-333333333333", "no-such-id")
+            .insert(&store.connection);
 
         assert_foreign_key_refused(result);
     }
@@ -998,14 +990,8 @@ mod tests {
     fn store_holding_one_message(name: &str) -> (TempFolder, SqliteStore) {
         let folder = TempFolder::new(name);
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
-        store
-            .connection
-            .execute(
-                "INSERT INTO messages
-                     (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-                 VALUES (?1, 'k', zeroblob(32), 'alice', 'hi', NULL, '2026-11-27T00:00:00Z', NULL)",
-                [STORED_ID],
-            )
+        StoredMessage::root(STORED_ID)
+            .insert(&store.connection)
             .expect("the Message is stored");
         (folder, store)
     }
