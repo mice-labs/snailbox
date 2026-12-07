@@ -429,7 +429,8 @@ struct ListedMessageOutput<'a> {
 }
 
 /// What `inbox list --json` prints per entry: `list --json`'s fields, with `state` and
-/// `state_changed_at` (RFC 3339 UTC), and not the entry's own receiver (the `--as` name).
+/// `state_changed_at` (RFC 3339 UTC); the entry's own Receiver (the `--as` name) appears only
+/// among `to`, with no field of its own.
 #[derive(Serialize)]
 struct InboxEntryOutput<'a> {
     created_at: String,
