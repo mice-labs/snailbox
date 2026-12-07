@@ -4,10 +4,11 @@
 //! 127.0.0.1. A value that merely contains such a prefix after a path, like `./https:/x`, is a
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
 //! reached over TLS: the command's connection to it starts with a TLS handshake record, and it
-//! creates no folder. A failing connection is retried by the CLI's RPC Store until its default
-//! 30-second retry limit, which the binary has no flag or variable to shorten, so no test here
-//! runs a command to that limit. The `https://` address test kills the command once it has seen
-//! the handshake start. Exit status 1 is pinned here for a Store location that cannot be made,
+//! creates no folder. A connection that fails, or an answer of `UNAVAILABLE`, is retried by the
+//! CLI's RPC Store, and so is an attempt that gets no answer in time, until its default 30-second
+//! retry limit, which the binary has no flag or variable to shorten, so no test here runs a command
+//! to that limit. The `https://` address test kills the command once it has seen the handshake
+//! start. Exit status 1 is pinned here for a Store location that cannot be made,
 //! one of the failures `main` gives status 1 (`CliError::Failure`); the test for it fails at once.
 //! No test here completes a TLS handshake, as that needs a server certificate the webpki roots
 //! trust. The could-not-reach message is pinned in the snailbox-tonic retry tests, and the
