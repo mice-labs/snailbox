@@ -40,7 +40,9 @@ repeated without storing the Message twice. The Store still generates the Messag
 
 - **A command given a server address needs the network.** It sends a call again when no
   answer arrives (any transport failure before the server answers, such as a refused, reset or
-  dropped connection or a failed TLS handshake, or an attempt's deadline passed) and when the
+  dropped connection or a failed TLS handshake, or an attempt's deadline passed; on tonic 0.14 an
+  error tonic does not recognise counts as a transport failure too, since tonic gives it a source)
+  and when the
   answer is an `UNAVAILABLE` status, whether the server or a proxy or load balancer before it
   sent that status, as gRPC's retry design (gRFC A6) reads that code; every other status
   the server answers with ends the call. It waits a growing delay with a random part before
