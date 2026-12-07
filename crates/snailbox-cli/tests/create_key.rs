@@ -2,15 +2,13 @@
 //! the stored Message's id and stores nothing more; with other content it is refused with exit
 //! status 1 and stores nothing; a blank key is refused as an argument mistake; and the key
 //! appears in no output of `show`, `list` or `inbox list`, text or JSON, nor does the content
-//! fingerprint the Store keeps to decide a repeat. Each test runs the built binary against its
-//! own temporary `SNAILBOX_STORE`.
+//! fingerprint the Store keeps to decide a repeat, which the tests search for as the word and
+//! as the SHA-256 digest of the content, in hex (either letter case) and in base64. Each test
+//! runs the built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 
-use common::{
-    create, failed, listed_ids, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME,
-};
-use rusqlite::Connection;
+use common::{create, failed, listed_ids, snailbox, stderr, stdout, TempFolder};
 
 const KEY: &str = "retry-key-7f3a";
 
@@ -120,30 +118,35 @@ fn the_key_appears_in_no_output_of_show_list_or_inbox_list() {
     assert!(failed(&home, &["show", KEY]).contains("no Message has an id starting with"));
 }
 
-// The fingerprint is read from the database file, the only place it shows, to look for it in
-// either letter case of hex.
+/// The Store's fingerprint of `LUNCH`'s content: the SHA-256 of
+/// `["alice",["bob"],"lunch?","noon?",null]`, as `shasum -a 256` prints it. The `snailbox-sqlite`
+/// test `the_fingerprint_of_the_command_line_key_tests_content_is_pinned` fails when the Store's
+/// fingerprint of this content changes, and these two constants change with it.
+const LUNCH_FINGERPRINT_HEX: &str =
+    "06ca9cedb06944d65c48d0ec89aa6eafa0ca936eb1e48876d798bafcac99cc48";
+
+/// The same digest in standard base64.
+const LUNCH_FINGERPRINT_BASE64: &str = "Bsqc7bBpRNZcSNDsiapur6DKk26x5Ih215i6/KyZzEg=";
+
 #[test]
 fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
     let home = TempFolder::new("fingerprint-hidden");
     let id = create(home.path(), &LUNCH);
-    let fingerprint: String = Connection::open(home.path().join(DATABASE_FILE_NAME))
-        .expect("the database file opens")
-        .query_row(
-            "SELECT lower(hex(fingerprint)) AS hex FROM messages",
-            [],
-            |row| row.get("hex"),
-        )
-        .expect("the fingerprint reads");
 
     for (read, printed) in every_read_of(&home, &id) {
-        let printed = printed.to_lowercase();
         assert!(
-            !printed.contains("fingerprint"),
+            !printed.to_lowercase().contains("fingerprint"),
             "{read} printed the word fingerprint: {printed}"
         );
-        assert!(
-            !printed.contains(&fingerprint),
-            "{read} printed the fingerprint's value: {printed}"
-        );
+        for spelling in [
+            LUNCH_FINGERPRINT_HEX.to_owned(),
+            LUNCH_FINGERPRINT_HEX.to_uppercase(),
+            LUNCH_FINGERPRINT_BASE64.to_owned(),
+        ] {
+            assert!(
+                !printed.contains(&spelling),
+                "{read} printed the fingerprint {spelling}: {printed}"
+            );
+        }
     }
 }

@@ -950,20 +950,31 @@ mod rule_tests {
 // comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
 // SqliteStore::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
 // without it too. They test at the database because the CLI never writes such a row. The
-// remaining tests pin how a time and a `Json` parameter bind, that a repeated `create` is
-// decided by the stored fingerprint alone, and that only an Idempotency key conflict is absorbed
-// by the insert: an id kept under another key fails it.
+// remaining tests pin how a time and a `Json` parameter bind, and that only an Idempotency key
+// conflict is absorbed by the insert: an id kept under another key fails it. That a repeated
+// `create` is told from other content is tested through the Store's operations, by the
+// snailbox-store-tests suite that tests/store_behaviour.rs runs.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_folder::TempFolder;
 
+    /// Asserts `error` is SQLite refusing the statement for the constraint `extended_code` names
+    /// (`rusqlite::ffi::SQLITE_CONSTRAINT_*`), whatever message text SQLite gives it.
+    fn assert_refused_by(error: &rusqlite::Error, extended_code: std::os::raw::c_int) {
+        assert!(
+            matches!(
+                error,
+                rusqlite::Error::SqliteFailure(failure, _)
+                    if failure.extended_code == extended_code
+            ),
+            "the insert failed for another reason: {error:?}"
+        );
+    }
+
     fn assert_foreign_key_refused(result: rusqlite::Result<usize>) {
         let error = result.expect_err("the insert is refused");
-        assert!(
-            error.to_string().contains("FOREIGN KEY constraint failed"),
-            "the insert failed for another reason: {error}"
-        );
+        assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY);
     }
 
     #[test]
@@ -1106,31 +1117,6 @@ mod tests {
         assert_eq!(created_at, "2026-11-26T16:02:03Z");
     }
 
-    // The stored content is left as it was and only the fingerprint changed, so the refusal can
-    // come from nothing but the fingerprint comparison.
-    #[test]
-    fn a_repeat_whose_stored_fingerprint_differs_is_refused_though_its_fields_match() {
-        let folder = TempFolder::new("fingerprint-decides");
-        let mut store = SqliteStore::open(folder.path()).expect("the Store opens");
-        let key: IdempotencyKey = "k-1".parse().expect("the key is not blank");
-        store
-            .create(&key, &to_bob())
-            .expect("the Message is stored");
-        store
-            .connection
-            .execute("UPDATE messages SET fingerprint = zeroblob(32)", [])
-            .expect("the fingerprint is overwritten");
-
-        let error = store
-            .create(&key, &to_bob())
-            .expect_err("the repeat is refused");
-
-        assert!(
-            matches!(error, StoreError::KeyUsedForOtherContent { .. }),
-            "the repeat was refused for another reason: {error}"
-        );
-    }
-
     // ON CONFLICT names only idempotency_key, so an id already kept under another key fails the
     // insert rather than being absorbed as a repeat, and the transaction writes nothing.
     #[test]
@@ -1143,12 +1129,7 @@ mod tests {
             .err()
             .expect("the insert is refused");
 
-        assert!(
-            error
-                .to_string()
-                .contains("UNIQUE constraint failed: messages.id"),
-            "the insert failed for another reason: {error}"
-        );
+        assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE);
         let (messages, deliveries): (i64, i64) = store
             .connection
             .query_row(
@@ -1182,12 +1163,7 @@ mod tests {
             .execute(INSERT_DELIVERY_SQL, [seq, 1])
             .expect_err("the second Delivery is refused");
 
-        assert!(
-            error
-                .to_string()
-                .contains("UNIQUE constraint failed: deliveries.seq, deliveries.name"),
-            "the insert failed for another reason: {error}"
-        );
+        assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE);
     }
 
     #[test]

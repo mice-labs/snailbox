@@ -60,6 +60,10 @@ mod tests {
     }
 
     fn lunch(receivers: &[&str], body: Option<&str>) -> NewMessage {
+        lunch_about("lunch", receivers, body)
+    }
+
+    fn lunch_about(subject: &str, receivers: &[&str], body: Option<&str>) -> NewMessage {
         NewMessage {
             sender: name("alice"),
             receivers: receivers
@@ -68,7 +72,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .try_into()
                 .expect("each Receiver is named once"),
-            subject: "lunch".parse().expect("the subject is not blank"),
+            subject: subject.parse().expect("the subject is not blank"),
             body: body.map(|body| body.parse().expect("the body is not empty")),
             reply_to: None,
         }
@@ -91,6 +95,20 @@ mod tests {
         assert_eq!(
             hex(&fingerprint),
             "82bf7d981d16aa5cfd913f4823870b05dc061180b89101d8a456297eb1be28e2"
+        );
+    }
+
+    // The command line's `create_key` test searches every read for this digest (in hex and as
+    // base64) to show the fingerprint is never printed; this test fails when the canonical form
+    // changes, so that the digest it searches for is changed with it.
+    #[test]
+    fn the_fingerprint_of_the_command_line_key_tests_content_is_pinned() {
+        let fingerprint = Fingerprint::of(&lunch_about("lunch?", &["bob"], Some("noon?")), None);
+
+        // shasum -a 256 of ["alice",["bob"],"lunch?","noon?",null]
+        assert_eq!(
+            hex(&fingerprint),
+            "06ca9cedb06944d65c48d0ec89aa6eafa0ca936eb1e48876d798bafcac99cc48"
         );
     }
 
