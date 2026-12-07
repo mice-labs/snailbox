@@ -1,4 +1,4 @@
-//! The Store reading a database file written by hand, through the `Store` trait: a file holding
+//! The Store reading a database file altered by hand, through the `Store` trait: a file holding
 //! the Store's tables without their indexes still opens, lists and shows a Message's body and
 //! parent, and gains the indexes on that open (a new Store has them too); and a stored creation
 //! time that is not an RFC 3339 time, one with no offset included, fails `show` and `list` as
@@ -11,10 +11,12 @@
 //! text, the cause and what it says of the stored value, is asserted as the chain `reported`
 //! joins with `: `; the command line prints that text after `snailbox: ` only while its `main`
 //! joins the chain the same way.
-//! These tests write the file with rusqlite, since the Store never writes an index-less file, a
-//! malformed value, a blank Receiver name or a table missing a column; the index names are read
-//! from the file because only the file shows them.
+//! These tests start from the file `SqliteStore::open` writes and change it with rusqlite where
+//! the Store never would: dropping its indexes, inserting a malformed value or a blank Receiver
+//! name, or dropping a column; the index names are listed here because only the file shows them.
 
+#[path = "../src/stored_message.rs"]
+mod stored_message;
 #[path = "../src/test_folder.rs"]
 mod test_folder;
 
@@ -27,6 +29,7 @@ use snailbox::listing::Limit;
 use snailbox::message::{IdPrefix, ListedMessage, Name, NewMessage};
 use snailbox::store::{ListFilter, Store, StoreError};
 use snailbox_sqlite::SqliteStore;
+use stored_message::StoredMessage;
 use test_folder::TempFolder;
 
 const DATABASE_FILE: &str = "store.sqlite3";
@@ -43,9 +46,11 @@ const EXPECTED_INDEXES: [&str; 3] = [
     "messages_by_sender",
 ];
 
-/// A folder holding the Store's own tables, as `SqliteStore::open` writes them, with the indexes
-/// dropped, a file `open` never leaves, and then written to by `setup`. The tables come from
-/// the Store, so a column added to its schema reaches these tests without an edit here.
+/// A folder holding the Store's own tables, as `SqliteStore::open` writes them, with the three
+/// indexes in `EXPECTED_INDEXES` dropped, a file `open` never leaves, and then written to by
+/// `setup`. The tables come from the Store, so a column added to its schema reaches these tests
+/// without an edit here when it is nullable or has a default; a NOT NULL column without one
+/// needs adding to `StoredMessage`.
 fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)) -> TempFolder {
     let folder = TempFolder::new(name);
     drop(open(&folder));
@@ -61,51 +66,6 @@ fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)
 
 fn connection(folder: &Path) -> Connection {
     Connection::open(folder.join(DATABASE_FILE)).expect("the database file opens")
-}
-
-/// A messages row as the tests write it by hand; the one place that lists the row's columns.
-struct StoredMessage<'a> {
-    id: &'a str,
-    idempotency_key: &'a str,
-    sender: &'a str,
-    subject: &'a str,
-    body: Option<&'a str>,
-    created_at: &'a str,
-    parent: Option<&'a str>,
-}
-
-impl<'a> StoredMessage<'a> {
-    /// A parentless Message from alice with no body, created at `2026-11-26T01:02:03Z`.
-    fn root(id: &'a str) -> Self {
-        Self {
-            id,
-            idempotency_key: "k1",
-            sender: "alice",
-            subject: "root",
-            body: None,
-            created_at: "2026-11-26T01:02:03Z",
-            parent: None,
-        }
-    }
-
-    fn insert(&self, connection: &Connection) {
-        connection
-            .execute(
-                "INSERT INTO messages
-                     (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-                 VALUES (?1, ?2, zeroblob(32), ?3, ?4, ?5, ?6, ?7)",
-                rusqlite::params![
-                    self.id,
-                    self.idempotency_key,
-                    self.sender,
-                    self.subject,
-                    self.body,
-                    self.created_at,
-                    self.parent
-                ],
-            )
-            .expect("the Message inserts");
-    }
 }
 
 /// Inserts an Unread Delivery to `name`, changed at `STATE_CHANGED_AT`.
@@ -127,7 +87,8 @@ fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
             created_at,
             ..StoredMessage::root(ROOT_ID)
         }
-        .insert(connection);
+        .insert(connection)
+        .expect("the Message inserts");
         StoredMessage {
             idempotency_key: "k2",
             sender: "bob",
@@ -137,7 +98,8 @@ fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
             parent: Some(ROOT_ID),
             ..StoredMessage::root(REPLY_ID)
         }
-        .insert(connection);
+        .insert(connection)
+        .expect("the Message inserts");
         insert_unread_delivery(connection, 1, 0, "bob");
         insert_unread_delivery(connection, 2, 0, "alice");
     })
@@ -294,7 +256,9 @@ const MALFORMED_ID_ERROR: &str =
 #[test]
 fn a_malformed_stored_id_fails_show_create_with_it_as_parent_and_list_after_it() {
     let folder = folder_without_indexes_written_by("malformed-id", |connection| {
-        StoredMessage::root("not-an-id").insert(connection);
+        StoredMessage::root("not-an-id")
+            .insert(connection)
+            .expect("the Message inserts");
     });
     let mut store = open(&folder);
     let reply = NewMessage {
@@ -329,7 +293,9 @@ fn a_malformed_stored_id_fails_show_create_with_it_as_parent_and_list_after_it()
 #[test]
 fn a_malformed_stored_parent_fails_show() {
     let folder = folder_without_indexes_written_by("malformed-parent", |connection| {
-        StoredMessage::root("not-a-parent").insert(connection);
+        StoredMessage::root("not-a-parent")
+            .insert(connection)
+            .expect("the Message inserts");
         StoredMessage {
             idempotency_key: "k2",
             sender: "bob",
@@ -337,7 +303,8 @@ fn a_malformed_stored_parent_fails_show() {
             parent: Some("not-a-parent"),
             ..StoredMessage::root(REPLY_ID)
         }
-        .insert(connection);
+        .insert(connection)
+        .expect("the Message inserts");
     });
 
     let error = open(&folder)
@@ -447,11 +414,11 @@ fn a_malformed_state_change_time_fails_inbox_list_saying_so() {
 
 #[test]
 fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
-    let folder = folder_without_indexes_written_by("missing-column", |connection| {
-        connection
-            .execute_batch("ALTER TABLE messages DROP COLUMN body")
-            .expect("the body column drops");
-    });
+    let folder = TempFolder::new("missing-column");
+    drop(open(&folder));
+    connection(folder.path())
+        .execute_batch("ALTER TABLE messages DROP COLUMN body")
+        .expect("the body column drops");
 
     let error = open(&folder)
         .show(&prefix(ROOT_ID))

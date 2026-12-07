@@ -879,24 +879,6 @@ macro_rules! inbox_join {
 const INBOX_LIST_OLDEST_SQL: &str = list_sql!("ASC", inbox_columns!(), inbox_join!());
 const INBOX_LIST_NEWEST_SQL: &str = list_sql!("DESC", inbox_columns!(), inbox_join!());
 
-/// Inserts a messages row by hand, for the tests that need one the Store would not write: from
-/// alice, key `k`, no body, created `2026-11-27T00:00:00Z`; the one place those tests list the
-/// row's columns.
-#[cfg(test)]
-fn insert_test_message(
-    connection: &Connection,
-    id: &str,
-    subject: &str,
-    parent: Option<&str>,
-) -> rusqlite::Result<usize> {
-    connection.execute(
-        "INSERT INTO messages
-             (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-         VALUES (?1, 'k', zeroblob(32), 'alice', ?2, NULL, '2026-11-27T00:00:00Z', ?3)",
-        params![id, subject, parent],
-    )
-}
-
 // These tests pin the rule the Store module decides that the shared Store behaviour suite cannot
 // reach: show and list refuse a stored blank subject, reporting the Store could not be read with
 // the malformed value as the cause. They go through the Store trait, never the command line; the
@@ -907,6 +889,7 @@ mod rule_tests {
     use snailbox_store_tests::unfiltered;
 
     use super::*;
+    use crate::stored_message::StoredMessage;
     use crate::test_folder::TempFolder;
 
     #[test]
@@ -917,8 +900,12 @@ mod rule_tests {
         for blank in ["", "  ", "\t"] {
             let folder = TempFolder::new("blank-stored-subject");
             let store = SqliteStore::open(folder.path()).expect("the Store opens");
-            insert_test_message(&store.connection, stored_id, blank, None)
-                .expect("the Message is stored");
+            StoredMessage {
+                subject: blank,
+                ..StoredMessage::root(stored_id)
+            }
+            .insert(&store.connection)
+            .expect("the Message is stored");
             store
                 .connection
                 .execute(
@@ -966,6 +953,7 @@ mod rule_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stored_message::StoredMessage;
     use crate::test_folder::TempFolder;
 
     /// Asserts `error` is SQLite refusing the statement for the constraint `extended_code` names
@@ -991,12 +979,11 @@ mod tests {
         let folder = TempFolder::new("fk-parent");
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
 
-        let result = insert_test_message(
-            &store.connection,
-            "33333333-3333-4333-8333-333333333333",
-            "hi",
-            Some("no-such-id"),
-        );
+        let result = StoredMessage {
+            parent: Some("no-such-id"),
+            ..StoredMessage::root("33333333-3333-4333-8333-333333333333")
+        }
+        .insert(&store.connection);
 
         assert_foreign_key_refused(result);
     }
@@ -1006,7 +993,8 @@ mod tests {
     fn store_holding_one_message(name: &str) -> (TempFolder, SqliteStore) {
         let folder = TempFolder::new(name);
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
-        insert_test_message(&store.connection, STORED_ID, "hi", None)
+        StoredMessage::root(STORED_ID)
+            .insert(&store.connection)
             .expect("the Message is stored");
         (folder, store)
     }
