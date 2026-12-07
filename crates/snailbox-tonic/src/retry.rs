@@ -4,9 +4,11 @@
 
 use std::error::Error as _;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable as _};
+use tokio::time::error::Elapsed;
 use tonic::{Code, Status};
 
 /// How long the RPC Store keeps sending a call that got no answer or an Unavailable one. Each
@@ -59,7 +61,7 @@ pub struct StayedUnavailable {
     /// attempt the retry limit cuts short while it runs has not ended, so this is how the
     /// attempt before it failed; when no attempt had ended, the retry limit's own timeout.
     #[source]
-    last: Box<dyn std::error::Error + Send + Sync>,
+    last: Unanswered,
 }
 
 impl Retry {
@@ -79,7 +81,7 @@ impl Retry {
                 match tokio::time::timeout(self.attempt_deadline, sent).await {
                     Ok(Err(status)) if is_retryable(&status) => Err(Unanswered::Status(status)),
                     Ok(answer) => Ok(answer),
-                    Err(_) => Err(Unanswered::DeadlinePassed),
+                    Err(elapsed) => Err(Unanswered::DeadlinePassed(Arc::new(elapsed))),
                 }
             }
         };
@@ -108,37 +110,28 @@ impl Retry {
             }
             Err(elapsed) => Err(StayedUnavailable {
                 retry_limit: self.retry_limit,
-                last: last.map_or_else(|| Box::new(elapsed), Unanswered::into_source),
+                last: last.unwrap_or(Unanswered::RetryLimitPassed(Arc::new(elapsed))),
             }),
         }
     }
 }
 
-/// How one attempt failed, for a call that is then sent again.
-#[derive(Debug, Clone)]
+/// How one attempt failed, or the retry limit's own timeout when none had ended. It is what
+/// `StayedUnavailable` holds as its source and reads, when printed, as the error it holds.
+#[derive(Debug, Clone, thiserror::Error)]
 enum Unanswered {
     /// The client's own status for a transport failure, or the Unavailable status the server or
     /// a proxy before it answered with.
+    #[error(transparent)]
     Status(Status),
-    /// The attempt deadline passed before an answer arrived.
-    DeadlinePassed,
+    /// The attempt deadline passed before an answer arrived. Shared, because tokio's `Elapsed`
+    /// is not `Clone` and `notify` hands the failure over by borrow.
+    #[error(transparent)]
+    DeadlinePassed(Arc<Elapsed>),
+    /// The retry limit passed while no attempt had ended.
+    #[error(transparent)]
+    RetryLimitPassed(Arc<Elapsed>),
 }
-
-impl Unanswered {
-    fn into_source(self) -> Box<dyn std::error::Error + Send + Sync> {
-        match self {
-            Self::Status(status) => Box::new(status),
-            Self::DeadlinePassed => Box::new(AttemptDeadlinePassed),
-        }
-    }
-}
-
-/// The attempt deadline passed. It stands in for tokio's `Elapsed`, which is not `Clone` and so
-/// cannot be stored from the borrow `notify` hands over, and carries tokio's text, which the CLI
-/// prints.
-#[derive(Debug, thiserror::Error)]
-#[error("deadline has elapsed")]
-struct AttemptDeadlinePassed;
 
 /// Whether `status` is the client's own account of a transport failure before the server answered
 /// (a connection refused, reset or closed, or a failed TLS handshake). It takes a status with a
