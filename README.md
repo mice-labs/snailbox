@@ -211,10 +211,11 @@ locked". Every Message they store gets its own place in sequence-number order, s
 
 ## Times
 
-Every command prints times the same way, and the two forms differ only in zone. Text output
-shows a time in the machine's local time zone, as date, time to the second and UTC offset, such
-as `2026-11-28 09:00:00 +09:00`. The zone is the one chrono reads from the `TZ` environment
-variable or else the system setting, so setting `TZ` changes the text output and nothing else.
+Every command that prints a time prints it the same way, and the two forms differ only in zone.
+Text output shows a time in the machine's local time zone, as date, time to the second and UTC
+offset, such as `2026-11-28 09:00:00 +09:00`. On Unix-like systems chrono's `Local` reads that
+zone from the `TZ` environment variable and otherwise from the system setting, so setting `TZ`
+changes the text output of those commands and nothing else in snailbox's output.
 JSON output shows a time as RFC 3339 in UTC at whole seconds, such as `2026-11-28T00:00:00Z`,
 whatever `TZ` is set to. Both forms carry whole seconds: snailbox stores whole seconds, and a
 Store time edited by hand with a fraction loses it on output.
