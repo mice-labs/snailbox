@@ -20,7 +20,7 @@ use snailbox::message::{
     Body, Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
     ShownMessage,
 };
-use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
+use snailbox::store::{IdArgument, ListFilter, ListIds, Store, StoreError};
 
 use crate::location::{self, LocationError};
 use columns::{from_text_column, Text};
@@ -324,11 +324,13 @@ impl SqliteStore {
         scope: &ReceiverScope,
         filter: &ListFilter,
     ) -> Result<Listing<E>> {
-        let after = self.full_id_of(&filter.after, IdArgument::After)?;
-        let before = self.full_id_of(&filter.before, IdArgument::Before)?;
-        let upthread = self.full_id_of(&filter.upthread, IdArgument::Upthread)?;
-        let downthread = self.full_id_of(&filter.downthread, IdArgument::Downthread)?;
-        let thread = self.full_id_of(&filter.thread, IdArgument::Thread)?;
+        let ListIds {
+            after,
+            before,
+            upthread,
+            downthread,
+            thread,
+        } = filter.resolve_ids(|argument, prefix| self.resolve_id(prefix, argument))?;
         let paging_forward = after.is_some();
         let [oldest, newest] = sql;
         let read_rows = || -> rusqlite::Result<(usize, Vec<E>)> {
