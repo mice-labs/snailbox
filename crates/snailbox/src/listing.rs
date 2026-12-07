@@ -174,24 +174,19 @@ struct ListingOutput<'a, E> {
     next: Option<String>,
 }
 
-// A projection, kept as `From` for the reason message.rs gives its output structs: the cursor
-// survives only as the `next` text, which is what the JSON format defines.
-impl<'a, E> From<&'a Listing<E>> for ListingOutput<'a, E> {
-    fn from(listing: &'a Listing<E>) -> Self {
-        Self {
-            left_out: listing
-                .left_out
-                .as_ref()
-                .map_or(0, |left_out| left_out.count),
-            messages: &listing.entries,
-            next: listing.left_out.as_ref().map(LeftOut::next_args),
+impl<E> Listing<E> {
+    fn to_output(&self) -> ListingOutput<'_, E> {
+        ListingOutput {
+            left_out: self.left_out.as_ref().map_or(0, |left_out| left_out.count),
+            messages: &self.entries,
+            next: self.left_out.as_ref().map(LeftOut::next_args),
         }
     }
 }
 
 impl<E: ListEntry> Serialize for Listing<E> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ListingOutput::from(self).serialize(serializer)
+        self.to_output().serialize(serializer)
     }
 }
 

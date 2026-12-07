@@ -335,7 +335,7 @@ impl fmt::Display for Delivery {
 
 impl Serialize for Delivery {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DeliveryOutput::from(self).serialize(serializer)
+        self.to_output().serialize(serializer)
     }
 }
 
@@ -441,32 +441,27 @@ struct InboxEntryOutput<'a> {
     to: &'a [Name],
 }
 
-// These `From` impls are projections, kept as `From` because an output layout converts with
-// `From`: each output struct is private to this module and read only by its type's `Serialize`,
-// so what it leaves out (the fraction of a second of a time; the body and parent of a listed
-// message or inbox entry; an inbox entry's receiver) is what the JSON format defines, not data
-// a caller could lose.
-impl<'a> From<&'a Delivery> for DeliveryOutput<'a> {
-    fn from(delivery: &'a Delivery) -> Self {
-        Self {
-            state: delivery.state,
-            state_changed_at: rfc3339_utc(delivery.state_changed_at),
-            to: &delivery.receiver,
+impl Delivery {
+    fn to_output(&self) -> DeliveryOutput<'_> {
+        DeliveryOutput {
+            state: self.state,
+            state_changed_at: rfc3339_utc(self.state_changed_at),
+            to: &self.receiver,
         }
     }
 }
 
-impl<'a> From<&'a ShownMessage> for ShownMessageOutput<'a> {
-    fn from(message: &'a ShownMessage) -> Self {
-        Self {
-            body: message.body.as_deref(),
-            created_at: rfc3339_utc(message.created_at),
-            deliveries: &message.per_receiver,
-            from: &message.sender,
-            id: &message.id,
-            parent: message.parent.as_ref(),
-            subject: &message.subject,
-            to: message
+impl ShownMessage {
+    fn to_output(&self) -> ShownMessageOutput<'_> {
+        ShownMessageOutput {
+            body: self.body.as_deref(),
+            created_at: rfc3339_utc(self.created_at),
+            deliveries: &self.per_receiver,
+            from: &self.sender,
+            id: &self.id,
+            parent: self.parent.as_ref(),
+            subject: &self.subject,
+            to: self
                 .per_receiver
                 .iter()
                 .map(|delivery| &delivery.receiver)
@@ -475,27 +470,27 @@ impl<'a> From<&'a ShownMessage> for ShownMessageOutput<'a> {
     }
 }
 
-impl<'a> From<&'a ListedMessage> for ListedMessageOutput<'a> {
-    fn from(message: &'a ListedMessage) -> Self {
-        Self {
-            created_at: rfc3339_utc(message.created_at),
-            from: &message.sender,
-            id: &message.id,
-            subject: &message.subject,
-            to: &message.per_receiver,
+impl ListedMessage {
+    fn to_output(&self) -> ListedMessageOutput<'_> {
+        ListedMessageOutput {
+            created_at: rfc3339_utc(self.created_at),
+            from: &self.sender,
+            id: &self.id,
+            subject: &self.subject,
+            to: &self.per_receiver,
         }
     }
 }
 
-impl<'a> From<&'a InboxEntry> for InboxEntryOutput<'a> {
-    fn from(entry: &'a InboxEntry) -> Self {
-        let message = &entry.message;
-        Self {
+impl InboxEntry {
+    fn to_output(&self) -> InboxEntryOutput<'_> {
+        let message = &self.message;
+        InboxEntryOutput {
             created_at: rfc3339_utc(message.created_at),
             from: &message.sender,
             id: &message.id,
-            state: entry.delivery.state,
-            state_changed_at: rfc3339_utc(entry.delivery.state_changed_at),
+            state: self.delivery.state,
+            state_changed_at: rfc3339_utc(self.delivery.state_changed_at),
             subject: &message.subject,
             to: &message.per_receiver,
         }
@@ -532,7 +527,7 @@ impl fmt::Display for ShownMessage {
 
 impl Serialize for ShownMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ShownMessageOutput::from(self).serialize(serializer)
+        self.to_output().serialize(serializer)
     }
 }
 
@@ -564,7 +559,7 @@ impl fmt::Display for ListedMessage {
 
 impl Serialize for ListedMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ListedMessageOutput::from(self).serialize(serializer)
+        self.to_output().serialize(serializer)
     }
 }
 
@@ -593,7 +588,7 @@ impl fmt::Display for InboxEntry {
 
 impl Serialize for InboxEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        InboxEntryOutput::from(self).serialize(serializer)
+        self.to_output().serialize(serializer)
     }
 }
 
