@@ -5,8 +5,8 @@ Snails in one place
 
 ```sh
 id=$(snailbox create --from alice --to bob --to carol --subject 'lunch?' --body 'Noon?')
-snailbox show "$id"          # readable text, each Receiver's Delivery state, times in local time
-snailbox show "$id" --json   # JSON, each Receiver's Delivery state, times in RFC 3339 UTC
+snailbox show "$id"          # readable text, each Receiver's Delivery state
+snailbox show "$id" --json   # JSON, each Receiver's Delivery state
 snailbox create --from bob --to alice --subject 're: lunch?' --reply-to "${id:0:8}"
 snailbox list                # one line per Message (at most 50), oldest stored first
 snailbox list --to bob --from alice --json
@@ -45,15 +45,16 @@ state: `unread`, `read` or `archived` (handled, which counts as read). `create` 
 Delivery `unread`, with the Message's creation time as the time its state last changed.
 `show` prints each Receiver with its Delivery state and that time, and never changes either:
 in text, one line per Receiver, the first after `To:` and each later one indented under it,
-such as `bob (unread since 2026-11-28 09:00:00 +09:00)`, in local time; in JSON, `to` keeps the
+such as `bob (unread since 2026-11-28 09:00:00 +09:00)`; in JSON, `to` keeps the
 Receivers' names and `deliveries` holds one object per Receiver, in the order given, with
-`to`, `state` and `state_changed_at` (RFC 3339 UTC). `list` prints no Delivery state.
+`to`, `state` and `state_changed_at`. Both forms print the times as under Times. `list` prints
+no Delivery state.
 
 A Receiver lists their Inbox with `snailbox inbox list --as <name>`, which prints the Messages
 with a Delivery for that name, oldest stored first, as `list` does and with the flags `list` has
 except `--to`, since `--as` names the Receiver. Each text line ends with two more
-tab-separated fields, the Delivery state and the time it last changed in local time; each
-`--json` element gains `state` and `state_changed_at` (RFC 3339 UTC), inside the same object as
+tab-separated fields, the Delivery state and the time it last changed (under Times); each
+`--json` element gains `state` and `state_changed_at`, inside the same object as
 `list --json`. A repeatable `--state unread|read|archived` keeps the Deliveries in any of the
 states named (every state when none is given), and clap refuses an unknown value while the
 arguments are parsed, with exit status 2. `--state` narrows the matches before `--limit`
@@ -129,12 +130,12 @@ Store for an address (below).
 
 `list` always returns Messages in sequence-number order, oldest first: the order this Store
 stored them, which creation times never decide (ADR 0001). There is no sort flag. Each Message's
-text line is tab-separated: the first eight characters of the id, the creation time in local
-time, the Sender, the Receivers joined by commas and the subject; a tab or line break inside
+text line is tab-separated: the first eight characters of the id, the creation time (under Times),
+the Sender, the Receivers joined by commas and the subject; a tab or line break inside
 one of them prints as a space. A limit that left Messages out adds one last line with no tabs
 (below). `--json` always prints one object, `{"messages": [...], "left_out": <count>,
 "next": <flag and id, or null>}` (below). Each element of `messages` holds what the text line
-does, with the full id: `id`, `created_at` (RFC 3339 UTC), `from`, `to` and `subject`. It has
+does, with the full id: `id`, `created_at`, `from`, `to` and `subject`. It has
 no `body` or `parent`; `show --json` has both. `--to <name>` keeps Messages with that name
 among their Receivers, `--from <name>` keeps Messages from that Sender, and both together
 keep only Messages satisfying both. An empty Store, or filters matching nothing, exit 0 and
@@ -207,6 +208,16 @@ Several processes can run `create` against one Store at once: SQLite lets one wr
 time, and the others wait for it, up to 30 seconds each, before failing with "database is
 locked". Every Message they store gets its own place in sequence-number order, so paging with
 `--after` sees each one exactly once.
+
+## Times
+
+Every command prints times the same way, and the two forms differ only in zone. Text output
+shows a time in the machine's local time zone, as date, time to the second and UTC offset, such
+as `2026-11-28 09:00:00 +09:00`. The zone is the one chrono reads from the `TZ` environment
+variable or else the system setting, so setting `TZ` changes the text output and nothing else.
+JSON output shows a time as RFC 3339 in UTC at whole seconds, such as `2026-11-28T00:00:00Z`,
+whatever `TZ` is set to. Both forms carry whole seconds: snailbox stores whole seconds, and a
+Store time edited by hand with a fraction loses it on output.
 
 ## Development
 
