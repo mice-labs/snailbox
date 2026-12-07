@@ -26,10 +26,11 @@ pub use retry::Retry;
 use retry::StayedUnavailable;
 
 /// A Store reached at a server address. It opens no connection until its first call. A call no
-/// answer arrives for, because the attempt fails in transport (such as a refused or dropped
-/// connection, or any other client error with a source) or its deadline passes, or that is
-/// answered with an Unavailable status, by the server or a proxy before it, is sent again as its
-/// `Retry` says; a `create` sends the same Idempotency key each time. When
+/// answer arrives for, because the attempt fails in transport (such as a refused, reset or
+/// dropped connection, a failed TLS handshake, or any other client error with a source) or its
+/// deadline passes, or that is answered with an Unavailable status, by the server or a proxy
+/// before it, is sent again as its `Retry` says; a `create` sends the same Idempotency key each
+/// time. When
 /// the retry limit passes that way, `create` fails as `StoreError::OutcomeUnknown` and every
 /// other operation as `StoreError::Unavailable`. Any other answer ends the call, an error status
 /// included. An answer that holds no core value fails as `StoreError::Unavailable`, except a
