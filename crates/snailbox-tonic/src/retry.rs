@@ -184,4 +184,52 @@ mod tests {
     fn by_default_the_base_of_a_wait_grows_to_no_more_than_5_seconds() {
         assert_eq!(Retry::default().max_delay, Duration::from_secs(5));
     }
+
+    /// What `retry.call` gives up with when every attempt it makes is never answered. The two
+    /// timeouts print alike (tokio's "deadline has elapsed"), so a caller cannot tell them apart
+    /// and only the variant held can. Runs on a current-thread tokio runtime with its timer.
+    fn why_it_gave_up(retry: Retry) -> Unanswered {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a current-thread runtime with a timer builds");
+        let gave_up = runtime
+            .block_on(retry.call(std::future::pending::<Result<(), Status>>))
+            .expect_err("no attempt is ever answered");
+        gave_up.last
+    }
+
+    const SHORT: Duration = Duration::from_millis(20);
+
+    #[test]
+    fn a_call_whose_attempts_all_miss_their_deadline_gives_up_on_the_last_deadline() {
+        let last = why_it_gave_up(Retry {
+            first_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(1),
+            attempt_deadline: SHORT,
+            retry_limit: SHORT * 10,
+            jitter_seed: Some(1),
+        });
+
+        assert!(
+            matches!(last, Unanswered::DeadlinePassed(_)),
+            "the call gave up on {last:?}, not on an attempt's deadline"
+        );
+    }
+
+    #[test]
+    fn a_call_whose_only_attempt_is_cut_short_by_the_retry_limit_gives_up_on_the_retry_limit() {
+        let last = why_it_gave_up(Retry {
+            first_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(1),
+            attempt_deadline: SHORT * 10,
+            retry_limit: SHORT,
+            jitter_seed: Some(1),
+        });
+
+        assert!(
+            matches!(last, Unanswered::RetryLimitPassed(_)),
+            "the call gave up on {last:?}, not on the retry limit"
+        );
+    }
 }

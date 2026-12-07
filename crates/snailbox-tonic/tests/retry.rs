@@ -298,7 +298,9 @@ fn an_inbox_mark_answered_unavailable_to_the_limit_fails_as_a_store_that_cannot_
 }
 
 /// `error` is a Store that could not be reached once the retry limit passed, whose cause chain
-/// ends in the service's own Unavailable answer, carrying `message`.
+/// ends in the service's own Unavailable answer, carrying `message`. On tonic 0.14 a status
+/// prints its code as "The service is currently unavailable" and its message, which is what this
+/// matches; another tonic version may print them differently.
 fn assert_could_not_reach_the_store_after_the_unavailable_answer(error: StoreError, message: &str) {
     let cause = cause_of_a_store_that_could_not_be_reached(error);
     let source = cause_once_the_retry_limit_passed(cause.source().expect("the cause names why"));
@@ -435,7 +437,7 @@ fn an_attempt_still_in_flight_at_the_retry_limit_is_cut_short_before_its_deadlin
     assert_eq!(
         cause_once_the_retry_limit_passed(cause.as_ref()).to_string(),
         "deadline has elapsed",
-        "the cause was not the retry limit's timeout, though no attempt ended before it"
+        "the cause did not print as a timeout, though no attempt ended before the retry limit"
     );
     assert_eq!(
         service.creates_received().len(),
@@ -482,11 +484,14 @@ fn an_attempt_cut_short_at_the_retry_limit_leaves_the_failure_of_the_attempt_bef
 }
 
 /// A refused attempt ends at once, so a cause that is a transport failure, not an attempt's
-/// deadline, shows attempts kept being made until the retry limit passed.
+/// deadline, shows attempts kept being made until the retry limit passed. On tonic 0.14 the
+/// client's own status prints as `code: '...', message: ...` and carries the underlying error as
+/// its source; a timeout prints as tokio's "deadline has elapsed" and has none.
 fn assert_the_cause_is_a_transport_failure(cause: &(dyn Error + 'static)) {
+    let printed = cause.to_string();
     assert!(
-        cause.source().is_some(),
-        "the cause printed as {cause}, with no underlying error, not a transport failure"
+        printed.starts_with("code: '") && cause.source().is_some(),
+        "the cause printed as {printed}, or has no underlying error, not a transport failure"
     );
 }
 
