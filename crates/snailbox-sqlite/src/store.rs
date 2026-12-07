@@ -890,6 +890,7 @@ mod rule_tests {
     use snailbox_store_tests::unfiltered;
 
     use super::*;
+    use crate::stored_delivery::insert_unread_delivery;
     use crate::stored_message::StoredMessage;
     use crate::test_folder::TempFolder;
 
@@ -907,13 +908,15 @@ mod rule_tests {
             }
             .insert(&store.connection)
             .expect("the Message is stored");
-            store
+            let seq: i64 = store
                 .connection
-                .execute(
-                    "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
-                     SELECT seq, 0, 'bob', 'unread', created_at FROM messages WHERE id = ?1",
+                .query_row(
+                    "SELECT seq FROM messages WHERE id = ?1",
                     [stored_id],
+                    |row| row.get("seq"),
                 )
+                .expect("the Message's seq reads");
+            insert_unread_delivery(&store.connection, seq, 0, "bob", "2026-11-26T01:02:03Z")
                 .expect("the Delivery is stored");
 
             let shown = store
@@ -954,6 +957,7 @@ mod rule_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stored_delivery::insert_unread_delivery;
     use crate::stored_message::StoredMessage;
     use crate::test_folder::TempFolder;
 
@@ -1050,16 +1054,13 @@ mod tests {
         );
     }
 
-    const INSERT_DELIVERY_SQL: &str =
-        "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
-         VALUES (?1, ?2, 'bob', 'unread', '2026-11-27T00:00:00Z')";
-
     #[test]
     fn a_delivery_for_a_message_that_is_not_stored_is_refused() {
         let folder = TempFolder::new("fk-delivery");
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
 
-        let result = store.connection.execute(INSERT_DELIVERY_SQL, [999, 0]);
+        let result =
+            insert_unread_delivery(&store.connection, 999, 0, "bob", "2026-11-27T00:00:00Z");
 
         assert_foreign_key_refused(result);
     }
@@ -1140,15 +1141,12 @@ mod tests {
             .connection
             .query_row("SELECT seq FROM messages", [], |row| row.get("seq"))
             .expect("the Message's seq reads");
-        store
-            .connection
-            .execute(INSERT_DELIVERY_SQL, [seq, 0])
+        insert_unread_delivery(&store.connection, seq, 0, "bob", "2026-11-27T00:00:00Z")
             .expect("the first Delivery is stored");
 
-        let error = store
-            .connection
-            .execute(INSERT_DELIVERY_SQL, [seq, 1])
-            .expect_err("the second Delivery is refused");
+        let error =
+            insert_unread_delivery(&store.connection, seq, 1, "bob", "2026-11-27T00:00:00Z")
+                .expect_err("the second Delivery is refused");
 
         assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE);
     }

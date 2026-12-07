@@ -4,6 +4,8 @@
 mod location;
 mod store;
 #[cfg(test)]
+mod stored_delivery;
+#[cfg(test)]
 mod stored_message;
 #[cfg(test)]
 mod test_folder;

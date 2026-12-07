@@ -16,6 +16,8 @@
 //! name, or dropping a column; the index names are listed in `EXPECTED_INDEXES` because the setup
 //! drops them by name and the test compares the file's indexes against them.
 
+#[path = "../src/stored_delivery.rs"]
+mod stored_delivery;
 #[path = "../src/stored_message.rs"]
 mod stored_message;
 #[path = "../src/test_folder.rs"]
@@ -30,6 +32,7 @@ use snailbox::listing::Limit;
 use snailbox::message::{IdPrefix, ListedMessage, Name, NewMessage};
 use snailbox::store::{ListFilter, Store, StoreError};
 use snailbox_sqlite::{SqliteStore, DATABASE_FILE_NAME};
+use stored_delivery::insert_unread_delivery;
 use stored_message::StoredMessage;
 use test_folder::TempFolder;
 
@@ -74,17 +77,6 @@ fn connection_to_the_stores_tables(folder: &TempFolder) -> Connection {
     connection(folder.path())
 }
 
-/// Inserts an Unread Delivery to `name`, changed at `STATE_CHANGED_AT`.
-fn insert_unread_delivery(connection: &Connection, seq: i64, position: i64, name: &str) {
-    connection
-        .execute(
-            "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
-             VALUES (?1, ?2, ?3, 'unread', ?4)",
-            rusqlite::params![seq, position, name, STATE_CHANGED_AT],
-        )
-        .expect("the Delivery inserts");
-}
-
 /// A Store folder without indexes holding a Message and a Reply to it, each with `created_at` as
 /// its stored creation time and one Unread Delivery changed at `STATE_CHANGED_AT`.
 fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
@@ -102,8 +94,10 @@ fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
         }
         .insert(connection)
         .expect("the Message inserts");
-        insert_unread_delivery(connection, 1, 0, "bob");
-        insert_unread_delivery(connection, 2, 0, "alice");
+        insert_unread_delivery(connection, 1, 0, "bob", STATE_CHANGED_AT)
+            .expect("the Delivery inserts");
+        insert_unread_delivery(connection, 2, 0, "alice", STATE_CHANGED_AT)
+            .expect("the Delivery inserts");
     })
 }
 
@@ -333,7 +327,8 @@ fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
 #[test]
 fn a_blank_stored_receiver_name_fails_inbox_list_saying_so() {
     let folder = folder_without_indexes("blank-inbox-receiver", "2026-11-26T01:02:03Z");
-    insert_unread_delivery(&connection(folder.path()), 1, 1, "");
+    insert_unread_delivery(&connection(folder.path()), 1, 1, "", STATE_CHANGED_AT)
+        .expect("the Delivery inserts");
 
     let error = open(&folder)
         .inbox_list(&name("bob"), &[], &unfiltered())
