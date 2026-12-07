@@ -334,10 +334,8 @@ impl CliError {
     /// follows `--key` after a space. `cause` is the failure the Store's
     /// `StoreError::OutcomeUnknown` carries; that error's own text and every cause down its
     /// source chain open the message, formatted through anyhow's `{:#}` as the other failures are.
-    /// Against a server address the chain includes how the last attempt that ended failed (a
-    /// refused connection, TLS error, `UNAVAILABLE` status or timeout), or the retry limit's own
-    /// timeout when none had ended, or the decode error of an answer that arrived but could not be
-    /// read; another Store gives its own cause.
+    /// For a Store that can report an unknown outcome (the SQLite Store never does), what `cause`
+    /// holds is that Store's to document; the RPC Store's account is in `snailbox_tonic::RpcStore`.
     fn outcome_unknown(
         key: &IdempotencyKey,
         cause: Box<dyn std::error::Error + Send + Sync>,

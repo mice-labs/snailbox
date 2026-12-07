@@ -26,13 +26,22 @@ pub use retry::Retry;
 use retry::StayedUnavailable;
 
 /// A Store reached at a server address. It opens no connection until its first call. A call no
-/// answer arrives for, because the connection is refused or dropped or the attempt's deadline
-/// passes, or that is answered with an Unavailable status, by the server or a proxy before it,
-/// is sent again as its `Retry` says; a `create` sends the same Idempotency key each time. When
+/// answer arrives for, because the attempt fails in transport (such as a refused or dropped
+/// connection, or any other client error with a source) or its deadline passes, or that is
+/// answered with an Unavailable status, by the server or a proxy before it, is sent again as its
+/// `Retry` says; a `create` sends the same Idempotency key each time. When
 /// the retry limit passes that way, `create` fails as `StoreError::OutcomeUnknown` and every
 /// other operation as `StoreError::Unavailable`. Any other answer ends the call, an error status
 /// included. An answer that holds no core value fails as `StoreError::Unavailable`, except a
 /// `create`'s, which fails as `StoreError::OutcomeUnknown` because the Message may be stored.
+///
+/// The `cause` of a `create`'s `OutcomeUnknown` is, when the retry limit passed, how the last
+/// attempt that ended failed: a transport failure, an Unavailable status the server or a proxy
+/// before it answered with, or the attempt deadline passing. Read it down the error's `source()`
+/// chain. When no attempt ended before the retry limit passed, it is the retry limit's own
+/// timeout. The attempt deadline and the retry limit's timeout both print as tokio's "deadline
+/// has elapsed", so the text alone does not say which passed. When the answer arrived but could
+/// not be read, the `cause` is the decode error of that answer instead.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
