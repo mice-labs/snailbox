@@ -57,6 +57,8 @@ message NewMessage {
   // In the order given, each named once.
   repeated string receivers = 2;
   string subject = 3;
+  // Unset for a Message with no body. A set but empty body is refused when the request is
+  // converted, with an error naming the body field.
   optional string body = 4;
   // The id, or a unique prefix of it, of the Message this one replies to.
   optional string reply_to = 5;

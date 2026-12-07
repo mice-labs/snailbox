@@ -30,7 +30,7 @@ of Store.
 
 **Message**:
 A unit of content in the Store, with a subject and an optional body, addressed from one
-Sender to one or more Receivers.
+Sender to one or more Receivers. A body, when a Message has one, is never empty.
 _Avoid_: event, item, mail, notification
 
 **Sender**:

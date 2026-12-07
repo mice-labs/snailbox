@@ -193,10 +193,16 @@ impl std::str::FromStr for Subject {
     }
 }
 
-/// A `--body` text, which must not be empty: a stored empty body would differ from a Message
-/// with no body. Any other text is kept as given, whitespace included.
-#[derive(Clone, Debug)]
+/// A new Message's body, which must not be empty: a stored empty body would differ from a
+/// Message with no body. Any other text is kept as given, whitespace included.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Body(String);
+
+impl Body {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::str::FromStr for Body {
     type Err = InvalidValue;
@@ -209,9 +215,9 @@ impl std::str::FromStr for Body {
     }
 }
 
-impl From<Body> for String {
-    fn from(Body(text): Body) -> Self {
-        text
+impl fmt::Display for Body {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -246,7 +252,7 @@ pub struct NewMessage {
     pub sender: Name,
     pub receivers: Receivers,
     pub subject: Subject,
-    pub body: Option<String>,
+    pub body: Option<Body>,
     /// The id, or a unique prefix of it, of the Message this one replies to.
     pub reply_to: Option<IdPrefix>,
 }
@@ -662,7 +668,14 @@ mod tests {
     fn a_body_is_kept_as_given() {
         let body: Body = " \n".parse().expect("the body is not empty");
 
-        assert_eq!(String::from(body), " \n");
+        assert_eq!(body.as_str(), " \n");
+    }
+
+    #[test]
+    fn a_body_displays_as_the_text_it_holds() {
+        let body: Body = " \n".parse().expect("the body is not empty");
+
+        assert_eq!(body.to_string(), " \n");
     }
 
     #[test]

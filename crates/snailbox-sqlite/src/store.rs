@@ -17,7 +17,7 @@ use serde::Serialize;
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::{Cursor, LeftOut, ListEntry, Listing};
 use snailbox::message::{
-    Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
+    Body, Delivery, DeliveryState, IdPrefix, InboxEntry, Message, MessageId, Name, NewMessage,
     ShownMessage,
 };
 use snailbox::store::{IdArgument, ListFilter, Store, StoreError};
@@ -209,7 +209,7 @@ impl SqliteStore {
                     fingerprint,
                     Text(&new.sender),
                     Text(&new.subject),
-                    new.body,
+                    new.body.as_ref().map(Body::as_str),
                     StoredTime(*created_at),
                     parent.map(Text)
                 ],

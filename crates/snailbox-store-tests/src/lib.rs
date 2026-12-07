@@ -508,7 +508,7 @@ fn lunch(reply_to: Option<&MessageId>) -> NewMessage {
         sender: name("alice"),
         receivers: names(&["bob", "carol"]),
         subject: "lunch".parse().expect("the subject is not blank"),
-        body: Some("noon?".to_owned()),
+        body: Some("noon?".parse().expect("the body is not empty")),
         reply_to: reply_to.map(full_prefix),
     }
 }
@@ -552,7 +552,9 @@ pub fn creating_with_a_key_kept_for_other_content_is_refused_and_stores_nothing<
         ("subject", |m| {
             m.subject = "dinner".parse().expect("not blank")
         }),
-        ("body", |m| m.body = Some("one?".to_owned())),
+        ("body", |m| {
+            m.body = Some("one?".parse().expect("the body is not empty"))
+        }),
         ("no body", |m| m.body = None),
         ("no parent", |m| m.reply_to = None),
     ];
