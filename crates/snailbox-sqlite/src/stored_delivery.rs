@@ -1,5 +1,5 @@
-//! A deliveries row written at the database, shared by the crate's unit tests and, through
-//! `#[path]`, its integration tests.
+//! A deliveries row written at the database, shared by the crate's unit tests and by any
+//! integration test that includes this file through `#[path]`.
 
 use rusqlite::Connection;
 
