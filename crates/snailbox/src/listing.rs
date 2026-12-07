@@ -174,6 +174,8 @@ struct ListingOutput<'a, E> {
     next: Option<String>,
 }
 
+// A projection, kept as `From` for the reason message.rs gives its output structs: the cursor
+// survives only as the `next` text, which is what the JSON format defines.
 impl<'a, E> From<&'a Listing<E>> for ListingOutput<'a, E> {
     fn from(listing: &'a Listing<E>) -> Self {
         Self {
