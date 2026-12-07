@@ -52,9 +52,7 @@ struct BodyArgs {
 }
 
 impl BodyArgs {
-    /// The body source the one flag given names, or none when no flag is given. clap lets
-    /// through at most one; were several set, `--body` would win over `--body-file`, and that
-    /// over `--stdin`.
+    /// The body source the one flag given names, or none when no flag is given.
     fn into_source(self) -> Option<BodySource> {
         self.body
             .map(BodySource::Text)
