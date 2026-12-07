@@ -36,9 +36,12 @@ pub struct Retry {
 impl Default for Retry {
     /// Retries for 30 seconds, the SQLite Store's `WRITER_WAIT` (the time it waits for its write
     /// lock), so a command waits about as long for either Store location (ADR 0003). An attempt
-    /// gets 10 seconds, so a server that holds one call unanswered still gets two more attempts
-    /// before the retry limit passes. A wait grows to no more than 5 seconds before its random
-    /// part, so no wait between attempts reaches 10 seconds.
+    /// gets 10 seconds, so a server that holds one call unanswered still gets two more attempts.
+    /// When every attempt goes unanswered, with the default waits (a 100-millisecond base, and a
+    /// random part up to that base again) the second attempt starts about 10 seconds in and the
+    /// third about 20 seconds in. In that case the third attempt is cut short when the 30-second
+    /// retry limit passes, about 9.5 seconds into it. A wait grows to no more than 5 seconds
+    /// before its random part, so no wait between attempts reaches 10 seconds.
     fn default() -> Self {
         Self {
             first_delay: Duration::from_millis(100),
