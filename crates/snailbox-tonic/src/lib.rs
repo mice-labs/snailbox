@@ -33,6 +33,13 @@ use retry::StayedUnavailable;
 /// other operation as `StoreError::Unavailable`. Any other answer ends the call, an error status
 /// included. An answer that holds no core value fails as `StoreError::Unavailable`, except a
 /// `create`'s, which fails as `StoreError::OutcomeUnknown` because the Message may be stored.
+///
+/// The `cause` of a `create`'s `OutcomeUnknown` is, when the retry limit passed, a
+/// `StayedUnavailable` that holds how the last attempt that ended failed: a transport failure
+/// (a connection refused or dropped, or a failed TLS handshake), an Unavailable status the
+/// server or a proxy before it answered with, or the attempt deadline passing. When no attempt
+/// ended before the retry limit passed, it holds the retry limit's own timeout. When the answer
+/// arrived but could not be read, the `cause` is the decode error of that answer instead.
 pub struct RpcStore {
     runtime: Runtime,
     client: StoreClient<Channel>,
