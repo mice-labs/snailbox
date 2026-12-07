@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use chrono::{DateTime, Local, SecondsFormat, Utc};
+use chrono::{DateTime, Local, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -335,7 +335,7 @@ impl fmt::Display for Delivery {
 
 impl Serialize for Delivery {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_output().serialize(serializer)
+        self.as_output().serialize(serializer)
     }
 }
 
@@ -385,8 +385,12 @@ fn local_time(time: DateTime<Utc>) -> impl fmt::Display {
 
 /// `time` as RFC 3339 in UTC, at whole seconds: snailbox stores whole seconds, so nothing is
 /// dropped from a time it wrote, but a hand-edited Store time with a fraction prints without it.
-fn rfc3339_utc(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+fn rfc3339_utc(time: DateTime<Utc>) -> impl fmt::Display {
+    time.format("%Y-%m-%dT%H:%M:%SZ")
+}
+
+fn serialize_rfc3339_utc<S: Serializer>(time: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(&rfc3339_utc(*time))
 }
 
 // The output structs below declare their fields in alphabetical order, which is the key order
@@ -399,7 +403,8 @@ fn rfc3339_utc(time: DateTime<Utc>) -> String {
 #[derive(Serialize)]
 struct DeliveryOutput<'a> {
     state: DeliveryState,
-    state_changed_at: String,
+    #[serde(serialize_with = "serialize_rfc3339_utc")]
+    state_changed_at: DateTime<Utc>,
     to: &'a Name,
 }
 
@@ -408,7 +413,8 @@ struct DeliveryOutput<'a> {
 #[derive(Serialize)]
 struct ShownMessageOutput<'a> {
     body: Option<&'a str>,
-    created_at: String,
+    #[serde(serialize_with = "serialize_rfc3339_utc")]
+    created_at: DateTime<Utc>,
     deliveries: &'a [Delivery],
     from: &'a Name,
     id: &'a MessageId,
@@ -421,7 +427,8 @@ struct ShownMessageOutput<'a> {
 /// RFC 3339 UTC `created_at`, and no `body`, `parent` or Delivery state.
 #[derive(Serialize)]
 struct ListedMessageOutput<'a> {
-    created_at: String,
+    #[serde(serialize_with = "serialize_rfc3339_utc")]
+    created_at: DateTime<Utc>,
     from: &'a Name,
     id: &'a MessageId,
     subject: &'a Subject,
@@ -433,30 +440,32 @@ struct ListedMessageOutput<'a> {
 /// among `to`, with no field of its own.
 #[derive(Serialize)]
 struct InboxEntryOutput<'a> {
-    created_at: String,
+    #[serde(serialize_with = "serialize_rfc3339_utc")]
+    created_at: DateTime<Utc>,
     from: &'a Name,
     id: &'a MessageId,
     state: DeliveryState,
-    state_changed_at: String,
+    #[serde(serialize_with = "serialize_rfc3339_utc")]
+    state_changed_at: DateTime<Utc>,
     subject: &'a Subject,
     to: &'a [Name],
 }
 
 impl Delivery {
-    fn to_output(&self) -> DeliveryOutput<'_> {
+    fn as_output(&self) -> DeliveryOutput<'_> {
         DeliveryOutput {
             state: self.state,
-            state_changed_at: rfc3339_utc(self.state_changed_at),
+            state_changed_at: self.state_changed_at,
             to: &self.receiver,
         }
     }
 }
 
 impl ShownMessage {
-    fn to_output(&self) -> ShownMessageOutput<'_> {
+    fn as_output(&self) -> ShownMessageOutput<'_> {
         ShownMessageOutput {
             body: self.body.as_deref(),
-            created_at: rfc3339_utc(self.created_at),
+            created_at: self.created_at,
             deliveries: &self.per_receiver,
             from: &self.sender,
             id: &self.id,
@@ -472,9 +481,9 @@ impl ShownMessage {
 }
 
 impl ListedMessage {
-    fn to_output(&self) -> ListedMessageOutput<'_> {
+    fn as_output(&self) -> ListedMessageOutput<'_> {
         ListedMessageOutput {
-            created_at: rfc3339_utc(self.created_at),
+            created_at: self.created_at,
             from: &self.sender,
             id: &self.id,
             subject: &self.subject,
@@ -484,14 +493,14 @@ impl ListedMessage {
 }
 
 impl InboxEntry {
-    fn to_output(&self) -> InboxEntryOutput<'_> {
+    fn as_output(&self) -> InboxEntryOutput<'_> {
         let message = &self.message;
         InboxEntryOutput {
-            created_at: rfc3339_utc(message.created_at),
+            created_at: message.created_at,
             from: &message.sender,
             id: &message.id,
             state: self.delivery.state,
-            state_changed_at: rfc3339_utc(self.delivery.state_changed_at),
+            state_changed_at: self.delivery.state_changed_at,
             subject: &message.subject,
             to: &message.per_receiver,
         }
@@ -528,7 +537,7 @@ impl fmt::Display for ShownMessage {
 
 impl Serialize for ShownMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_output().serialize(serializer)
+        self.as_output().serialize(serializer)
     }
 }
 
@@ -560,7 +569,7 @@ impl fmt::Display for ListedMessage {
 
 impl Serialize for ListedMessage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_output().serialize(serializer)
+        self.as_output().serialize(serializer)
     }
 }
 
@@ -589,7 +598,7 @@ impl fmt::Display for InboxEntry {
 
 impl Serialize for InboxEntry {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_output().serialize(serializer)
+        self.as_output().serialize(serializer)
     }
 }
 
@@ -748,5 +757,21 @@ mod tests {
             let parsed: DeliveryState = serde_json::from_str(&json).expect("parses back");
             assert_eq!(parsed.as_str(), state.as_str());
         }
+    }
+
+    #[test]
+    fn a_delivery_serializes_its_time_as_whole_second_rfc3339_in_utc() {
+        let delivery = Delivery {
+            receiver: "bob".parse().expect("the name is not blank"),
+            state: DeliveryState::Read,
+            state_changed_at: DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678+09:00")
+                .expect("the text is RFC 3339")
+                .with_timezone(&Utc),
+        };
+
+        assert_eq!(
+            serde_json::to_string(&delivery).expect("serializes"),
+            r#"{"state":"read","state_changed_at":"2026-01-01T18:04:05Z","to":"bob"}"#
+        );
     }
 }

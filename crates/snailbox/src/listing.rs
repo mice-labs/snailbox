@@ -175,7 +175,7 @@ struct ListingOutput<'a, E> {
 }
 
 impl<E> Listing<E> {
-    fn to_output(&self) -> ListingOutput<'_, E> {
+    fn as_output(&self) -> ListingOutput<'_, E> {
         ListingOutput {
             left_out: self.left_out.as_ref().map_or(0, |left_out| left_out.count),
             messages: &self.entries,
@@ -186,7 +186,7 @@ impl<E> Listing<E> {
 
 impl<E: ListEntry> Serialize for Listing<E> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.to_output().serialize(serializer)
+        self.as_output().serialize(serializer)
     }
 }
 
