@@ -13,8 +13,8 @@
 //! joins the chain the same way.
 //! These tests start from the file `SqliteStore::open` writes and change it with rusqlite where
 //! the Store never would: dropping its indexes, inserting a malformed value or a blank Receiver
-//! name, or dropping a column; the index names are listed in `EXPECTED_INDEXES` because the
-//! `Store` trait does not expose them.
+//! name, or dropping a column; the index names are listed in `EXPECTED_INDEXES` because the setup
+//! drops them by name and the test compares the file's indexes against them.
 
 #[path = "../src/stored_message.rs"]
 mod stored_message;
@@ -55,8 +55,7 @@ const EXPECTED_INDEXES: [&str; 3] = [
 /// for deliveries.
 fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)) -> TempFolder {
     let folder = TempFolder::new(name);
-    drop(open(&folder));
-    let connection = connection(folder.path());
+    let connection = connection_to_the_stores_tables(&folder);
     for index in EXPECTED_INDEXES {
         connection
             .execute_batch(&format!("DROP INDEX {index}"))
@@ -68,6 +67,13 @@ fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)
 
 fn connection(folder: &Path) -> Connection {
     Connection::open(folder.join(DATABASE_FILE)).expect("the database file opens")
+}
+
+/// A connection to `folder`'s database after `SqliteStore::open` has written the Store's own
+/// tables and indexes there.
+fn connection_to_the_stores_tables(folder: &TempFolder) -> Connection {
+    drop(open(folder));
+    connection(folder.path())
 }
 
 /// Inserts an Unread Delivery to `name`, changed at `STATE_CHANGED_AT`.
@@ -407,8 +413,7 @@ fn a_malformed_state_change_time_fails_inbox_list_saying_so() {
 #[test]
 fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
     let folder = TempFolder::new("missing-column");
-    drop(open(&folder));
-    connection(folder.path())
+    connection_to_the_stores_tables(&folder)
         .execute_batch("ALTER TABLE messages DROP COLUMN body")
         .expect("the body column drops");
 
