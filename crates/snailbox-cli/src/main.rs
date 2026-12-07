@@ -51,12 +51,13 @@ struct BodyArgs {
     stdin: bool,
 }
 
-impl From<BodyArgs> for Option<BodySource> {
-    fn from(args: BodyArgs) -> Self {
-        args.body
+impl BodyArgs {
+    /// The body source the one flag given names, or none when no flag is given.
+    fn into_source(self) -> Option<BodySource> {
+        self.body
             .map(BodySource::Text)
-            .or(args.body_file.map(BodySource::File))
-            .or(args.stdin.then_some(BodySource::Stdin))
+            .or(self.body_file.map(BodySource::File))
+            .or(self.stdin.then_some(BodySource::Stdin))
     }
 }
 
@@ -449,7 +450,8 @@ fn prepare(command: Command) -> Result<PreparedCommand, CliError> {
             key,
         } => {
             let receivers = Receivers::try_from(to)?;
-            let body = Option::<BodySource>::from(body_source)
+            let body = body_source
+                .into_source()
                 .map(BodySource::read)
                 .transpose()?;
             PreparedCommand::Create {
@@ -557,7 +559,7 @@ mod tests {
             stdin: false,
         };
 
-        assert!(Option::<BodySource>::from(args).is_none());
+        assert!(args.into_source().is_none());
     }
 
     #[test]
@@ -568,7 +570,7 @@ mod tests {
             stdin: false,
         };
 
-        let source = Option::<BodySource>::from(text).expect("the --body flag names a source");
+        let source = text.into_source().expect("the --body flag names a source");
 
         assert!(matches!(source, BodySource::Text(_)));
         assert_eq!(source.read().expect("a text source reads").as_str(), "hi");
@@ -582,9 +584,7 @@ mod tests {
             stdin: false,
         };
 
-        assert!(
-            matches!(Option::<BodySource>::from(file), Some(BodySource::File(p)) if p.ends_with("f.txt"))
-        );
+        assert!(matches!(file.into_source(), Some(BodySource::File(p)) if p.ends_with("f.txt")));
     }
 
     #[test]
@@ -595,9 +595,6 @@ mod tests {
             stdin: true,
         };
 
-        assert!(matches!(
-            Option::<BodySource>::from(stdin),
-            Some(BodySource::Stdin)
-        ));
+        assert!(matches!(stdin.into_source(), Some(BodySource::Stdin)));
     }
 }

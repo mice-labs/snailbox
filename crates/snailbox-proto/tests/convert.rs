@@ -1,8 +1,8 @@
-//! The conversions between snailbox's core types and the generated snailbox.v1 messages: each
-//! request and response of the five calls goes from a core value to its generated message and
-//! back to an equal value, and each case below of a generated value a core type refuses fails
-//! with its named error, one case per test. `TooLarge` has no case: on a 64-bit target every
-//! wire count fits in a `usize`.
+//! The conversions between snailbox's core types and the generated snailbox.v1 messages: every
+//! request and response of the five calls except the empty `InboxMarkResponse`, which has no
+//! conversion, goes from a core value to its generated message and back to an equal value, and
+//! each case below of a generated value a core type refuses fails with its named error, one
+//! case per test. `TooLarge` has no case: on a 64-bit target every wire count fits in a `usize`.
 
 use chrono::{DateTime, TimeZone, Utc};
 use snailbox::idempotency_key::IdempotencyKey;
@@ -15,7 +15,7 @@ use snailbox::store::ListFilter;
 use snailbox_proto::convert::FromWireError;
 use snailbox_proto::v1::{
     self, CreateRequest, CreateResponse, InboxListRequest, InboxListResponse, InboxMarkRequest,
-    InboxMarkResponse, ListRequest, ListResponse, ShowRequest, ShowResponse,
+    ListRequest, ListResponse, ShowRequest, ShowResponse,
 };
 
 const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
@@ -340,14 +340,6 @@ fn an_inbox_mark_request_carries_the_receiver_the_state_and_every_prefix_there_a
     assert_eq!(receiver_back, receiver);
     assert_eq!(state_back, DeliveryState::Read);
     assert_eq!(prefixes_back, prefixes);
-}
-
-#[test]
-fn an_inbox_mark_response_carries_nothing_there_and_back() {
-    let response = InboxMarkResponse::from(());
-
-    assert_eq!(response, InboxMarkResponse {});
-    let (): () = response.into();
 }
 
 #[test]

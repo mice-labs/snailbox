@@ -2,7 +2,9 @@
 //! a core value to its message, and `TryFrom` back, which fails with a `FromWireError` when the
 //! message holds what no core value can. A request a client builds from several core values is
 //! a named constructor on its message, so each input's role is named at the call site; the
-//! server reads those requests back as tuples.
+//! server reads those requests back as tuples. `InboxMarkResponse` holds no field and stands for
+//! no core value, so it has no conversion: a server answers `InboxMarkResponse {}` and a client
+//! reads nothing from it.
 
 use chrono::{DateTime, Utc};
 use prost_types::Timestamp;
@@ -543,16 +545,6 @@ impl TryFrom<v1::InboxMarkRequest> for (Name, DeliveryState, Vec<IdPrefix>) {
             parse_each("prefixes", &request.prefixes)?,
         ))
     }
-}
-
-impl From<()> for v1::InboxMarkResponse {
-    fn from((): ()) -> Self {
-        Self {}
-    }
-}
-
-impl From<v1::InboxMarkResponse> for () {
-    fn from(_: v1::InboxMarkResponse) -> Self {}
 }
 
 impl From<MessageId> for v1::CreateResponse {
