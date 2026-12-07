@@ -2,15 +2,13 @@
 //! the stored Message's id and stores nothing more; with other content it is refused with exit
 //! status 1 and stores nothing; a blank key is refused as an argument mistake; and the key
 //! appears in no output of `show`, `list` or `inbox list`, text or JSON, nor does the content
-//! fingerprint the Store keeps to decide a repeat. Each test runs the built binary against its
+//! fingerprint the Store keeps to decide a repeat, which they look for as the word and as a hex run
+//! the length of its SHA-256 digest. Each test runs the built binary against its
 //! own temporary `SNAILBOX_STORE`.
 
 mod common;
 
-use common::{
-    create, failed, listed_ids, snailbox, stderr, stdout, TempFolder, DATABASE_FILE_NAME,
-};
-use rusqlite::Connection;
+use common::{create, failed, listed_ids, snailbox, stderr, stdout, TempFolder};
 
 const KEY: &str = "retry-key-7f3a";
 
@@ -120,30 +118,36 @@ fn the_key_appears_in_no_output_of_show_list_or_inbox_list() {
     assert!(failed(&home, &["show", KEY]).contains("no Message has an id starting with"));
 }
 
-// The fingerprint is read from the database file, the only place it shows, to look for it in
-// either letter case of hex.
+/// Whether `text` holds a run of at least 64 hex digits, as long as the SHA-256 digest the Store
+/// keeps of a Message's content. A Message id is a UUID, whose hex runs the dashes break.
+fn holds_a_digest_length_hex_run(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_hexdigit())
+        .any(|run| run.len() >= 64)
+}
+
+#[test]
+fn a_hex_run_the_length_of_a_digest_is_recognised() {
+    assert!(holds_a_digest_length_hex_run(&"AB".repeat(32)));
+    assert!(!holds_a_digest_length_hex_run(
+        "11111111-1111-4111-8111-111111111111"
+    ));
+}
+
+// The fingerprint is a SHA-256 digest, so the outputs are searched for the word and for a hex
+// run of a digest's length in either letter case.
 #[test]
 fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
     let home = TempFolder::new("fingerprint-hidden");
     let id = create(home.path(), &LUNCH);
-    let fingerprint: String = Connection::open(home.path().join(DATABASE_FILE_NAME))
-        .expect("the database file opens")
-        .query_row(
-            "SELECT lower(hex(fingerprint)) AS hex FROM messages",
-            [],
-            |row| row.get("hex"),
-        )
-        .expect("the fingerprint reads");
 
     for (read, printed) in every_read_of(&home, &id) {
-        let printed = printed.to_lowercase();
         assert!(
-            !printed.contains("fingerprint"),
+            !printed.to_lowercase().contains("fingerprint"),
             "{read} printed the word fingerprint: {printed}"
         );
         assert!(
-            !printed.contains(&fingerprint),
-            "{read} printed the fingerprint's value: {printed}"
+            !holds_a_digest_length_hex_run(&printed),
+            "{read} printed a digest-length hex run: {printed}"
         );
     }
 }

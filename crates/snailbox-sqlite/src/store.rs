@@ -950,9 +950,10 @@ mod rule_tests {
 // comment says. The foreign-key tests pin the guarantee, not the foreign_keys pragma
 // SqliteStore::open sets: on rusqlite's `bundled` build, which defaults the pragma on, they pass
 // without it too. They test at the database because the CLI never writes such a row. The
-// remaining tests pin how a time and a `Json` parameter bind, that a repeated `create` is
-// decided by the stored fingerprint alone, and that only an Idempotency key conflict is absorbed
-// by the insert: an id kept under another key fails it.
+// remaining tests pin how a time and a `Json` parameter bind, and that only an Idempotency key
+// conflict is absorbed by the insert: an id kept under another key fails it. That a repeated
+// `create` is told from other content is tested through the Store's operations, by the
+// snailbox-store-tests suite that tests/store_behaviour.rs runs.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1104,31 +1105,6 @@ mod tests {
             })
             .expect("the time reads as text");
         assert_eq!(created_at, "2026-11-26T16:02:03Z");
-    }
-
-    // The stored content is left as it was and only the fingerprint changed, so the refusal can
-    // come from nothing but the fingerprint comparison.
-    #[test]
-    fn a_repeat_whose_stored_fingerprint_differs_is_refused_though_its_fields_match() {
-        let folder = TempFolder::new("fingerprint-decides");
-        let mut store = SqliteStore::open(folder.path()).expect("the Store opens");
-        let key: IdempotencyKey = "k-1".parse().expect("the key is not blank");
-        store
-            .create(&key, &to_bob())
-            .expect("the Message is stored");
-        store
-            .connection
-            .execute("UPDATE messages SET fingerprint = zeroblob(32)", [])
-            .expect("the fingerprint is overwritten");
-
-        let error = store
-            .create(&key, &to_bob())
-            .expect_err("the repeat is refused");
-
-        assert!(
-            matches!(error, StoreError::KeyUsedForOtherContent { .. }),
-            "the repeat was refused for another reason: {error}"
-        );
     }
 
     // ON CONFLICT names only idempotency_key, so an id already kept under another key fails the
