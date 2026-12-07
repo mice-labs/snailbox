@@ -329,7 +329,8 @@ impl SqliteStore {
         for (argument, prefix) in filter.id_arguments() {
             let id = Some(self.resolve_id(prefix, argument)?);
             // The query binds each id to a fixed positional parameter. Exhaustive, so a new
-            // `IdArgument` variant fails to compile here until the query binds it.
+            // `IdArgument` variant fails to compile here until it is given an arm, which must
+            // bind it to a query parameter.
             match argument {
                 IdArgument::After => after = id,
                 IdArgument::Before => before = id,

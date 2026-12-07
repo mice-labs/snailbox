@@ -231,8 +231,8 @@ impl ListFilter {
     /// SQLite Store and the CLI's fake Store.
     pub fn id_arguments(&self) -> impl Iterator<Item = (IdArgument, &IdPrefix)> {
         // Destructured without `..`, so a field added to `ListFilter` fails to compile here
-        // until it is listed below or set aside with `_`. A field set aside is invisible to
-        // both Stores.
+        // until it is listed below or set aside with `_`. A field set aside is not resolved as
+        // an id argument by either Store.
         let Self {
             from: _,
             after,
