@@ -2,8 +2,7 @@
 //! request and response of the five calls except the empty `InboxMarkResponse`, which has no
 //! conversion, goes from a core value to its generated message and back to an equal value, and
 //! each case below of a generated value a core type refuses fails with its named error, one
-//! case per test. `TooLarge` has no case: on a 64-bit target every
-//! wire count fits in a `usize`.
+//! case per test. `TooLarge` has no case: on a 64-bit target every wire count fits in a `usize`.
 
 use chrono::{DateTime, TimeZone, Utc};
 use snailbox::idempotency_key::IdempotencyKey;

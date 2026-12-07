@@ -443,8 +443,9 @@ struct InboxEntryOutput<'a> {
 
 // These `From` impls are projections, kept as `From` because an output layout converts with
 // `From`: each output struct is private to this module and read only by its type's `Serialize`,
-// so what it leaves out (the fraction of a second of a time; the body and parent in a list entry) is what
-// the JSON format defines, not data a caller could lose.
+// so what it leaves out (the fraction of a second of a time; the body and parent of a listed
+// message or inbox entry; an inbox entry's receiver) is what the JSON format defines, not data
+// a caller could lose.
 impl<'a> From<&'a Delivery> for DeliveryOutput<'a> {
     fn from(delivery: &'a Delivery) -> Self {
         Self {
