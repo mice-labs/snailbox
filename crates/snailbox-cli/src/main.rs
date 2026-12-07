@@ -246,9 +246,9 @@ enum CliError {
 /// characters are the start of a stored id (an all-digit value such as 20261126 is a valid hex
 /// prefix, and ids are random UUIDs, ADR 0001). A Store that could not be reached, read or written
 /// is printed as its cause alone. The RPC Store makes that cause of a final status with no readable
-/// details, such as INTERNAL, which is printed as the bare gRPC status and names no Store, so for
-/// that status the output does not say what of the Store failed. Every other Store failure is
-/// printed as itself.
+/// details, such as INTERNAL, which is printed as the bare gRPC status and names no Store beyond
+/// whatever message the server put in the status, which is printed as-is, so for that status the
+/// output does not say what of the Store failed. Every other Store failure is printed as itself.
 impl From<StoreError> for CliError {
     fn from(error: StoreError) -> Self {
         match error {

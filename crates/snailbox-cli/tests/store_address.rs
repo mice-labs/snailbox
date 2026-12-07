@@ -21,8 +21,9 @@
 //! text, the decode cause and the rerun, and that the create is sent once. A `show` answered with
 //! no message pins what a non-create command prints for an answer it cannot read, and that it is
 //! sent once. A `show` answered with INTERNAL, a final status with no details, pins that the bare
-//! gRPC status is printed after `snailbox: ` with no mention of the Store, and that it is sent once. An `inbox archive` against the scripted service prints nothing and sends one
-//! InboxMark carrying the receiver, the archived state and the id prefixes as given.
+//! gRPC status is printed after `snailbox: ` with no mention of the Store, and that it is sent
+//! once. An `inbox archive` against the scripted service prints nothing and sends one InboxMark
+//! carrying the receiver, the archived state and the id prefixes as given.
 
 mod common;
 
