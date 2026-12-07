@@ -389,8 +389,11 @@ fn rfc3339_utc(time: DateTime<Utc>) -> impl fmt::Display {
     time.format("%Y-%m-%dT%H:%M:%SZ")
 }
 
-fn serialize_rfc3339_utc<S: Serializer>(time: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
-    s.collect_str(&rfc3339_utc(*time))
+fn serialize_rfc3339_utc<S: Serializer>(
+    time: &DateTime<Utc>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&rfc3339_utc(*time))
 }
 
 // The output structs below declare their fields in alphabetical order, which is the key order
