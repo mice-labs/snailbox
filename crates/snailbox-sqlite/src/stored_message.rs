@@ -1,10 +1,10 @@
-//! A messages row written by hand at the database, shared by the crate's unit tests and, through
+//! A messages row written at the database, shared by the crate's unit tests and, through
 //! `#[path]`, its integration tests.
 
 use rusqlite::Connection;
 
-/// A messages row as the tests write it by hand; its `insert` is the only hand-written insert of
-/// a messages row. A column the Store's schema adds reaches the tests without an edit here only
+/// A messages row as the tests write it; its `insert` is the only test insert of a messages row.
+/// A column the Store's schema adds reaches the tests without an edit here only
 /// when it is nullable or has a default; a NOT NULL column without a default fails every insert
 /// until it is added to the row and the statement below.
 pub struct StoredMessage<'a> {
@@ -18,9 +18,10 @@ pub struct StoredMessage<'a> {
 }
 
 impl<'a> StoredMessage<'a> {
-    /// A parentless Message from alice with no body, created at `2026-11-26T01:02:03Z`. Its
-    /// idempotency key is `k1` and its fingerprint is 32 zero bytes, so two rows built from it
-    /// differ only in what the caller overrides.
+    /// A parentless Message from alice with subject `root` and no body, created at
+    /// `2026-11-26T01:02:03Z`. Its idempotency key is `k1` and its fingerprint is 32 zero bytes,
+    /// so two rows built from it share that key and a caller inserting both must override
+    /// `idempotency_key` on one.
     pub fn root(id: &'a str) -> Self {
         Self {
             id,
@@ -33,8 +34,8 @@ impl<'a> StoredMessage<'a> {
         }
     }
 
-    /// A Message from bob with no body, replying to `parent`, with idempotency key `k2`; the
-    /// rest as `root` has it.
+    /// As `root`, but from bob with subject `reply`, replying to `parent`, with idempotency key
+    /// `k2`; the body, creation time and fingerprint are `root`'s.
     pub fn reply(id: &'a str, parent: &'a str) -> Self {
         Self {
             idempotency_key: "k2",

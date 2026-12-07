@@ -13,8 +13,8 @@
 //! joins the chain the same way.
 //! These tests start from the file `SqliteStore::open` writes and change it with rusqlite where
 //! the Store never would: dropping its indexes, inserting a malformed value or a blank Receiver
-//! name, or dropping a column; the index names are listed in `EXPECTED_INDEXES` because the `Store` trait
-//! does not expose them.
+//! name, or dropping a column; the index names are listed in `EXPECTED_INDEXES` because the
+//! `Store` trait does not expose them.
 
 #[path = "../src/stored_message.rs"]
 mod stored_message;
@@ -49,10 +49,10 @@ const EXPECTED_INDEXES: [&str; 3] = [
 
 /// A folder holding the Store's own tables, as `SqliteStore::open` writes them, with the three
 /// indexes in `EXPECTED_INDEXES` dropped, a file `open` never leaves, and then written to by
-/// `setup`. The tables come from the Store, so a column added to its schema reaches these tests
-/// without an edit here when it is nullable or has a default. That holds for the messages table
-/// only: a NOT NULL column without a default needs adding to `StoredMessage`, and one on the
-/// deliveries table needs adding to `insert_unread_delivery`.
+/// `setup`. The tables come from the Store, so a column added to the messages or deliveries table
+/// reaches these tests without an edit when it is nullable or has a default. A NOT NULL column
+/// without a default needs adding to `StoredMessage` for messages, or to `insert_unread_delivery`
+/// for deliveries.
 fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)) -> TempFolder {
     let folder = TempFolder::new(name);
     drop(open(&folder));
