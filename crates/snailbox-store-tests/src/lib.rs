@@ -363,46 +363,48 @@ pub fn list_pages_backward_from_before<S: Store>(store: &mut S) {
     assert!(older_page.left_out.is_none());
 }
 
-/// Stores `root`, `answer` (a reply to `root`), `follow_up` (a reply to `answer`), `other_branch`
-/// (a second reply to `root`) and `unrelated`, in that order.
-struct Conversation {
+/// The ids of the Messages `messages_with_replies` stores in one Thread: `root`, `answer` (a
+/// Reply to `root`), `answer_to_answer` (a Reply to `answer`) and `other_branch` (a second Reply
+/// to `root`).
+struct Replies {
     root: MessageId,
     answer: MessageId,
-    follow_up: MessageId,
+    answer_to_answer: MessageId,
     other_branch: MessageId,
-    unrelated: MessageId,
 }
 
-fn a_conversation<S: Store>(store: &mut S) -> Conversation {
+/// Stores `root`, `answer`, `answer_to_answer` and `other_branch`, in that order, then a Message
+/// in no Thread with them (its id is not returned), so a listing that wrongly includes it fails
+/// the exact id comparison.
+fn messages_with_replies<S: Store>(store: &mut S) -> Replies {
     let root = send(store, "alice", &["bob"], None);
     let answer = send(store, "bob", &["alice"], Some(&root));
-    let follow_up = send(store, "alice", &["bob"], Some(&answer));
+    let answer_to_answer = send(store, "alice", &["bob"], Some(&answer));
     let other_branch = send(store, "carol", &["alice"], Some(&root));
-    let unrelated = send(store, "dave", &["bob"], None);
-    Conversation {
+    send(store, "dave", &["bob"], None);
+    Replies {
         root,
         answer,
-        follow_up,
+        answer_to_answer,
         other_branch,
-        unrelated,
     }
 }
 
 pub fn list_upthread_gives_the_message_and_the_messages_it_replies_to<S: Store>(store: &mut S) {
-    let c = a_conversation(store);
+    let c = messages_with_replies(store);
     let mut filter = unfiltered(Limit::default());
-    filter.upthread = Some(full_prefix(&c.follow_up));
+    filter.upthread = Some(full_prefix(&c.answer_to_answer));
 
     let listing = store.list(None, &filter).expect("the Store lists");
 
     assert_eq!(
         ids(&listing.entries),
-        id_texts(&[&c.root, &c.answer, &c.follow_up])
+        id_texts(&[&c.root, &c.answer, &c.answer_to_answer])
     );
 }
 
 pub fn list_downthread_gives_the_message_and_the_replies_beneath_it<S: Store>(store: &mut S) {
-    let c = a_conversation(store);
+    let c = messages_with_replies(store);
     let mut from_answer = unfiltered(Limit::default());
     from_answer.downthread = Some(full_prefix(&c.answer));
     let mut from_root = unfiltered(Limit::default());
@@ -413,16 +415,16 @@ pub fn list_downthread_gives_the_message_and_the_replies_beneath_it<S: Store>(st
 
     assert_eq!(
         ids(&beneath_answer.entries),
-        id_texts(&[&c.answer, &c.follow_up])
+        id_texts(&[&c.answer, &c.answer_to_answer])
     );
     assert_eq!(
         ids(&beneath_root.entries),
-        id_texts(&[&c.root, &c.answer, &c.follow_up, &c.other_branch])
+        id_texts(&[&c.root, &c.answer, &c.answer_to_answer, &c.other_branch])
     );
 }
 
 pub fn list_thread_gives_upthread_and_downthread_but_not_other_branches<S: Store>(store: &mut S) {
-    let c = a_conversation(store);
+    let c = messages_with_replies(store);
     let mut filter = unfiltered(Limit::default());
     filter.thread = Some(full_prefix(&c.answer));
 
@@ -430,9 +432,8 @@ pub fn list_thread_gives_upthread_and_downthread_but_not_other_branches<S: Store
 
     assert_eq!(
         ids(&listing.entries),
-        id_texts(&[&c.root, &c.answer, &c.follow_up])
+        id_texts(&[&c.root, &c.answer, &c.answer_to_answer])
     );
-    assert!(!ids(&listing.entries).contains(&c.unrelated.to_string()));
 }
 
 pub fn list_refuses_a_filter_prefix_no_message_starts_with<S: Store>(store: &mut S) {
