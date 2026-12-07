@@ -9,4 +9,4 @@ mod stored_message;
 mod test_folder;
 
 pub use location::LocationError;
-pub use store::{SqliteStore, SqliteStoreError};
+pub use store::{SqliteStore, SqliteStoreError, DATABASE_FILE_NAME};
