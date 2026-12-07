@@ -39,9 +39,10 @@ repeated without storing the Message twice. The Store still generates the Messag
 ## Consequences
 
 - **A command given a server address needs the network.** It sends a call again when no
-  answer arrives (a connection refused or dropped, or an attempt's deadline passed) and when
-  the answer is an `UNAVAILABLE` status, whether the server or a proxy or load balancer before
-  it sent that status, as gRPC's retry design (gRFC A6) reads that code; every other status
+  answer arrives (any transport failure before the server answers, such as a refused, reset or
+  dropped connection or a failed TLS handshake, or an attempt's deadline passed) and when the
+  answer is an `UNAVAILABLE` status, whether the server or a proxy or load balancer before it
+  sent that status, as gRPC's retry design (gRFC A6) reads that code; every other status
   the server answers with ends the call. It waits a growing delay with a random part before
   each attempt, from the `backon` crate, and stops about 30 seconds after the first attempt
   began, the time a command given a folder waits for SQLite's write lock, cutting short an
