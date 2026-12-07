@@ -215,6 +215,12 @@ impl std::str::FromStr for Body {
     }
 }
 
+impl fmt::Display for Body {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// A new Message's Receivers in the order given, each named once; building one from names that
 /// repeat fails with `InvalidValue::RepeatedReceiver` holding the first name given twice.
 #[derive(Debug, PartialEq, Serialize)]
@@ -663,6 +669,13 @@ mod tests {
         let body: Body = " \n".parse().expect("the body is not empty");
 
         assert_eq!(body.as_str(), " \n");
+    }
+
+    #[test]
+    fn a_body_displays_as_the_text_it_holds() {
+        let body: Body = " \n".parse().expect("the body is not empty");
+
+        assert_eq!(body.to_string(), " \n");
     }
 
     #[test]

@@ -9,8 +9,8 @@ use prost_types::Timestamp;
 use snailbox::idempotency_key::{BlankKey, IdempotencyKey};
 use snailbox::listing::{Cursor, InvalidLimit, LeftOut, Limit, Listing};
 use snailbox::message::{
-    Delivery, DeliveryState, IdPrefix, InboxEntry, InvalidValue, ListedMessage, MessageId, Name,
-    NewMessage, Receivers, ShownMessage,
+    Body, Delivery, DeliveryState, IdPrefix, InboxEntry, InvalidValue, ListedMessage, MessageId,
+    Name, NewMessage, Receivers, ShownMessage,
 };
 use snailbox::store::{IdArgument, ListFilter};
 
@@ -591,7 +591,7 @@ impl From<&NewMessage> for v1::NewMessage {
             sender: new.sender.to_string(),
             receivers: texts(new.receivers.as_slice()),
             subject: new.subject.to_string(),
-            body: new.body.as_ref().map(|body| body.as_str().to_owned()),
+            body: new.body.as_ref().map(Body::to_string),
             reply_to: new.reply_to.as_ref().map(IdPrefix::to_string),
         }
     }
