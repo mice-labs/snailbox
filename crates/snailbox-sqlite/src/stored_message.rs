@@ -3,10 +3,10 @@
 
 use rusqlite::Connection;
 
-/// A messages row as the tests write it by hand, the single hand-written insert of one. A column
-/// the Store's schema adds reaches the tests without an edit here only when it is nullable or has
-/// a default; a NOT NULL column without a default fails every insert until it is added to the
-/// row and the statement below.
+/// A messages row as the tests write it by hand; its `insert` is the only hand-written insert of
+/// a messages row. A column the Store's schema adds reaches the tests without an edit here only
+/// when it is nullable or has a default; a NOT NULL column without a default fails every insert
+/// until it is added to the row and the statement below.
 pub struct StoredMessage<'a> {
     pub id: &'a str,
     pub idempotency_key: &'a str,
@@ -18,7 +18,9 @@ pub struct StoredMessage<'a> {
 }
 
 impl<'a> StoredMessage<'a> {
-    /// A parentless Message from alice with no body, created at `2026-11-26T01:02:03Z`.
+    /// A parentless Message from alice with no body, created at `2026-11-26T01:02:03Z`. Its
+    /// idempotency key is `k1` and its fingerprint is 32 zero bytes, so two rows built from it
+    /// differ only in what the caller overrides.
     pub fn root(id: &'a str) -> Self {
         Self {
             id,
@@ -28,6 +30,18 @@ impl<'a> StoredMessage<'a> {
             body: None,
             created_at: "2026-11-26T01:02:03Z",
             parent: None,
+        }
+    }
+
+    /// A Message from bob with no body, replying to `parent`, with idempotency key `k2`; the
+    /// rest as `root` has it.
+    pub fn reply(id: &'a str, parent: &'a str) -> Self {
+        Self {
+            idempotency_key: "k2",
+            sender: "bob",
+            subject: "reply",
+            parent: Some(parent),
+            ..Self::root(id)
         }
     }
 

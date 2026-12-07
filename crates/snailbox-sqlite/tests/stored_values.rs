@@ -13,7 +13,8 @@
 //! joins the chain the same way.
 //! These tests start from the file `SqliteStore::open` writes and change it with rusqlite where
 //! the Store never would: dropping its indexes, inserting a malformed value or a blank Receiver
-//! name, or dropping a column; the index names are listed here because only the file shows them.
+//! name, or dropping a column; the index names are listed in `EXPECTED_INDEXES` because the `Store` trait
+//! does not expose them.
 
 #[path = "../src/stored_message.rs"]
 mod stored_message;
@@ -49,8 +50,9 @@ const EXPECTED_INDEXES: [&str; 3] = [
 /// A folder holding the Store's own tables, as `SqliteStore::open` writes them, with the three
 /// indexes in `EXPECTED_INDEXES` dropped, a file `open` never leaves, and then written to by
 /// `setup`. The tables come from the Store, so a column added to its schema reaches these tests
-/// without an edit here when it is nullable or has a default; a NOT NULL column without one
-/// needs adding to `StoredMessage`.
+/// without an edit here when it is nullable or has a default. That holds for the messages table
+/// only: a NOT NULL column without a default needs adding to `StoredMessage`, and one on the
+/// deliveries table needs adding to `insert_unread_delivery`.
 fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)) -> TempFolder {
     let folder = TempFolder::new(name);
     drop(open(&folder));
@@ -90,13 +92,9 @@ fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
         .insert(connection)
         .expect("the Message inserts");
         StoredMessage {
-            idempotency_key: "k2",
-            sender: "bob",
-            subject: "reply",
             body: Some("ok"),
             created_at,
-            parent: Some(ROOT_ID),
-            ..StoredMessage::root(REPLY_ID)
+            ..StoredMessage::reply(REPLY_ID, ROOT_ID)
         }
         .insert(connection)
         .expect("the Message inserts");
@@ -296,15 +294,9 @@ fn a_malformed_stored_parent_fails_show() {
         StoredMessage::root("not-a-parent")
             .insert(connection)
             .expect("the Message inserts");
-        StoredMessage {
-            idempotency_key: "k2",
-            sender: "bob",
-            subject: "reply",
-            parent: Some("not-a-parent"),
-            ..StoredMessage::root(REPLY_ID)
-        }
-        .insert(connection)
-        .expect("the Message inserts");
+        StoredMessage::reply(REPLY_ID, "not-a-parent")
+            .insert(connection)
+            .expect("the Message inserts");
     });
 
     let error = open(&folder)

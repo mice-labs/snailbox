@@ -979,11 +979,8 @@ mod tests {
         let folder = TempFolder::new("fk-parent");
         let store = SqliteStore::open(folder.path()).expect("the Store opens");
 
-        let result = StoredMessage {
-            parent: Some("no-such-id"),
-            ..StoredMessage::root("33333333-3333-4333-8333-333333333333")
-        }
-        .insert(&store.connection);
+        let result = StoredMessage::reply("33333333-3333-4333-8333-333333333333", "no-such-id")
+            .insert(&store.connection);
 
         assert_foreign_key_refused(result);
     }
