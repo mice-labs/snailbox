@@ -225,14 +225,29 @@ pub struct ListFilter {
     pub limit: Limit,
 }
 
+/// The listing ids of a `ListFilter`, each resolved to a full Message id.
+#[derive(Debug, PartialEq)]
+pub struct ListIds {
+    pub after: Option<MessageId>,
+    pub before: Option<MessageId>,
+    pub upthread: Option<MessageId>,
+    pub downthread: Option<MessageId>,
+    pub thread: Option<MessageId>,
+}
+
 impl ListFilter {
-    /// Each id argument this filter was given, with its id or prefix, in field order. This is
-    /// the one place non-test code pairs a filter id field with its `IdArgument`. It is for the
-    /// SQLite Store and the CLI's fake Store.
-    pub fn id_arguments(&self) -> impl Iterator<Item = (IdArgument, &IdPrefix)> {
+    /// Resolves each id field this filter was given with `resolve`, in field order (`after`,
+    /// `before`, `upthread`, `downthread`, `thread`), and returns the first error. `resolve`
+    /// gets the field's `IdArgument` with its id or prefix; a field left `None` is not
+    /// resolved. This is the one place non-test code pairs a filter id field with its
+    /// `IdArgument`; it serves the SQLite Store and the CLI's fake Store.
+    pub fn resolve_ids(
+        &self,
+        mut resolve: impl FnMut(IdArgument, &IdPrefix) -> Result<MessageId, StoreError>,
+    ) -> Result<ListIds, StoreError> {
         // Destructured without `..`, so a field added to `ListFilter` fails to compile here
-        // until it is listed below or set aside with `_`. A field set aside is not resolved as
-        // an id argument by either Store.
+        // until it is resolved below or set aside with `_`. A field set aside is not resolved
+        // as an id argument by either Store.
         let Self {
             from: _,
             after,
@@ -242,15 +257,19 @@ impl ListFilter {
             thread,
             limit: _,
         } = self;
-        [
-            (IdArgument::After, after),
-            (IdArgument::Before, before),
-            (IdArgument::Upthread, upthread),
-            (IdArgument::Downthread, downthread),
-            (IdArgument::Thread, thread),
-        ]
-        .into_iter()
-        .filter_map(|(argument, prefix)| prefix.as_ref().map(|prefix| (argument, prefix)))
+        let mut resolve_field = |argument, prefix: &Option<IdPrefix>| {
+            prefix
+                .as_ref()
+                .map(|prefix| resolve(argument, prefix))
+                .transpose()
+        };
+        Ok(ListIds {
+            after: resolve_field(IdArgument::After, after)?,
+            before: resolve_field(IdArgument::Before, before)?,
+            upthread: resolve_field(IdArgument::Upthread, upthread)?,
+            downthread: resolve_field(IdArgument::Downthread, downthread)?,
+            thread: resolve_field(IdArgument::Thread, thread)?,
+        })
     }
 }
 
@@ -305,45 +324,131 @@ mod tests {
         filter
     }
 
-    fn names(filter: &ListFilter) -> Vec<String> {
-        filter
-            .id_arguments()
-            .map(|(argument, prefix)| format!("{argument:?} {prefix}"))
-            .collect()
+    const ID_A: &str = "0b6f2c1e-0000-4000-8000-000000000001";
+    const ID_B: &str = "1c2d3e4f-0000-4000-8000-000000000002";
+    const ID_C: &str = "9e8d7c6b-0000-4000-8000-000000000003";
+
+    fn id(text: &str) -> MessageId {
+        text.parse().expect("the test id is a valid Message id")
+    }
+
+    /// Resolves each prefix to the id it spells, recording the calls made.
+    fn resolve_recording(
+        filter: &ListFilter,
+        calls: &mut Vec<(IdArgument, String)>,
+    ) -> Result<ListIds, StoreError> {
+        filter.resolve_ids(|argument, prefix| {
+            calls.push((argument, prefix.to_string()));
+            Ok(id(&prefix.to_string()))
+        })
     }
 
     #[test]
-    fn id_arguments_names_each_id_field_given_alone() {
+    fn resolve_ids_puts_each_id_field_given_alone_in_its_own_field() {
         type Set = fn(&mut ListFilter, IdPrefix);
-        let cases: [(Set, &str); 5] = [
-            (|f, p| f.after = Some(p), "After"),
-            (|f, p| f.before = Some(p), "Before"),
-            (|f, p| f.upthread = Some(p), "Upthread"),
-            (|f, p| f.downthread = Some(p), "Downthread"),
-            (|f, p| f.thread = Some(p), "Thread"),
+        type Get = fn(ListIds) -> Option<MessageId>;
+        let cases: [(Set, Get, IdArgument); 5] = [
+            (|f, p| f.after = Some(p), |i| i.after, IdArgument::After),
+            (|f, p| f.before = Some(p), |i| i.before, IdArgument::Before),
+            (
+                |f, p| f.upthread = Some(p),
+                |i| i.upthread,
+                IdArgument::Upthread,
+            ),
+            (
+                |f, p| f.downthread = Some(p),
+                |i| i.downthread,
+                IdArgument::Downthread,
+            ),
+            (|f, p| f.thread = Some(p), |i| i.thread, IdArgument::Thread),
         ];
-        for (set, name) in cases {
-            let filter = filter_given(|f| set(f, prefix("0b6f")));
-            assert_eq!(names(&filter), [format!("{name} 0b6f")], "{name} alone");
+        for (set, get, argument) in cases {
+            let filter = filter_given(|f| set(f, prefix(ID_A)));
+            let mut calls = Vec::new();
+
+            let ids = resolve_recording(&filter, &mut calls).expect("every id resolves");
+
+            assert_eq!(calls, [(argument, ID_A.to_owned())], "{argument:?} alone");
+            assert_eq!(get(ids), Some(id(ID_A)), "{argument:?} alone");
         }
     }
 
     #[test]
-    fn id_arguments_names_several_given_fields_in_field_order() {
+    fn resolve_ids_resolves_several_given_fields_in_field_order() {
         let filter = filter_given(|f| {
-            f.thread = Some(prefix("9e8d"));
-            f.after = Some(prefix("0b6f"));
-            f.downthread = Some(prefix("1c2d"));
+            f.thread = Some(prefix(ID_C));
+            f.after = Some(prefix(ID_A));
+            f.downthread = Some(prefix(ID_B));
         });
+        let mut calls = Vec::new();
+
+        let ids = resolve_recording(&filter, &mut calls).expect("every id resolves");
 
         assert_eq!(
-            names(&filter),
-            ["After 0b6f", "Downthread 1c2d", "Thread 9e8d"]
+            calls,
+            [
+                (IdArgument::After, ID_A.to_owned()),
+                (IdArgument::Downthread, ID_B.to_owned()),
+                (IdArgument::Thread, ID_C.to_owned()),
+            ]
+        );
+        assert_eq!(
+            ids,
+            ListIds {
+                after: Some(id(ID_A)),
+                before: None,
+                upthread: None,
+                downthread: Some(id(ID_B)),
+                thread: Some(id(ID_C)),
+            }
         );
     }
 
     #[test]
-    fn id_arguments_is_empty_when_no_id_field_is_given() {
-        assert!(names(&filter_given(|_| {})).is_empty());
+    fn resolve_ids_resolves_nothing_when_no_id_field_is_given() {
+        let mut calls = Vec::new();
+
+        let ids = resolve_recording(&filter_given(|_| {}), &mut calls).expect("nothing to resolve");
+
+        assert!(calls.is_empty());
+        assert_eq!(
+            ids,
+            ListIds {
+                after: None,
+                before: None,
+                upthread: None,
+                downthread: None,
+                thread: None,
+            }
+        );
+    }
+
+    #[test]
+    fn resolve_ids_stops_at_the_first_error_in_field_order() {
+        let filter = filter_given(|f| {
+            f.after = Some(prefix(ID_A));
+            f.before = Some(prefix(ID_B));
+            f.thread = Some(prefix(ID_C));
+        });
+        let mut calls = Vec::new();
+
+        let error = filter
+            .resolve_ids(|argument, prefix| {
+                calls.push(argument);
+                Err(StoreError::NoMessage {
+                    argument,
+                    prefix: prefix.clone(),
+                })
+            })
+            .expect_err("the first id fails");
+
+        assert_eq!(calls, [IdArgument::After]);
+        assert!(matches!(
+            error,
+            StoreError::NoMessage {
+                argument: IdArgument::After,
+                ..
+            }
+        ));
     }
 }
