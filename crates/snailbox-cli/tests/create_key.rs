@@ -2,9 +2,9 @@
 //! the stored Message's id and stores nothing more; with other content it is refused with exit
 //! status 1 and stores nothing; a blank key is refused as an argument mistake; and the key
 //! appears in no output of `show`, `list` or `inbox list`, text or JSON, nor does the content
-//! fingerprint the Store keeps to decide a repeat, which the tests look for as the word and as
-//! the exact SHA-256 digest of the content, in hex and in base64. Each test runs the built
-//! binary against its own temporary `SNAILBOX_STORE`.
+//! fingerprint the Store keeps to decide a repeat, which the tests search for as the word and
+//! as the SHA-256 digest of the content, in hex (either letter case) and in base64. Each test
+//! runs the built binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 
@@ -119,15 +119,15 @@ fn the_key_appears_in_no_output_of_show_list_or_inbox_list() {
 }
 
 /// The Store's fingerprint of `LUNCH`'s content: the SHA-256 of
-/// `["alice",["bob"],"lunch?","noon?",null]`, as `shasum -a 256` prints it.
+/// `["alice",["bob"],"lunch?","noon?",null]`, as `shasum -a 256` prints it. The `snailbox-sqlite`
+/// test `the_fingerprint_of_the_command_line_key_tests_content_is_pinned` fails when the Store's
+/// fingerprint of this content changes, and these two constants change with it.
 const LUNCH_FINGERPRINT_HEX: &str =
     "06ca9cedb06944d65c48d0ec89aa6eafa0ca936eb1e48876d798bafcac99cc48";
 
 /// The same digest in standard base64.
 const LUNCH_FINGERPRINT_BASE64: &str = "Bsqc7bBpRNZcSNDsiapur6DKk26x5Ih215i6/KyZzEg=";
 
-// The outputs are searched for the word and for the exact fingerprint of `LUNCH`, as hex in
-// either letter case and as base64.
 #[test]
 fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
     let home = TempFolder::new("fingerprint-hidden");

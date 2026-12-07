@@ -8,8 +8,9 @@
 //! state or state change time that is malformed fails `show` and `inbox_list`; a BLOB in a text
 //! column fails `show` naming the column and the storage class found; and a messages table
 //! missing a column the read needs fails `show` saying the Store cannot be read. Each failure's
-//! text, the cause and what it says of the stored value, is the text the command line prints
-//! after `snailbox: `.
+//! text, the cause and what it says of the stored value, is asserted as the chain `reported`
+//! joins with `: `; the command line prints that text after `snailbox: ` only while its `main`
+//! joins the chain the same way.
 //! These tests write the file with rusqlite, since the Store never writes an index-less file, a
 //! malformed value, a blank Receiver name or a table missing a column; the index names are read
 //! from the file because only the file shows them.
@@ -19,10 +20,11 @@ mod test_folder;
 
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Limit;
-use snailbox::message::{IdPrefix, Name, NewMessage};
+use snailbox::message::{IdPrefix, ListedMessage, Name, NewMessage};
 use snailbox::store::{ListFilter, Store, StoreError};
 use snailbox_sqlite::SqliteStore;
 use test_folder::TempFolder;
@@ -57,7 +59,7 @@ const SCHEMA_WITHOUT_INDEXES: &str = "
 const ROOT_ID: &str = "11111111-1111-4111-8111-111111111111";
 const REPLY_ID: &str = "22222222-2222-4222-8222-222222222222";
 
-/// The time each Delivery `write_store_without_indexes` stores last changed state.
+/// The time each Delivery `folder_without_indexes` stores last changed state.
 const STATE_CHANGED_AT: &str = "2026-11-26T01:02:03Z";
 
 const EXPECTED_INDEXES: [&str; 3] = [
@@ -128,20 +130,13 @@ fn name(text: &str) -> Name {
 }
 
 fn unfiltered() -> ListFilter {
-    ListFilter {
-        from: None,
-        after: None,
-        before: None,
-        upthread: None,
-        downthread: None,
-        thread: None,
-        limit: Limit::default(),
-    }
+    snailbox_store_tests::unfiltered(Limit::default())
 }
 
-/// What the command line prints after `snailbox: ` for `error`: the cause of the Store being
-/// unavailable and then each source beneath it, joined by `: `. Fails the test unless `error` is
-/// `StoreError::Unavailable`.
+/// The failure text of `error` as the command line's `main` prints it after `snailbox: `: the
+/// cause of the Store being unavailable and then each source beneath it, joined by `: `. This
+/// repeats that join, so it follows `main` only for as long as `main` joins the chain this way.
+/// Fails the test unless `error` is `StoreError::Unavailable`.
 fn reported(error: &StoreError) -> String {
     let StoreError::Unavailable { cause } = error else {
         panic!("the Store refused for another reason: {error}");
@@ -188,12 +183,20 @@ fn a_store_without_indexes_opens_lists_and_gains_them() {
         )
         .expect("the Store lists");
 
-    let listed: Vec<String> = listing
-        .entries
-        .iter()
-        .map(|entry| entry.id.to_string())
-        .collect();
-    assert_eq!(listed, [REPLY_ID]);
+    assert_eq!(
+        listing.entries,
+        [ListedMessage {
+            id: REPLY_ID.parse().expect("a Message id"),
+            sender: name("bob"),
+            per_receiver: vec![name("alice")],
+            subject: "reply".parse().expect("the subject is not blank"),
+            body: Some("ok".to_owned()),
+            parent: Some(ROOT_ID.parse().expect("a Message id")),
+            created_at: "2026-11-26T01:02:03Z"
+                .parse::<DateTime<Utc>>()
+                .expect("an RFC 3339 time"),
+        }]
+    );
     assert_eq!(index_names(&folder), EXPECTED_INDEXES);
 }
 
@@ -432,12 +435,23 @@ fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
         connection
             .execute_batch(
                 "CREATE TABLE messages (
-                     seq        INTEGER PRIMARY KEY AUTOINCREMENT,
-                     id         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                     sender     TEXT NOT NULL,
-                     subject    TEXT NOT NULL,
-                     created_at TEXT NOT NULL,
-                     parent     TEXT REFERENCES messages (id)
+                     seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+                     id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                     idempotency_key TEXT NOT NULL UNIQUE,
+                     fingerprint     BLOB NOT NULL,
+                     sender          TEXT NOT NULL,
+                     subject         TEXT NOT NULL,
+                     created_at      TEXT NOT NULL,
+                     parent          TEXT REFERENCES messages (id)
+                 );
+                 CREATE TABLE deliveries (
+                     seq              INTEGER NOT NULL REFERENCES messages (seq),
+                     position         INTEGER NOT NULL,
+                     name             TEXT NOT NULL,
+                     state            TEXT NOT NULL,
+                     state_changed_at TEXT NOT NULL,
+                     PRIMARY KEY (seq, position),
+                     UNIQUE (seq, name)
                  );",
             )
             .expect("the schema without a body column applies");
