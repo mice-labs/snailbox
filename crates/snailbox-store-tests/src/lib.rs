@@ -32,6 +32,10 @@ macro_rules! store_behaviour_tests {
             list_narrows_by_receiver_and_sender,
             list_keeps_the_newest_up_to_its_limit,
             list_pages_forward_from_after,
+            list_pages_backward_from_before,
+            list_upthread_gives_the_message_and_the_messages_it_replies_to,
+            list_downthread_gives_the_message_and_the_replies_beneath_it,
+            list_thread_gives_upthread_and_downthread_but_not_other_branches,
             list_refuses_a_filter_prefix_no_message_starts_with,
             inbox_list_returns_the_receivers_deliveries_with_their_state,
             inbox_list_passes_over_states_not_asked_for,
@@ -340,6 +344,96 @@ pub fn list_pages_forward_from_after<S: Store>(store: &mut S) {
 
     assert_eq!(ids(&listing.entries), id_texts(&[&sent[1], &sent[2]]));
     assert_eq!(listing.left_out.expect("two were left out").count, 2);
+}
+
+pub fn list_pages_backward_from_before<S: Store>(store: &mut S) {
+    let sent: Vec<MessageId> = (0..5)
+        .map(|_| send(store, "alice", &["bob"], None))
+        .collect();
+    let mut filter = unfiltered(limit("2"));
+    filter.before = Some(full_prefix(&sent[4]));
+
+    let newest_page = store.list(None, &filter).expect("the Store lists");
+    filter.before = Some(full_prefix(&sent[2]));
+    let older_page = store.list(None, &filter).expect("the Store lists");
+
+    assert_eq!(ids(&newest_page.entries), id_texts(&[&sent[2], &sent[3]]));
+    assert_eq!(newest_page.left_out.expect("two were left out").count, 2);
+    assert_eq!(ids(&older_page.entries), id_texts(&[&sent[0], &sent[1]]));
+    assert!(older_page.left_out.is_none());
+}
+
+/// The ids of the Messages `messages_with_replies` stores in one Thread: `root`, `answer` (a
+/// Reply to `root`), `answer_to_answer` (a Reply to `answer`) and `other_branch` (a second Reply
+/// to `root`).
+struct Replies {
+    root: MessageId,
+    answer: MessageId,
+    answer_to_answer: MessageId,
+    other_branch: MessageId,
+}
+
+/// Stores `root`, `answer`, `answer_to_answer` and `other_branch`, in that order, then a Message
+/// in no Thread with them (its id is not returned), so a listing that wrongly includes it fails
+/// the exact id comparison.
+fn messages_with_replies<S: Store>(store: &mut S) -> Replies {
+    let root = send(store, "alice", &["bob"], None);
+    let answer = send(store, "bob", &["alice"], Some(&root));
+    let answer_to_answer = send(store, "alice", &["bob"], Some(&answer));
+    let other_branch = send(store, "carol", &["alice"], Some(&root));
+    send(store, "dave", &["bob"], None);
+    Replies {
+        root,
+        answer,
+        answer_to_answer,
+        other_branch,
+    }
+}
+
+pub fn list_upthread_gives_the_message_and_the_messages_it_replies_to<S: Store>(store: &mut S) {
+    let c = messages_with_replies(store);
+    let mut filter = unfiltered(Limit::default());
+    filter.upthread = Some(full_prefix(&c.answer_to_answer));
+
+    let listing = store.list(None, &filter).expect("the Store lists");
+
+    assert_eq!(
+        ids(&listing.entries),
+        id_texts(&[&c.root, &c.answer, &c.answer_to_answer])
+    );
+}
+
+pub fn list_downthread_gives_the_message_and_the_replies_beneath_it<S: Store>(store: &mut S) {
+    let c = messages_with_replies(store);
+    let mut from_answer = unfiltered(Limit::default());
+    from_answer.downthread = Some(full_prefix(&c.answer));
+    let mut from_root = unfiltered(Limit::default());
+    from_root.downthread = Some(full_prefix(&c.root));
+
+    let beneath_answer = store.list(None, &from_answer).expect("the Store lists");
+    let beneath_root = store.list(None, &from_root).expect("the Store lists");
+
+    assert_eq!(
+        ids(&beneath_answer.entries),
+        id_texts(&[&c.answer, &c.answer_to_answer])
+    );
+    assert_eq!(
+        ids(&beneath_root.entries),
+        id_texts(&[&c.root, &c.answer, &c.answer_to_answer, &c.other_branch])
+    );
+}
+
+pub fn list_thread_gives_upthread_and_downthread_but_not_other_branches<S: Store>(store: &mut S) {
+    let c = messages_with_replies(store);
+    let mut filter = unfiltered(Limit::default());
+    filter.thread = Some(full_prefix(&c.answer));
+
+    let listing = store.list(None, &filter).expect("the Store lists");
+
+    assert_eq!(
+        ids(&listing.entries),
+        id_texts(&[&c.root, &c.answer, &c.answer_to_answer])
+    );
 }
 
 pub fn list_refuses_a_filter_prefix_no_message_starts_with<S: Store>(store: &mut S) {
