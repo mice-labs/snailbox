@@ -17,14 +17,17 @@ use tonic::{Code, Status};
 /// `retry_limit` has passed since the first attempt began, an attempt still unanswered or a wait
 /// still running is cut short and no other attempt starts, so such a call ends about
 /// `retry_limit` after it began, however long its waits would have been. The random parts are drawn
-/// from a fresh random seed for each call, unless `jitter_seed` is set, which makes every call
-/// draw the same parts in the same order; only a test that must know them sets it.
+/// from a fresh random seed for each call while backon's `std` feature is enabled (the workspace
+/// `backon` dependency); without it backon draws from a fixed seed and every call jitters
+/// alike. Setting `jitter_seed` makes every call draw the same parts in the same order; it is a
+/// test knob, hidden from the docs, and only a test that must know the parts sets it.
 #[derive(Debug, Clone, Copy)]
 pub struct Retry {
     pub first_delay: Duration,
     pub max_delay: Duration,
     pub attempt_deadline: Duration,
     pub retry_limit: Duration,
+    #[doc(hidden)]
     pub jitter_seed: Option<u64>,
 }
 
