@@ -177,7 +177,7 @@ setting adds a CA. Any other value is a folder path, so `./https:/x` names a fol
 server answers with something the command can read, a command run against an address leaves
 the working folder alone and prints what it prints against a folder; an answer it cannot read
 fails the command (see below). When no answer arrives (any transport failure before the
-server answers, such as a refused or dropped connection or a failed TLS handshake, or an attempt
+server answers, such as a refused, reset or dropped connection or a failed TLS handshake, or an attempt
 left unanswered for 10 seconds), or the answer is an `UNAVAILABLE` status, from the server or a
 proxy or load balancer before it, as gRPC's retry design reads that code, the command sends the
 call again. Before each attempt it waits a delay that starts at 100 ms and doubles up to 5
