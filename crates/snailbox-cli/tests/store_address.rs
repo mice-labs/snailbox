@@ -20,14 +20,17 @@
 //! `create` against the scripted service answering an id that is no UUID pins the outcome-unknown
 //! text, the decode cause and the rerun, and that the create is sent once. A `show` answered with
 //! no message pins what a non-create command prints for an answer it cannot read, and that it is
-//! sent once. An `inbox archive` against the scripted service prints nothing and sends one
-//! InboxMark carrying the receiver, the archived state and the id prefixes as given.
+//! sent once. A `show` answered with INTERNAL, a final status with no details, pins that the bare
+//! gRPC status is printed after `snailbox: ` with no mention of the Store, and that it is sent
+//! once. An `inbox archive` against the scripted service prints nothing and sends one InboxMark
+//! carrying the receiver, the archived state and the id prefixes as given.
 
 mod common;
 
 use common::{bare_command, stderr, stdout, TempFolder};
 use snailbox_proto::v1;
 use snailbox_tonic_scripted::ScriptedService;
+use tonic::Status;
 
 const STORED_ID: &str = "0b6f4a52-3c1e-4d8a-9f7b-2e5c6d7a8b9c";
 
@@ -409,6 +412,28 @@ fn a_show_answered_with_an_unreadable_value_prints_the_decode_error_alone_and_is
     );
     assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
     assert_eq!(stderr(&output), "snailbox: the message field is missing\n");
+    assert_eq!(service.shows_received().len(), 1, "the show was sent again");
+}
+
+#[test]
+fn a_show_answered_with_internal_prints_the_bare_status_and_is_not_sent_again() {
+    let service = ScriptedService::start();
+    service.answer_show(Err(Status::internal("the test cued Internal")));
+    let scratch = TempFolder::new("address-internal-show");
+
+    let output = against(service.address(), &scratch, &["show", "0b6f"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr was {}",
+        stderr(&output)
+    );
+    assert!(output.stdout.is_empty(), "stdout was {}", stdout(&output));
+    assert_eq!(
+        stderr(&output),
+        "snailbox: code: 'Internal error', message: \"the test cued Internal\"\n"
+    );
     assert_eq!(service.shows_received().len(), 1, "the show was sent again");
 }
 

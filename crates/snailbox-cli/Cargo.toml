@@ -23,6 +23,7 @@ thiserror.workspace = true
 chrono.workspace = true
 prost-types.workspace = true
 snailbox-proto.workspace = true
+tonic.workspace = true
 snailbox-tonic-scripted.workspace = true
 
 [lints]
