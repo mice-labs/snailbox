@@ -29,11 +29,9 @@ use snailbox::idempotency_key::IdempotencyKey;
 use snailbox::listing::Limit;
 use snailbox::message::{IdPrefix, ListedMessage, Name, NewMessage};
 use snailbox::store::{ListFilter, Store, StoreError};
-use snailbox_sqlite::SqliteStore;
+use snailbox_sqlite::{SqliteStore, DATABASE_FILE_NAME};
 use stored_message::StoredMessage;
 use test_folder::TempFolder;
-
-const DATABASE_FILE: &str = "store.sqlite3";
 
 const ROOT_ID: &str = "11111111-1111-4111-8111-111111111111";
 const REPLY_ID: &str = "22222222-2222-4222-8222-222222222222";
@@ -66,7 +64,7 @@ fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)
 }
 
 fn connection(folder: &Path) -> Connection {
-    Connection::open(folder.join(DATABASE_FILE)).expect("the database file opens")
+    Connection::open(folder.join(DATABASE_FILE_NAME)).expect("the database file opens")
 }
 
 /// A connection to `folder`'s database after `SqliteStore::open` has written the Store's own

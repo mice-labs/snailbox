@@ -28,7 +28,8 @@ use fingerprint::Fingerprint;
 
 type Result<T, E = StoreError> = std::result::Result<T, E>;
 
-const DATABASE_FILE: &str = "store.sqlite3";
+/// The name of the database file a SQLite Store keeps in its folder.
+pub const DATABASE_FILE_NAME: &str = "store.sqlite3";
 
 // Several agents may write to one Store at once, each in its own process; SQLite lets one
 // write at a time, so the others wait up to this long for the lock rather than fail. Set here
@@ -172,7 +173,7 @@ impl SqliteStore {
     /// Opens the Store in `folder`, creating the folder and database on first use.
     pub fn open(folder: &Path) -> Result<Self, SqliteStoreError> {
         location::ensure_folder(folder)?;
-        let path = folder.join(DATABASE_FILE);
+        let path = folder.join(DATABASE_FILE_NAME);
         location::ensure_private_file(&path)?;
         let connection =
             Connection::open(&path).map_err(|source| SqliteStoreError::Open { path, source })?;

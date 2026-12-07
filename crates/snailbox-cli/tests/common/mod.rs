@@ -35,8 +35,8 @@ impl Drop for TempFolder {
     }
 }
 
-/// The name of the Store's database file, inside the Store folder.
-pub const DATABASE_FILE_NAME: &str = "store.sqlite3";
+#[allow(unused_imports)]
+pub use snailbox_sqlite::DATABASE_FILE_NAME;
 
 /// The binary with no Store location in its environment, so each test sets the one it means.
 pub fn bare_command() -> Command {
