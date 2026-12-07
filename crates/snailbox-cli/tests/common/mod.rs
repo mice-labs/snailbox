@@ -35,7 +35,6 @@ impl Drop for TempFolder {
     }
 }
 
-/// The name of the Store's database file, inside the Store folder.
 #[allow(unused_imports)]
 pub use snailbox_sqlite::DATABASE_FILE_NAME;
 
