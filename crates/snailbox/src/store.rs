@@ -225,13 +225,19 @@ pub struct ListFilter {
     pub limit: Limit,
 }
 
-/// The listing ids of a `ListFilter`, each resolved to a full Message id.
+/// The listing ids a `ListFilter` was given, each resolved to a full Message id; a field the
+/// filter left `None` is `None`.
 #[derive(Debug, PartialEq)]
 pub struct ListIds {
+    /// The full id of the Message `ListFilter::after` names.
     pub after: Option<MessageId>,
+    /// The full id of the Message `ListFilter::before` names.
     pub before: Option<MessageId>,
+    /// The full id of the Message `ListFilter::upthread` names.
     pub upthread: Option<MessageId>,
+    /// The full id of the Message `ListFilter::downthread` names.
     pub downthread: Option<MessageId>,
+    /// The full id of the Message `ListFilter::thread` names.
     pub thread: Option<MessageId>,
 }
 
