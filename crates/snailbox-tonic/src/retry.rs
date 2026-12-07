@@ -16,13 +16,16 @@ use tonic::{Code, Status};
 /// unanswered `attempt_deadline` after it began is given up and the call sent again. When
 /// `retry_limit` has passed since the first attempt began, an attempt still unanswered or a wait
 /// still running is cut short and no other attempt starts, so such a call ends about
-/// `retry_limit` after it began, however long its waits would have been.
+/// `retry_limit` after it began, however long its waits would have been. The random parts are drawn
+/// from a fresh random seed for each call, unless `jitter_seed` is set, which makes every call
+/// draw the same parts in the same order; only a test that must know them sets it.
 #[derive(Debug, Clone, Copy)]
 pub struct Retry {
     pub first_delay: Duration,
     pub max_delay: Duration,
     pub attempt_deadline: Duration,
     pub retry_limit: Duration,
+    pub jitter_seed: Option<u64>,
 }
 
 impl Default for Retry {
@@ -37,6 +40,7 @@ impl Default for Retry {
             max_delay: Duration::from_secs(5),
             attempt_deadline: Duration::from_secs(10),
             retry_limit: Duration::from_secs(30),
+            jitter_seed: None,
         }
     }
 }
@@ -80,15 +84,18 @@ impl Retry {
         let mut last: Option<Unanswered> = None;
         // backon's own total-delay limit counts only the waits, not the attempts, so the timeout
         // around the retried future is what ends the call.
+        let backoff = ExponentialBuilder::new()
+            .with_min_delay(self.first_delay)
+            .with_max_delay(self.max_delay)
+            .with_factor(2.0)
+            .with_jitter()
+            .without_max_times();
+        let backoff = match self.jitter_seed {
+            Some(seed) => backoff.with_jitter_seed(seed),
+            None => backoff,
+        };
         let retried = one_attempt
-            .retry(
-                ExponentialBuilder::new()
-                    .with_min_delay(self.first_delay)
-                    .with_max_delay(self.max_delay)
-                    .with_factor(2.0)
-                    .with_jitter()
-                    .without_max_times(),
-            )
+            .retry(backoff)
             .notify(|failure: &Unanswered, _delay| last = Some(failure.clone()));
         let outcome = tokio::time::timeout(self.retry_limit, retried).await;
         match outcome {
@@ -170,6 +177,11 @@ mod tests {
     #[test]
     fn by_default_an_attempt_is_given_up_after_10_seconds() {
         assert_eq!(Retry::default().attempt_deadline, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn by_default_the_random_parts_of_the_waits_are_not_seeded() {
+        assert_eq!(Retry::default().jitter_seed, None);
     }
 
     #[test]
