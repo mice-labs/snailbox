@@ -31,31 +31,6 @@ use test_folder::TempFolder;
 
 const DATABASE_FILE: &str = "store.sqlite3";
 
-// The Store's tables with none of the indexes on messages.parent, messages.sender and
-// deliveries.name, a Store `SqliteStore::open` never writes, so the tests write it by hand.
-const SCHEMA_WITHOUT_INDEXES: &str = "
-    CREATE TABLE messages (
-        seq             INTEGER PRIMARY KEY AUTOINCREMENT,
-        id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        idempotency_key TEXT NOT NULL UNIQUE,
-        fingerprint     BLOB NOT NULL,
-        sender          TEXT NOT NULL,
-        subject         TEXT NOT NULL,
-        body            TEXT,
-        created_at      TEXT NOT NULL,
-        parent          TEXT REFERENCES messages (id)
-    );
-    CREATE TABLE deliveries (
-        seq              INTEGER NOT NULL REFERENCES messages (seq),
-        position         INTEGER NOT NULL,
-        name             TEXT NOT NULL,
-        state            TEXT NOT NULL,
-        state_changed_at TEXT NOT NULL,
-        PRIMARY KEY (seq, position),
-        UNIQUE (seq, name)
-    );
-";
-
 const ROOT_ID: &str = "11111111-1111-4111-8111-111111111111";
 const REPLY_ID: &str = "22222222-2222-4222-8222-222222222222";
 
@@ -68,11 +43,19 @@ const EXPECTED_INDEXES: [&str; 3] = [
     "messages_by_sender",
 ];
 
-/// A folder holding a database file that `setup` has written to; the Store is not yet opened.
-fn folder_written_by(name: &str, setup: impl FnOnce(&Connection)) -> TempFolder {
+/// A folder holding the Store's own tables, as `SqliteStore::open` writes them, with the indexes
+/// dropped, a file `open` never leaves, and then written to by `setup`. The tables come from
+/// the Store, so a column added to its schema reaches these tests without an edit here.
+fn folder_without_indexes_written_by(name: &str, setup: impl FnOnce(&Connection)) -> TempFolder {
     let folder = TempFolder::new(name);
-    std::fs::create_dir_all(folder.path()).expect("the folder is made");
-    setup(&connection(folder.path()));
+    drop(open(&folder));
+    let connection = connection(folder.path());
+    for index in EXPECTED_INDEXES {
+        connection
+            .execute_batch(&format!("DROP INDEX {index}"))
+            .expect("the index drops");
+    }
+    setup(&connection);
     folder
 }
 
@@ -80,28 +63,83 @@ fn connection(folder: &Path) -> Connection {
     Connection::open(folder.join(DATABASE_FILE)).expect("the database file opens")
 }
 
-/// A Store folder with the index-less schema holding a Message and a Reply to it, each with
-/// `created_at` as its stored creation time and one Unread Delivery changed at
-/// `STATE_CHANGED_AT`.
-fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
-    folder_written_by(name, |connection| {
+/// A messages row as the tests write it by hand; the one place that lists the row's columns.
+struct StoredMessage<'a> {
+    id: &'a str,
+    idempotency_key: &'a str,
+    sender: &'a str,
+    subject: &'a str,
+    body: Option<&'a str>,
+    created_at: &'a str,
+    parent: Option<&'a str>,
+}
+
+impl<'a> StoredMessage<'a> {
+    /// A parentless Message from alice with no body, created at `2026-11-26T01:02:03Z`.
+    fn root(id: &'a str) -> Self {
+        Self {
+            id,
+            idempotency_key: "k1",
+            sender: "alice",
+            subject: "root",
+            body: None,
+            created_at: "2026-11-26T01:02:03Z",
+            parent: None,
+        }
+    }
+
+    fn insert(&self, connection: &Connection) {
         connection
-            .execute_batch(SCHEMA_WITHOUT_INDEXES)
-            .expect("the index-less schema applies");
-        connection
-            .execute_batch(&format!(
+            .execute(
                 "INSERT INTO messages
                      (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-                 VALUES
-                     ('{ROOT_ID}', 'k1', zeroblob(32), 'alice', 'root', NULL, '{created_at}',
-                      NULL),
-                     ('{REPLY_ID}', 'k2', zeroblob(32), 'bob', 'reply', 'ok', '{created_at}',
-                      '{ROOT_ID}');
-                 INSERT INTO deliveries (seq, position, name, state, state_changed_at) VALUES
-                     (1, 0, 'bob', 'unread', '{STATE_CHANGED_AT}'),
-                     (2, 0, 'alice', 'unread', '{STATE_CHANGED_AT}');"
-            ))
-            .expect("the rows insert");
+                 VALUES (?1, ?2, zeroblob(32), ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    self.id,
+                    self.idempotency_key,
+                    self.sender,
+                    self.subject,
+                    self.body,
+                    self.created_at,
+                    self.parent
+                ],
+            )
+            .expect("the Message inserts");
+    }
+}
+
+/// Inserts an Unread Delivery to `name`, changed at `STATE_CHANGED_AT`.
+fn insert_unread_delivery(connection: &Connection, seq: i64, position: i64, name: &str) {
+    connection
+        .execute(
+            "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
+             VALUES (?1, ?2, ?3, 'unread', ?4)",
+            rusqlite::params![seq, position, name, STATE_CHANGED_AT],
+        )
+        .expect("the Delivery inserts");
+}
+
+/// A Store folder without indexes holding a Message and a Reply to it, each with `created_at` as
+/// its stored creation time and one Unread Delivery changed at `STATE_CHANGED_AT`.
+fn folder_without_indexes(name: &str, created_at: &str) -> TempFolder {
+    folder_without_indexes_written_by(name, |connection| {
+        StoredMessage {
+            created_at,
+            ..StoredMessage::root(ROOT_ID)
+        }
+        .insert(connection);
+        StoredMessage {
+            idempotency_key: "k2",
+            sender: "bob",
+            subject: "reply",
+            body: Some("ok"),
+            created_at,
+            parent: Some(ROOT_ID),
+            ..StoredMessage::root(REPLY_ID)
+        }
+        .insert(connection);
+        insert_unread_delivery(connection, 1, 0, "bob");
+        insert_unread_delivery(connection, 2, 0, "alice");
     })
 }
 
@@ -255,19 +293,8 @@ const MALFORMED_ID_ERROR: &str =
 
 #[test]
 fn a_malformed_stored_id_fails_show_create_with_it_as_parent_and_list_after_it() {
-    let folder = folder_written_by("malformed-id", |connection| {
-        connection
-            .execute_batch(SCHEMA_WITHOUT_INDEXES)
-            .expect("the schema applies");
-        connection
-            .execute_batch(
-                "INSERT INTO messages
-                     (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-                 VALUES
-                     ('not-an-id', 'k1', zeroblob(32), 'alice', 'root', NULL,
-                      '2026-11-26T01:02:03Z', NULL);",
-            )
-            .expect("the row inserts");
+    let folder = folder_without_indexes_written_by("malformed-id", |connection| {
+        StoredMessage::root("not-an-id").insert(connection);
     });
     let mut store = open(&folder);
     let reply = NewMessage {
@@ -301,21 +328,16 @@ fn a_malformed_stored_id_fails_show_create_with_it_as_parent_and_list_after_it()
 
 #[test]
 fn a_malformed_stored_parent_fails_show() {
-    let folder = folder_written_by("malformed-parent", |connection| {
-        connection
-            .execute_batch(SCHEMA_WITHOUT_INDEXES)
-            .expect("the schema applies");
-        connection
-            .execute_batch(&format!(
-                "INSERT INTO messages
-                     (id, idempotency_key, fingerprint, sender, subject, body, created_at, parent)
-                 VALUES
-                     ('not-a-parent', 'k1', zeroblob(32), 'alice', 'root', NULL,
-                      '2026-11-26T01:02:03Z', NULL),
-                     ('{REPLY_ID}', 'k2', zeroblob(32), 'bob', 'reply', NULL,
-                      '2026-11-26T01:02:03Z', 'not-a-parent');"
-            ))
-            .expect("the rows insert");
+    let folder = folder_without_indexes_written_by("malformed-parent", |connection| {
+        StoredMessage::root("not-a-parent").insert(connection);
+        StoredMessage {
+            idempotency_key: "k2",
+            sender: "bob",
+            subject: "reply",
+            parent: Some("not-a-parent"),
+            ..StoredMessage::root(REPLY_ID)
+        }
+        .insert(connection);
     });
 
     let error = open(&folder)
@@ -348,13 +370,7 @@ fn a_blank_stored_receiver_name_fails_show_and_list_saying_so() {
 #[test]
 fn a_blank_stored_receiver_name_fails_inbox_list_saying_so() {
     let folder = folder_without_indexes("blank-inbox-receiver", "2026-11-26T01:02:03Z");
-    connection(folder.path())
-        .execute(
-            "INSERT INTO deliveries (seq, position, name, state, state_changed_at)
-             VALUES (1, 1, '', 'unread', ?1)",
-            [STATE_CHANGED_AT],
-        )
-        .expect("the blank-named Delivery inserts");
+    insert_unread_delivery(&connection(folder.path()), 1, 1, "");
 
     let error = open(&folder)
         .inbox_list(&name("bob"), &[], &unfiltered())
@@ -431,30 +447,10 @@ fn a_malformed_state_change_time_fails_inbox_list_saying_so() {
 
 #[test]
 fn a_read_that_cannot_be_prepared_fails_show_saying_the_store_cannot_be_read() {
-    let folder = folder_written_by("missing-column", |connection| {
+    let folder = folder_without_indexes_written_by("missing-column", |connection| {
         connection
-            .execute_batch(
-                "CREATE TABLE messages (
-                     seq             INTEGER PRIMARY KEY AUTOINCREMENT,
-                     id              TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                     idempotency_key TEXT NOT NULL UNIQUE,
-                     fingerprint     BLOB NOT NULL,
-                     sender          TEXT NOT NULL,
-                     subject         TEXT NOT NULL,
-                     created_at      TEXT NOT NULL,
-                     parent          TEXT REFERENCES messages (id)
-                 );
-                 CREATE TABLE deliveries (
-                     seq              INTEGER NOT NULL REFERENCES messages (seq),
-                     position         INTEGER NOT NULL,
-                     name             TEXT NOT NULL,
-                     state            TEXT NOT NULL,
-                     state_changed_at TEXT NOT NULL,
-                     PRIMARY KEY (seq, position),
-                     UNIQUE (seq, name)
-                 );",
-            )
-            .expect("the schema without a body column applies");
+            .execute_batch("ALTER TABLE messages DROP COLUMN body")
+            .expect("the body column drops");
     });
 
     let error = open(&folder)
