@@ -324,11 +324,29 @@ impl SqliteStore {
         scope: &ReceiverScope,
         filter: &ListFilter,
     ) -> Result<Listing<E>> {
-        let after = self.full_id_of(&filter.after, IdArgument::After)?;
-        let before = self.full_id_of(&filter.before, IdArgument::Before)?;
-        let upthread = self.full_id_of(&filter.upthread, IdArgument::Upthread)?;
-        let downthread = self.full_id_of(&filter.downthread, IdArgument::Downthread)?;
-        let thread = self.full_id_of(&filter.thread, IdArgument::Thread)?;
+        let mut resolved = filter
+            .id_arguments()
+            .map(|(argument, prefix)| Ok((argument, self.resolve_id(prefix, argument)?)))
+            .collect::<Result<Vec<_>>>()?;
+        // The query binds each id to a fixed positional parameter, so each is taken out by its
+        // argument; one left over means `ListFilter` has an id field the query does not bind.
+        let mut take = |argument| {
+            let at = resolved.iter().position(|(given, _)| *given == argument)?;
+            Some(resolved.swap_remove(at).1)
+        };
+        let after = take(IdArgument::After);
+        let before = take(IdArgument::Before);
+        let upthread = take(IdArgument::Upthread);
+        let downthread = take(IdArgument::Downthread);
+        let thread = take(IdArgument::Thread);
+        assert!(
+            resolved.is_empty(),
+            "ListFilter id arguments the listing query does not bind: {:?}",
+            resolved
+                .iter()
+                .map(|(argument, _)| argument)
+                .collect::<Vec<_>>()
+        );
         let paging_forward = after.is_some();
         let [oldest, newest] = sql;
         let read_rows = || -> rusqlite::Result<(usize, Vec<E>)> {

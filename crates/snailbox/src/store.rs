@@ -226,14 +226,28 @@ pub struct ListFilter {
 }
 
 impl ListFilter {
-    /// Each id argument this filter was given, with its id or prefix, in field order.
+    /// Each id argument this filter was given, with its id or prefix, in field order. This is
+    /// the one place a filter id field is paired with its `IdArgument`. The SQLite Store
+    /// resolves every id through it and binds each to its query parameter, panicking on one it
+    /// does not bind; the CLI's fake Store refuses the first.
     pub fn id_arguments(&self) -> impl Iterator<Item = (IdArgument, &IdPrefix)> {
+        // Destructured without `..`, so a field added to `ListFilter` fails to compile here
+        // until it is listed below or set aside.
+        let Self {
+            from: _,
+            after,
+            before,
+            upthread,
+            downthread,
+            thread,
+            limit: _,
+        } = self;
         [
-            (IdArgument::After, &self.after),
-            (IdArgument::Before, &self.before),
-            (IdArgument::Upthread, &self.upthread),
-            (IdArgument::Downthread, &self.downthread),
-            (IdArgument::Thread, &self.thread),
+            (IdArgument::After, after),
+            (IdArgument::Before, before),
+            (IdArgument::Upthread, upthread),
+            (IdArgument::Downthread, downthread),
+            (IdArgument::Thread, thread),
         ]
         .into_iter()
         .filter_map(|(argument, prefix)| prefix.as_ref().map(|prefix| (argument, prefix)))
