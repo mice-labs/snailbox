@@ -23,6 +23,7 @@ pub const SHORT_RETRY: Retry = Retry {
     max_delay: Duration::from_millis(100),
     attempt_deadline: Duration::from_millis(100),
     retry_limit: Duration::from_millis(300),
+    jitter_seed: None,
 };
 
 pub fn store_of(service: &ScriptedService) -> RpcStore {

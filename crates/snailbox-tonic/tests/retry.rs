@@ -7,8 +7,9 @@
 //! answer, an error status included, ends the call. The tests set the retry figures in code,
 //! mostly to `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each call
 //! crosses a real connection or is refused there. Waits are checked against the clock, within a
-//! slack that a heavily loaded machine could exceed; the jitter test also fails, about once in
-//! 15,000 runs, when every random part falls short by chance.
+//! slack that a heavily loaded machine could exceed. The jitter test seeds the random parts with
+//! a seed checked against backon 1.7 and fastrand 2.5.0 (`Cargo.lock`), so chance does not
+//! decide which waits are long; re-check the seed after a change to either version.
 
 mod common;
 
@@ -30,6 +31,12 @@ use snailbox_tonic_scripted::{Cue, ScriptedService};
 /// default 30-second retry limit would take: a call ending sooner stopped at the retry limit the
 /// test set.
 const PROMPTLY: Duration = Duration::from_secs(5);
+
+/// The seed of the jitter test's random parts, checked once to give at least one wait of 130ms or
+/// more among the eight it draws. The draws come from fastrand 2.5.0 through backon 1.7, so
+/// after a change to either version (a `cargo update` can move fastrand alone) re-check that
+/// this seed still does, and pick another if not.
+const JITTER_SEED: u64 = 7;
 
 /// More attempts than `SHORT_RETRY` can start before its retry limit passes, since each attempt
 /// after the first waits at least its first delay.
@@ -145,13 +152,15 @@ fn the_wait_before_each_attempt_doubles_before_its_random_part() {
 fn the_waits_are_jittered_and_their_base_stops_growing_at_max_delay() {
     // `max_delay` equals `first_delay`, so the base stays at 100ms: were it to keep doubling, the
     // later gaps would pass 250ms. Without the random part each gap would be the 100ms wait plus
-    // a handshake of a few milliseconds on 127.0.0.1. With it, each wait falls evenly between
-    // 100ms and 200ms, so a gap stays under 130ms with odds of 0.3 and all eight do with odds
-    // under one in 15,000.
+    // a handshake of a few milliseconds on 127.0.0.1. With it, each wait falls between 100ms and
+    // 200ms. The seed fixes those eight waits, so whether one reaches 130ms does not change from
+    // run to run; the gaps also hold a handshake and scheduling delay, which vary with load and
+    // only lengthen them.
     let retry = Retry {
         first_delay: Duration::from_millis(100),
         max_delay: Duration::from_millis(100),
         retry_limit: Duration::from_secs(10),
+        jitter_seed: Some(JITTER_SEED),
         ..SHORT_RETRY
     };
     let service = answering_create_with_an_id();
