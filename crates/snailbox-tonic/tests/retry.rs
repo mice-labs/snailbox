@@ -8,8 +8,8 @@
 //! mostly to `SHORT_RETRY`, against the scripted snailbox.v1 service on 127.0.0.1, so each call
 //! crosses a real connection or is refused there. Waits are checked against the clock, within a
 //! slack that a heavily loaded machine could exceed. The jitter test seeds the random parts with
-//! a seed checked against backon 1.7, so chance does not decide which waits are long; re-check
-//! the seed after a backon upgrade.
+//! a seed checked against backon 1.7 and fastrand 2.5.0 (`Cargo.lock`), so chance does not
+//! decide which waits are long; re-check the seed after a change to either version.
 
 mod common;
 
@@ -33,8 +33,9 @@ use snailbox_tonic_scripted::{Cue, ScriptedService};
 const PROMPTLY: Duration = Duration::from_secs(5);
 
 /// The seed of the jitter test's random parts, checked once to give at least one wait of 130ms or
-/// more among the eight it draws. The draws come from backon 1.7's generator (fastrand), so
-/// after a backon upgrade re-check that this seed still does, and pick another if not.
+/// more among the eight it draws. The draws come from fastrand 2.5.0 through backon 1.7, so
+/// after a change to either version (a `cargo update` can move fastrand alone) re-check that
+/// this seed still does, and pick another if not.
 const JITTER_SEED: u64 = 7;
 
 /// More attempts than `SHORT_RETRY` can start before its retry limit passes, since each attempt
