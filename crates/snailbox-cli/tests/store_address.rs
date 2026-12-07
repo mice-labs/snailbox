@@ -4,12 +4,11 @@
 //! 127.0.0.1. A value that merely contains such a prefix after a path, like `./https:/x`, is a
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
 //! reached over TLS: the command's connection to it starts with a TLS handshake record, and it
-//! creates no folder. A failing connection is retried by the CLI's RPC Store for its default
-//! 30-second retry limit, which the binary has no flag or variable to shorten. The `https://`
-//! address test kills the command once it has seen the handshake start, so it never reaches that
-//! limit; the test named `an_https_address_nothing_listens_on_fails_with_exit_status_1` lets a
-//! command run to it and asserts exit status 1, which `main` gives to every failure
-//! (`CliError::Failure`), an `Unavailable` Store error after a refused connection among them.
+//! creates no folder. A failing connection is retried by the CLI's RPC Store until its default
+//! 30-second retry limit, which the binary has no flag or variable to shorten, so no test here
+//! runs a command to that limit. The `https://` address test kills the command once it has seen
+//! the handshake start. Exit status 1 is pinned here for a Store location that cannot be made,
+//! one of the failures `main` gives status 1 (`CliError::Failure`); the test for it fails at once.
 //! No test here completes a TLS handshake, as that needs a server certificate the webpki roots
 //! trust. The could-not-reach message is pinned in the snailbox-tonic retry tests, and the
 //! outcome-unknown message and its `--key=<KEY>` rerun in the command-logic tests
@@ -509,20 +508,17 @@ fn an_https_address_is_an_address_not_a_folder_and_starts_a_tls_handshake_with_t
 }
 
 #[test]
-fn an_https_address_nothing_listens_on_fails_with_exit_status_1() {
-    // A port that was just bound and released has no listener, so, unless another process rebinds
-    // it in the window, every connection is refused and the RPC Store retries until its limit
-    // passes, which takes the default 30 seconds.
-    let address = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port can be bound");
-        format!(
-            "https://{}",
-            listener.local_addr().expect("a bound address")
-        )
-    };
-    let scratch = TempFolder::new("address-https-unreachable");
+fn a_store_location_that_cannot_be_made_fails_with_exit_status_1() {
+    let scratch = TempFolder::new("address-location-blocked");
+    let blocker = scratch.path().join("blocker");
+    std::fs::write(&blocker, "").expect("the blocker file can be written");
+    let store = blocker.join("store");
 
-    let output = against(&address, &scratch, &["list"]);
+    let output = against(
+        store.to_str().expect("the path is UTF-8"),
+        &scratch,
+        &["list"],
+    );
 
     assert_eq!(
         output.status.code(),
