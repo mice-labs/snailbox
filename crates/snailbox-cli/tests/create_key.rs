@@ -2,9 +2,9 @@
 //! the stored Message's id and stores nothing more; with other content it is refused with exit
 //! status 1 and stores nothing; a blank key is refused as an argument mistake; and the key
 //! appears in no output of `show`, `list` or `inbox list`, text or JSON, nor does the content
-//! fingerprint the Store keeps to decide a repeat, which they look for as the word and as a hex run
-//! the length of its SHA-256 digest. Each test runs the built binary against its
-//! own temporary `SNAILBOX_STORE`.
+//! fingerprint the Store keeps to decide a repeat, which the tests look for as the word and as
+//! the exact SHA-256 digest of the content, in hex and in base64. Each test runs the built
+//! binary against its own temporary `SNAILBOX_STORE`.
 
 mod common;
 
@@ -118,23 +118,16 @@ fn the_key_appears_in_no_output_of_show_list_or_inbox_list() {
     assert!(failed(&home, &["show", KEY]).contains("no Message has an id starting with"));
 }
 
-/// Whether `text` holds a run of at least 64 hex digits, as long as the SHA-256 digest the Store
-/// keeps of a Message's content. A Message id is a UUID, whose hex runs the dashes break.
-fn holds_a_digest_length_hex_run(text: &str) -> bool {
-    text.split(|c: char| !c.is_ascii_hexdigit())
-        .any(|run| run.len() >= 64)
-}
+/// The Store's fingerprint of `LUNCH`'s content: the SHA-256 of
+/// `["alice",["bob"],"lunch?","noon?",null]`, as `shasum -a 256` prints it.
+const LUNCH_FINGERPRINT_HEX: &str =
+    "06ca9cedb06944d65c48d0ec89aa6eafa0ca936eb1e48876d798bafcac99cc48";
 
-#[test]
-fn a_hex_run_the_length_of_a_digest_is_recognised() {
-    assert!(holds_a_digest_length_hex_run(&"AB".repeat(32)));
-    assert!(!holds_a_digest_length_hex_run(
-        "11111111-1111-4111-8111-111111111111"
-    ));
-}
+/// The same digest in standard base64.
+const LUNCH_FINGERPRINT_BASE64: &str = "Bsqc7bBpRNZcSNDsiapur6DKk26x5Ih215i6/KyZzEg=";
 
-// The fingerprint is a SHA-256 digest, so the outputs are searched for the word and for a hex
-// run of a digest's length in either letter case.
+// The outputs are searched for the word and for the exact fingerprint of `LUNCH`, as hex in
+// either letter case and as base64.
 #[test]
 fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
     let home = TempFolder::new("fingerprint-hidden");
@@ -145,9 +138,15 @@ fn the_content_fingerprint_appears_in_no_output_of_show_list_or_inbox_list() {
             !printed.to_lowercase().contains("fingerprint"),
             "{read} printed the word fingerprint: {printed}"
         );
-        assert!(
-            !holds_a_digest_length_hex_run(&printed),
-            "{read} printed a digest-length hex run: {printed}"
-        );
+        for spelling in [
+            LUNCH_FINGERPRINT_HEX.to_owned(),
+            LUNCH_FINGERPRINT_HEX.to_uppercase(),
+            LUNCH_FINGERPRINT_BASE64.to_owned(),
+        ] {
+            assert!(
+                !printed.contains(&spelling),
+                "{read} printed the fingerprint {spelling}: {printed}"
+            );
+        }
     }
 }

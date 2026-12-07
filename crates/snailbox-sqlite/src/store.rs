@@ -959,12 +959,22 @@ mod tests {
     use super::*;
     use crate::test_folder::TempFolder;
 
+    /// Asserts `error` is SQLite refusing the statement for the constraint `extended_code` names
+    /// (`rusqlite::ffi::SQLITE_CONSTRAINT_*`), whatever message text SQLite gives it.
+    fn assert_refused_by(error: &rusqlite::Error, extended_code: std::os::raw::c_int) {
+        assert!(
+            matches!(
+                error,
+                rusqlite::Error::SqliteFailure(failure, _)
+                    if failure.extended_code == extended_code
+            ),
+            "the insert failed for another reason: {error:?}"
+        );
+    }
+
     fn assert_foreign_key_refused(result: rusqlite::Result<usize>) {
         let error = result.expect_err("the insert is refused");
-        assert!(
-            error.to_string().contains("FOREIGN KEY constraint failed"),
-            "the insert failed for another reason: {error}"
-        );
+        assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY);
     }
 
     #[test]
@@ -1119,12 +1129,7 @@ mod tests {
             .err()
             .expect("the insert is refused");
 
-        assert!(
-            error
-                .to_string()
-                .contains("UNIQUE constraint failed: messages.id"),
-            "the insert failed for another reason: {error}"
-        );
+        assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE);
         let (messages, deliveries): (i64, i64) = store
             .connection
             .query_row(
@@ -1158,12 +1163,7 @@ mod tests {
             .execute(INSERT_DELIVERY_SQL, [seq, 1])
             .expect_err("the second Delivery is refused");
 
-        assert!(
-            error
-                .to_string()
-                .contains("UNIQUE constraint failed: deliveries.seq, deliveries.name"),
-            "the insert failed for another reason: {error}"
-        );
+        assert_refused_by(&error, rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE);
     }
 
     #[test]
