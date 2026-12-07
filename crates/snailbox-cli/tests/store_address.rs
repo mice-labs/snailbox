@@ -5,10 +5,11 @@
 //! folder path and opens a Store there. A `https://` address is taken as an address too and is
 //! reached over TLS: the command's connection to it starts with a TLS handshake record, and it
 //! creates no folder. A failing connection is retried by the CLI's RPC Store for its default
-//! 30-second retry limit, which the binary has no flag or variable to shorten, so no test here
-//! lets a command run to that limit: the `https://` test kills the command once it has seen the
-//! handshake start. No test here completes a TLS handshake, as that needs a server certificate
-//! the webpki roots trust. The could-not-reach message is pinned in the snailbox-tonic retry
+//! 30-second retry limit, which the binary has no flag or variable to shorten. The `https://`
+//! address test kills the command once it has seen the handshake start, so it never reaches that
+//! limit; the could-not-reach test lets a command run to it and asserts exit status 1, which
+//! `main` gives every Store error that is `Unavailable`. No test here completes a TLS handshake,
+//! as that needs a server certificate the webpki roots trust. The could-not-reach message is pinned in the snailbox-tonic retry
 //! tests, and the outcome-unknown message and its `--key=<KEY>` rerun in the command-logic tests
 //! on the fake Store. No CLI-level test sends a server's UNAVAILABLE answer: `tests/retry.rs` in
 //! snailbox-tonic, against the same scripted service, covers a create and other calls answered
@@ -503,6 +504,29 @@ fn an_https_address_is_an_address_not_a_folder_and_starts_a_tls_handshake_with_t
         .expect("the scratch folder can be read")
         .collect();
     assert!(created.is_empty(), "created {created:?}");
+}
+
+#[test]
+fn an_https_address_nothing_listens_on_fails_with_exit_status_1() {
+    // A port that was just bound and released has no listener, so every connection is refused
+    // and the RPC Store retries until its limit passes, which takes the default 30 seconds.
+    let address = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port can be bound");
+        format!(
+            "https://{}",
+            listener.local_addr().expect("a bound address")
+        )
+    };
+    let scratch = TempFolder::new("address-https-unreachable");
+
+    let output = against(&address, &scratch, &["list"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stderr was {}",
+        stderr(&output)
+    );
 }
 
 #[test]
